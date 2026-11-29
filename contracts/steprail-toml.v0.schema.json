@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "Approval": {
+      "additionalProperties": false,
+      "description": "Whose approval the work needs.",
+      "properties": {
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Approver"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who approves each plan revision. Until the latest plan revision of the issue is approved,\nthe step tools commit no step. Without it, a plan revision only shows the team the plan."
+        }
+      },
+      "type": "object"
+    },
+    "Approver": {
+      "description": "Who approves.",
+      "oneOf": [
+        {
+          "const": "another_member",
+          "description": "A member of the Multica workspace other than the identity the step tools write as: in a\nlocal session, anyone but the person who opened it; in a Multica run, any member, since\nthe run writes as its agent. They approve by moving the issue out of `backlog` into a\nstatus that is not finished, after the plan revision was posted.",
+          "type": "string"
+        }
+      ]
+    },
     "Check": {
       "additionalProperties": false,
       "description": "A check.",
@@ -126,6 +154,10 @@
   "additionalProperties": false,
   "description": "What a repository declares for Steprail to follow, in `steprail.toml` at its root.",
   "properties": {
+    "approval": {
+      "$ref": "#/$defs/Approval",
+      "description": "Whose approval the work needs before the step tools commit it."
+    },
     "checks": {
       "description": "Commands whose exit status says whether the work holds. The step tools run them in order\nbefore they commit a step, outside any sandbox, and commit only when every one exits zero.",
       "items": {

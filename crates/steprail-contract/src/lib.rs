@@ -10,7 +10,8 @@ mod values;
 
 pub use pictures::{ManifestError, Picture, PictureManifest};
 pub use repo_contract::{
-    Check, ContractError, Evidence, PicturesCommand, RepoContract, SetupCommand, Writable,
+    Approval, Approver, Check, ContractError, Evidence, PicturesCommand, RepoContract,
+    SetupCommand, Writable,
 };
 pub use trailers::StepTrailers;
 pub use values::{Name, Run, Timeout, WritablePath};

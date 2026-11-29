@@ -177,6 +177,7 @@ impl StepTools {
 
         let trailers = StepTrailers {
             issue: linked.issue.id.to_string(),
+            plan_revision: None,
             run: linked.run.as_ref().map(ToString::to_string),
         };
         let message = match summary.trim() {

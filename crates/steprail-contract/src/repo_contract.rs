@@ -29,6 +29,29 @@ pub struct RepoContract {
     /// Commands that record what a commit looks like for people to see.
     #[serde(default)]
     pub evidence: Evidence,
+    /// Whose approval the work needs before the step tools commit it.
+    #[serde(default)]
+    pub approval: Approval,
+}
+
+/// Whose approval the work needs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    /// Who approves each plan revision. Until the latest plan revision of the issue is approved,
+    /// the step tools commit no step. Without it, a plan revision only shows the team the plan.
+    pub plan: Option<Approver>,
+}
+
+/// Who approves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Approver {
+    /// A member of the Multica workspace other than the identity the step tools write as: in a
+    /// local session, anyone but the person who opened it; in a Multica run, any member, since
+    /// the run writes as its agent. They approve by moving the issue out of `backlog` into a
+    /// status that is not finished, after the plan revision was posted.
+    AnotherMember,
 }
 
 /// The repository's evidence commands.

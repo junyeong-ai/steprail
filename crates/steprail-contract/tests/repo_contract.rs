@@ -1,6 +1,6 @@
 //! What a maintainer meets when `steprail.toml` is right, and when it is wrong.
 
-use steprail_contract::{ContractError, RepoContract};
+use steprail_contract::{Approver, ContractError, RepoContract};
 
 const FULL: &str = r#"
 version = 0
@@ -26,6 +26,9 @@ timeout = "30m"
 [[checks]]
 name = "lint"
 run = "cargo clippy -- -D warnings"
+
+[approval]
+plan = "another_member"
 "#;
 
 #[test]
@@ -65,9 +68,11 @@ fn a_contract_reads_with_its_defaults() {
         })
         .collect();
     assert_eq!(checks, [("unit-tests", 1800), ("lint", 600)]);
+    assert_eq!(contract.approval.plan, Some(Approver::AnotherMember));
 
     let bare = RepoContract::parse("version = 0").unwrap();
     assert!(bare.setup.is_empty() && bare.writable.is_empty() && bare.checks.is_empty());
+    assert_eq!(bare.approval.plan, None);
 }
 
 #[test]
@@ -96,6 +101,10 @@ fn a_bad_value_is_refused_where_it_is() {
         (FULL.replace("20m", "20"), "is not a duration with units"),
         (FULL.replace("20m", "0s"), "is not positive"),
         (format!("{FULL}retries = 2\n"), "unknown field `retries`"),
+        (
+            FULL.replace("another_member", "anyone"),
+            "unknown variant `anyone`",
+        ),
         (writable("cache"), "it is relative"),
         (writable("~"), "the whole home directory"),
         (writable("~/"), "the whole home directory"),

@@ -6,6 +6,7 @@ use steprail_contract::StepTrailers;
 fn a_local_session_commit_names_its_issue_only() {
     let trailers = StepTrailers {
         issue: "01a22502-a6e7-7212-833f-8abf655321e4".to_owned(),
+        plan_revision: None,
         run: None,
     };
     assert_eq!(
@@ -15,14 +16,19 @@ fn a_local_session_commit_names_its_issue_only() {
 }
 
 #[test]
-fn a_run_commit_names_its_run_too() {
+fn a_run_commit_under_a_plan_names_the_plan_revision_and_the_run() {
     let trailers = StepTrailers {
         issue: "issue-id".to_owned(),
+        plan_revision: Some("comment-id".to_owned()),
         run: Some("run-id".to_owned()),
     };
     assert_eq!(
         trailers.lines(),
-        ["Steprail-Issue: issue-id", "Steprail-Run: run-id"]
+        [
+            "Steprail-Issue: issue-id",
+            "Steprail-Plan-Revision: comment-id",
+            "Steprail-Run: run-id"
+        ]
     );
 }
 
@@ -36,6 +42,13 @@ fn the_schema_keys_are_the_trailer_keys() {
         .map(String::as_str)
         .collect();
     keys.sort_unstable();
-    assert_eq!(keys, [StepTrailers::ISSUE, StepTrailers::RUN]);
+    assert_eq!(
+        keys,
+        [
+            StepTrailers::ISSUE,
+            StepTrailers::PLAN_REVISION,
+            StepTrailers::RUN
+        ]
+    );
     assert_eq!(schema["required"], serde_json::json!([StepTrailers::ISSUE]));
 }
