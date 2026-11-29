@@ -25,6 +25,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 런타임 프로필 | runtime profile | `runtime_profile` | Multica's registration of a command that daemons start for agents, in one protocol family. Steprail's wrappers are registered as custom runtime profiles. | |
 | 실행 | run | `run`, `Run` | One execution of an agent on an issue. Multica calls it a task (`MULTICA_TASK_ID`); here it is a run, because "task" reads as the work itself, which is the issue. | task |
 | 플러그인 브리지 | plugin bridge | | The API a plugin's panel calls (`/api/plugin-bridge/v1`). It records what it is asked as a member even when asked with a run token, so nothing written through it counts as a person's act. | |
+| 저장소 | repository | `repo`, `Repository` | A git repository a project lists as a `github_repo` resource: its URL, and the ref the project pins, if any. A run checks it out with `multica repo checkout`. | |
 | 작업 폴더 | workdir | `workdir` | The folder a daemon prepares for a run: the agent CLI starts there and the repository is checked out inside it. Later runs on the same issue reuse it. | |
 | 실행 토큰 | run token | `run_token` | The `mat_` token Multica gives a run in `MULTICA_TOKEN`. Through the App API, Multica records what it writes as the run's agent. The sandbox leaves it to the agent. | |
 | 앱 API | App API | | The HTTP API Multica's apps and the `multica` CLI call. Multica does not version it, so Steprail reaches it only through the `multica` CLI. | |

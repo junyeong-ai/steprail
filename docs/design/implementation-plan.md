@@ -13,10 +13,8 @@
 
 | 크레이트 | 맡는 일 | 의존하는 크레이트 |
 | --- | --- | --- |
-| `steprail-multica` | Multica의 약속된 표면: integration contract인 환경 변수 다섯 개와, `multica` CLI 호출과 그 JSON 출력 | 없음 |
 | `steprail-cli` | 바이너리 셋과 그 일. 래퍼 `steprail-claude`·`steprail-codex`, 단계 도구를 띄우는 `steprail mcp` | `steprail-contract`, `steprail-multica` |
 
-- `steprail-multica`를 따로 두는 것은, 빨리 바뀌는 바깥 플랫폼인 Multica의 변화가 그 crate 안에서 끝나게 하려는 것이다.
 - git은 `git` CLI로 부른다. 소유자의 자격 증명 도우미와 Multica가 만든 checkout을 그대로 써야 하기 때문이다.
 - 플러그인은 `plugin/`에 둔다. 빌드 도구는 5번 마일스톤에서 정한다.
 - 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 앞으로 예상하는 것은 `anyhow`, `clap`, `rmcp`(MCP 서버),

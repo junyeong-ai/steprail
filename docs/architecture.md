@@ -8,6 +8,7 @@ what comes next is `docs/design/implementation-plan.md`.
 | Part | Where | What it is |
 |---|---|---|
 | Contracts | `crates/steprail-contract` | The formats Steprail versions because tools built apart from it read or write them. Today the repository contract `steprail.toml`, read at a run's base commit: its setup commands and writable paths. |
+| Multica surfaces | `crates/steprail-multica` | What Steprail reads of Multica, and nothing else of it: whether a command was started for a run, from the integration-contract variables, and the `multica` CLI calls a run makes with its token (the run's issue, the issue's project, the project's repositories, checking one out, commenting), with the parts of their JSON it reads. |
 | Rendered contracts | `contracts/` | Schemas rendered from `steprail-contract`, one file per contract and major version (`<contract>.v<major>.<format>`). Never edited by hand. |
 | Repository checks | `xtask` | Checks no linter covers (crate boundaries, glossary words, commit messages, contract freshness) and contract rendering. Run as `cargo xtask`. |
 
@@ -37,4 +38,5 @@ docs/             architecture, glossary, decision records, design records and p
 | Crate | May depend on (workspace crates) | Why |
 |---|---|---|
 | `steprail-contract` | none | Tools built apart from Steprail read its formats; it pulls in no code that runs a run. |
+| `steprail-multica` | none | Multica changes quickly; what follows it stays in this crate. |
 | `xtask` | `steprail-contract` | It renders the contracts from the crate that owns them. |
