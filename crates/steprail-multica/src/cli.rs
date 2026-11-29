@@ -142,6 +142,14 @@ impl Multica {
         Self { program }
     }
 
+    /// The CLI at `program`.
+    #[must_use]
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+        }
+    }
+
     /// The issue the run works on, or `None` for a run with no issue, such as a chat.
     ///
     /// # Errors
