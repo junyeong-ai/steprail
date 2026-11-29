@@ -15,12 +15,25 @@ pub(crate) struct StepReport<'a> {
     pub(crate) summary: &'a str,
     pub(crate) commit: &'a CommitSha,
     pub(crate) branch: &'a str,
+    /// The plan revision the step was made under, or `None` when the issue has none.
+    pub(crate) plan: Option<Plan<'a>>,
     pub(crate) checks: Checks<'a>,
     pub(crate) push: Push,
     /// Commits on the branch since the last step commit that the step tools did not make.
     pub(crate) outside_commits: &'a [LoggedCommit],
     /// `None` when the repository declares no pictures command.
     pub(crate) pictures: Option<Pictures<'a>>,
+}
+
+pub(crate) enum Plan<'a> {
+    /// A revision the repository needs no approval of.
+    Posted {
+        number: u32,
+    },
+    Approved {
+        number: u32,
+        by: &'a str,
+    },
 }
 
 pub(crate) enum Pictures<'a> {
@@ -53,6 +66,13 @@ impl fmt::Display for StepReport<'_> {
             self.commit.short(),
             self.branch
         )?;
+        match self.plan {
+            None => {}
+            Some(Plan::Posted { number }) => writeln!(f, "- 플랜: 리비전 {number}")?,
+            Some(Plan::Approved { number, by }) => {
+                writeln!(f, "- 플랜: 리비전 {number}, 승인한 사람 {by}")?;
+            }
+        }
         match self.checks {
             Checks::NoContract => writeln!(
                 f,
@@ -193,6 +213,10 @@ mod tests {
             summary: "  비밀번호가 틀리면 이유를 보여 준다.\n",
             commit: &sha,
             branch: "steprail/APP-12",
+            plan: Some(Plan::Approved {
+                number: 2,
+                by: "Lee",
+            }),
             checks: Checks::Passed(&passed),
             push: Push::Failed,
             outside_commits: &outside,
@@ -205,6 +229,7 @@ mod tests {
 비밀번호가 틀리면 이유를 보여 준다.
 
 - 커밋: `0123456789ab`, 브랜치 `steprail/APP-12`
+- 플랜: 리비전 2, 승인한 사람 Lee
 - 검사: `fmt` 통과(2초), `test` 통과(1분 5초)
 - push: 원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다.
 - 지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 1개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.
@@ -222,6 +247,7 @@ mod tests {
                 summary: "",
                 commit: &sha,
                 branch: "b",
+                plan: None,
                 checks,
                 push: Push::Pushed,
                 outside_commits: &[],
@@ -247,6 +273,7 @@ mod tests {
             summary: "",
             commit: &sha,
             branch: "b",
+            plan: None,
             checks: Checks::NoContract,
             push: Push::Pushed,
             outside_commits: &outside,
@@ -275,6 +302,7 @@ mod tests {
             summary: "",
             commit: &sha,
             branch: "b",
+            plan: None,
             checks: Checks::NoContract,
             push: Push::Pushed,
             outside_commits: &[],

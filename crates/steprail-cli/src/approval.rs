@@ -1,0 +1,401 @@
+//! Whether the latest plan revision of an issue is approved: a member other than the identity the
+//! step tools write as moved the issue out of backlog into a status that starts work, after the
+//! revision was posted, and neither the revision nor the issue's description changed since.
+
+use std::fmt;
+
+use steprail_multica::{
+    Actor, Issue, StatusCatalog, StatusChange, StatusKey, TimelineEntry, UserId,
+};
+
+use crate::plan_revision::{PlanRevision, Requirements};
+
+/// The identity the step tools write to Multica as, whose own moves approve nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Writer {
+    /// A Multica run's agent, through the run token.
+    Agent,
+    /// The person who opened a local session.
+    Member(UserId),
+}
+
+/// The move that approved a plan revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Approved {
+    /// The revision's number.
+    pub(crate) number: u32,
+    /// Who approved it, as Multica names them.
+    pub(crate) by: String,
+}
+
+/// Why the latest plan revision is not approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unapproved {
+    /// The issue has no plan revision.
+    NoRevision,
+    /// The issue is in backlog: the revision awaits its move out, or the move was taken back.
+    InBacklog { number: u32 },
+    /// Nobody moved the issue out of backlog since the revision was posted.
+    NotMovedOut { number: u32, status: StatusKey },
+    /// The last move out of backlog went to a status that starts no work.
+    NotForWork { number: u32, to: StatusKey },
+    /// The last move out of backlog was made by the identity the step tools write as.
+    ByWriter { number: u32 },
+    /// The last move out of backlog was made by an agent or by Multica.
+    NotByMember { number: u32, by: Actor },
+    /// The revision's comment changed after the approving move.
+    Edited { number: u32, by: String },
+    /// The issue's description changed after the revision was posted.
+    RequirementsChanged { number: u32 },
+}
+
+/// Judges the latest of `revisions` against the status changes after it in `timeline`.
+pub(crate) fn judge(
+    timeline: &[TimelineEntry],
+    revisions: &[PlanRevision],
+    issue: &Issue,
+    catalog: &StatusCatalog,
+    writer: &Writer,
+) -> Result<Approved, Unapproved> {
+    let Some(revision) = revisions.last() else {
+        return Err(Unapproved::NoRevision);
+    };
+    let number = revision.number;
+    if issue.status.is_backlog() {
+        return Err(Unapproved::InBacklog { number });
+    }
+    let after = timeline
+        .iter()
+        .position(|entry| matches!(entry, TimelineEntry::Comment(comment) if comment.id == revision.comment.id))
+        .map_or(&[][..], |position| &timeline[position + 1..]);
+    let Some(change) = after
+        .iter()
+        .filter_map(|entry| match entry {
+            TimelineEntry::StatusChanged(change) => Some(change),
+            TimelineEntry::Comment(_) => None,
+        })
+        .rfind(|change| change.from.is_backlog() && !change.to.is_backlog())
+    else {
+        return Err(Unapproved::NotMovedOut {
+            number,
+            status: issue.status.clone(),
+        });
+    };
+    if !catalog.leaves_backlog_for_work(change) {
+        return Err(Unapproved::NotForWork {
+            number,
+            to: change.to.clone(),
+        });
+    }
+    let by = match (&change.by, writer) {
+        (Actor::Member { user, .. }, Writer::Member(writer)) if user == writer => {
+            return Err(Unapproved::ByWriter { number });
+        }
+        (Actor::Member { user, name }, _) => name.clone().unwrap_or_else(|| user.to_string()),
+        (other, _) => {
+            return Err(Unapproved::NotByMember {
+                number,
+                by: other.clone(),
+            });
+        }
+    };
+    if edited_after(revision, change) {
+        return Err(Unapproved::Edited { number, by });
+    }
+    if Requirements::of(&issue.description) != revision.requirements {
+        return Err(Unapproved::RequirementsChanged { number });
+    }
+    Ok(Approved { number, by })
+}
+
+/// Whether the revision's comment changed at or after the approving move. Multica keeps times to
+/// the second, so a change in the same second counts as after.
+fn edited_after(revision: &PlanRevision, change: &StatusChange) -> bool {
+    let comment = &revision.comment;
+    comment.updated_at != comment.created_at && comment.updated_at >= change.at
+}
+
+impl fmt::Display for Unapproved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoRevision => f.write_str(
+                "it has no plan revision, and steprail.toml wants each plan approved before its steps commit; post the plan with post_plan",
+            ),
+            Self::InBacklog { number } => write!(
+                f,
+                "plan revision {number} awaits approval: the issue is in backlog, and a member must move it out into a status that starts work"
+            ),
+            Self::NotMovedOut { number, status } => write!(
+                f,
+                "plan revision {number} awaits approval, but nobody moved the issue out of backlog since it was posted and it is in `{status}`; a member must move it to backlog and then out of it"
+            ),
+            Self::NotForWork { number, to } => write!(
+                f,
+                "plan revision {number} is not approved: the issue last left backlog for `{to}`, a status that starts no work"
+            ),
+            Self::ByWriter { number } => write!(
+                f,
+                "plan revision {number} is not approved: the issue was last moved out of backlog by the person this session writes to Multica as, which an agent could do too; a member other than them must move it"
+            ),
+            Self::NotByMember { number, by } => write!(
+                f,
+                "plan revision {number} is not approved: the issue was last moved out of backlog by {}, not by a member",
+                match by {
+                    Actor::Agent(_) => "an agent",
+                    Actor::System => "Multica",
+                    Actor::Member { .. } | Actor::Other(_) => "something other than a member",
+                }
+            ),
+            Self::Edited { number, by } => write!(
+                f,
+                "plan revision {number} was approved by {by}, but its comment changed after that; post the plan again with post_plan for a new approval"
+            ),
+            Self::RequirementsChanged { number } => write!(
+                f,
+                "the issue's description changed after plan revision {number} was posted, so its approval no longer holds; post a plan revision for the description as it is now"
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use steprail_multica::{AgentId, Comment, CommentId, IssueId, IssueKey, StatusCategory};
+
+    use super::*;
+    use crate::plan_revision::{self, PlanRevision};
+
+    const DESCRIPTION: &str = "Sign in with Google.";
+
+    fn at(minute: u32) -> jiff::Timestamp {
+        format!("2026-11-29T10:{minute:02}:00Z").parse().unwrap()
+    }
+
+    fn member(user: &str) -> Actor {
+        Actor::Member {
+            user: UserId::from(user),
+            name: Some(format!("{user}'s name")),
+        }
+    }
+
+    fn moved(by: Actor, from: &str, to: &str, minute: u32) -> TimelineEntry {
+        TimelineEntry::StatusChanged(StatusChange {
+            by,
+            from: StatusKey::from(from),
+            to: StatusKey::from(to),
+            at: at(minute),
+        })
+    }
+
+    /// A timeline whose plan revision is posted at minute 1 and edited at `edited`, followed by
+    /// `changes`, with the revisions read from it.
+    fn timeline(
+        edited: u32,
+        changes: Vec<TimelineEntry>,
+    ) -> (Vec<TimelineEntry>, Vec<PlanRevision>) {
+        let content = plan_revision::render(
+            1,
+            &Requirements::of(DESCRIPTION),
+            "1. Add the form.",
+            None,
+            None,
+        );
+        let mut entries = vec![
+            moved(member("lee"), "backlog", "todo", 0),
+            TimelineEntry::Comment(Comment {
+                id: CommentId::from("revision-1"),
+                author: Actor::Agent(AgentId::from("agent-1")),
+                parent: None,
+                content,
+                created_at: at(1),
+                updated_at: at(edited),
+                deleted: false,
+            }),
+        ];
+        entries.extend(changes);
+        let revisions = plan_revision::revisions(&entries).unwrap();
+        (entries, revisions)
+    }
+
+    fn issue(status: &str, description: &str) -> Issue {
+        Issue {
+            id: IssueId::from("issue-9"),
+            key: IssueKey::from("APP-12"),
+            title: "Sign-in".to_owned(),
+            description: description.to_owned(),
+            status: StatusKey::from(status),
+            project: None,
+        }
+    }
+
+    fn catalog() -> StatusCatalog {
+        [
+            ("backlog", StatusCategory::Unstarted),
+            ("todo", StatusCategory::Unstarted),
+            ("in_progress", StatusCategory::Started),
+            ("done", StatusCategory::Done),
+        ]
+        .into_iter()
+        .map(|(key, category)| (StatusKey::from(key), category))
+        .collect()
+    }
+
+    fn agent() -> Actor {
+        Actor::Agent(AgentId::from("agent-1"))
+    }
+
+    fn parked() -> TimelineEntry {
+        moved(agent(), "todo", "backlog", 2)
+    }
+
+    fn person() -> Writer {
+        Writer::Member(UserId::from("kim"))
+    }
+
+    /// Judges a revision posted at minute 1, edited at `edited` and followed by `changes`, on an
+    /// issue in `status` whose description is `DESCRIPTION`.
+    fn judged(
+        edited: u32,
+        changes: Vec<TimelineEntry>,
+        status: &str,
+        writer: &Writer,
+    ) -> Result<Approved, Unapproved> {
+        judged_with(edited, changes, status, DESCRIPTION, writer)
+    }
+
+    fn judged_with(
+        edited: u32,
+        changes: Vec<TimelineEntry>,
+        status: &str,
+        description: &str,
+        writer: &Writer,
+    ) -> Result<Approved, Unapproved> {
+        let (entries, revisions) = timeline(edited, changes);
+        judge(
+            &entries,
+            &revisions,
+            &issue(status, description),
+            &catalog(),
+            writer,
+        )
+    }
+
+    fn approved_by(user: &str) -> Approved {
+        Approved {
+            number: 1,
+            by: format!("{user}'s name"),
+        }
+    }
+
+    #[test]
+    fn another_member_moving_the_plan_out_of_backlog_approves_it() {
+        let approving = || vec![parked(), moved(member("lee"), "backlog", "todo", 3)];
+        assert_eq!(
+            judged(1, approving(), "todo", &person()),
+            Ok(approved_by("lee"))
+        );
+        assert_eq!(
+            judged(2, approving(), "todo", &person()),
+            Ok(approved_by("lee")),
+            "edited before the approval"
+        );
+        let by_the_owner = vec![parked(), moved(member("kim"), "backlog", "in_progress", 3)];
+        assert_eq!(
+            judged(1, by_the_owner, "in_progress", &Writer::Agent),
+            Ok(approved_by("kim")),
+            "a run writes as its agent, so the daemon owner approves"
+        );
+    }
+
+    #[test]
+    fn no_other_move_and_no_changed_plan_or_description_counts() {
+        let approving = || vec![parked(), moved(member("lee"), "backlog", "todo", 3)];
+        let refused = [
+            (
+                judged(1, vec![parked()], "backlog", &person()),
+                Unapproved::InBacklog { number: 1 },
+            ),
+            (
+                judged(1, vec![], "todo", &person()),
+                Unapproved::NotMovedOut {
+                    number: 1,
+                    status: StatusKey::from("todo"),
+                },
+            ),
+            (
+                judged(
+                    1,
+                    vec![parked(), moved(member("kim"), "backlog", "todo", 3)],
+                    "todo",
+                    &person(),
+                ),
+                Unapproved::ByWriter { number: 1 },
+            ),
+            (
+                judged(
+                    1,
+                    vec![parked(), moved(agent(), "backlog", "todo", 3)],
+                    "todo",
+                    &Writer::Agent,
+                ),
+                Unapproved::NotByMember {
+                    number: 1,
+                    by: agent(),
+                },
+            ),
+            (
+                judged(
+                    1,
+                    vec![parked(), moved(Actor::System, "backlog", "todo", 3)],
+                    "todo",
+                    &Writer::Agent,
+                ),
+                Unapproved::NotByMember {
+                    number: 1,
+                    by: Actor::System,
+                },
+            ),
+            (
+                judged(
+                    1,
+                    vec![
+                        parked(),
+                        moved(member("lee"), "backlog", "todo", 3),
+                        moved(member("lee"), "todo", "backlog", 4),
+                        moved(member("lee"), "backlog", "done", 5),
+                    ],
+                    "done",
+                    &person(),
+                ),
+                Unapproved::NotForWork {
+                    number: 1,
+                    to: StatusKey::from("done"),
+                },
+            ),
+            (
+                judged(3, approving(), "todo", &person()),
+                Unapproved::Edited {
+                    number: 1,
+                    by: "lee's name".to_owned(),
+                },
+            ),
+            (
+                judged_with(
+                    1,
+                    approving(),
+                    "todo",
+                    "Sign in with Google and GitHub.",
+                    &person(),
+                ),
+                Unapproved::RequirementsChanged { number: 1 },
+            ),
+        ];
+        for (judged, expected) in refused {
+            assert_eq!(judged, Err(expected));
+        }
+        assert_eq!(
+            judge(&[], &[], &issue("todo", DESCRIPTION), &catalog(), &person()),
+            Err(Unapproved::NoRevision)
+        );
+    }
+}

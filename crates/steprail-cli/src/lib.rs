@@ -2,6 +2,7 @@
 //! of a checkout in a local session or a Multica run; and the wrappers, the commands custom runtime
 //! profiles name, which prepare a run and become its agent CLI in a sandbox.
 
+mod approval;
 mod base_commit;
 mod checks;
 mod git;

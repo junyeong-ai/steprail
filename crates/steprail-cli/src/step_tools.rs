@@ -2,20 +2,24 @@ use std::fmt::Write as _;
 use std::io;
 use std::num::NonZeroU32;
 
-use steprail_contract::{PicturesCommand, RepoContract, StepTrailers};
+use steprail_contract::{Approver, PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
     Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId, RunStart,
-    StatusKey,
+    StatusKey, TimelineEntry,
 };
 use tempfile::TempDir;
 
+use crate::approval::{self, Approved, Unapproved, Writer};
 use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{self, PlanError, PlanRevision, Requirements};
-use crate::step_report::{self, Pictures, StepReport};
+use crate::step_report::{self, Pictures, Plan, StepReport};
+
+/// What a run waiting for an approval does.
+const RUN_WAITS: &str = " End this run once nothing else is left: the member's move out of backlog starts the next run, which continues on this branch.";
 
 /// How many of an issue's most recently active comment threads `open_issue` shows.
 const RECENT_THREADS: NonZeroU32 = NonZeroU32::new(10).expect("ten is not zero");
@@ -71,6 +75,12 @@ pub(crate) enum StepError {
         "the plan is the same as plan revision {number}; post a plan revision when the plan changes"
     )]
     PlanUnchanged { number: u32 },
+    #[error("{key} cannot commit a step yet: {reason}.{}", if *in_run { RUN_WAITS } else { "" })]
+    NotApproved {
+        key: IssueKey,
+        reason: Unapproved,
+        in_run: bool,
+    },
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error(transparent)]
@@ -89,6 +99,23 @@ struct Linked {
     run: Option<RunId>,
     /// The comment a run must answer under, when a comment started it.
     reply_to: Option<CommentId>,
+}
+
+/// The issue's plan revisions as `open_issue` shows them.
+enum Planned {
+    Read {
+        revisions: Vec<PlanRevision>,
+        approval: ApprovalState,
+    },
+    Unreadable(PlanError),
+}
+
+/// Whether the latest plan revision is approved, as `open_issue` shows it.
+enum ApprovalState {
+    NotRequired,
+    Judged(Result<Approved, Unapproved>),
+    /// The contract or Multica could not be read to judge it.
+    Unknown(String),
 }
 
 impl StepTools {
@@ -148,14 +175,20 @@ impl StepTools {
             }
         };
         let comments = self.multica.recent_comments(&issue.id, RECENT_THREADS)?;
-        let latest = plan_revision::revisions(&self.multica.timeline(&issue.id)?)
-            .map(|mut revisions| revisions.pop());
+        let timeline = self.multica.timeline(&issue.id)?;
+        let plan = match plan_revision::revisions(&timeline) {
+            Ok(revisions) => Planned::Read {
+                approval: self.approval_state(&timeline, &revisions, &issue),
+                revisions,
+            },
+            Err(error) => Planned::Unreadable(error),
+        };
         let branch = self.git.current_branch()?;
         Ok(describe(
             &issue,
             branch.as_deref(),
             &followed,
-            &latest,
+            &plan,
             &comments,
         ))
     }
@@ -245,6 +278,9 @@ Until it is there, no move can approve the plan: a member must move it to backlo
             return Err(StepError::NothingChanged);
         }
         let outside_commits = self.outside_commits(&base.commit, &linked)?;
+        let timeline = self.multica.timeline(&linked.issue.id)?;
+        let revisions = plan_revision::revisions(&timeline)?;
+        let approved = self.approved(&base, &timeline, &revisions, &linked.issue)?;
         let declared = base
             .contract
             .as_ref()
@@ -256,7 +292,9 @@ Until it is there, no move can approve the plan: a member must move it to backlo
 
         let trailers = StepTrailers {
             issue: linked.issue.id.to_string(),
-            plan_revision: None,
+            plan_revision: revisions
+                .last()
+                .map(|revision| revision.comment.id.to_string()),
             run: linked.run.as_ref().map(ToString::to_string),
         };
         let message = match summary.trim() {
@@ -278,6 +316,7 @@ Until it is there, no move can approve the plan: a member must move it to backlo
             summary,
             commit: &commit,
             branch: &branch,
+            plan: plan_line(revisions.last(), approved.as_ref()),
             checks: match base.contract {
                 None => step_report::Checks::NoContract,
                 Some(_) => step_report::Checks::Passed(&passed),
@@ -316,6 +355,74 @@ Until it is there, no move can approve the plan: a member must move it to backlo
             pictured.as_ref(),
             &linked.issue.key,
         ))
+    }
+
+    /// The approval of the latest plan revision when the contract wants one, refused when it is
+    /// not approved, or `None` when the contract wants none.
+    fn approved(
+        &self,
+        base: &Base,
+        timeline: &[TimelineEntry],
+        revisions: &[PlanRevision],
+        issue: &Issue,
+    ) -> Result<Option<Approved>, StepError> {
+        match base
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.approval.plan)
+        {
+            None => Ok(None),
+            Some(Approver::AnotherMember) => self
+                .judge(timeline, revisions, issue)?
+                .map(Some)
+                .map_err(|reason| StepError::NotApproved {
+                    key: issue.key.clone(),
+                    reason,
+                    in_run: self.run.is_some(),
+                }),
+        }
+    }
+
+    /// Judges the latest of `revisions`, reading the status catalog and the identity the step
+    /// tools write as.
+    fn judge(
+        &self,
+        timeline: &[TimelineEntry],
+        revisions: &[PlanRevision],
+        issue: &Issue,
+    ) -> Result<Result<Approved, Unapproved>, StepError> {
+        let writer = match &self.run {
+            Some(_) => Writer::Agent,
+            None => Writer::Member(self.multica.signed_in_user()?.id),
+        };
+        let catalog = self.multica.status_catalog()?;
+        Ok(approval::judge(
+            timeline, revisions, issue, &catalog, &writer,
+        ))
+    }
+
+    /// Whether the issue's plans need approval and, if they do, whether the latest is approved.
+    fn approval_state(
+        &self,
+        timeline: &[TimelineEntry],
+        revisions: &[PlanRevision],
+        issue: &Issue,
+    ) -> ApprovalState {
+        let base = match Base::read(&self.git) {
+            Ok(base) => base,
+            Err(error) => return ApprovalState::Unknown(error.to_string()),
+        };
+        match base
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.approval.plan)
+        {
+            None => ApprovalState::NotRequired,
+            Some(Approver::AnotherMember) => match self.judge(timeline, revisions, issue) {
+                Ok(judged) => ApprovalState::Judged(judged),
+                Err(error) => ApprovalState::Unknown(error.to_string()),
+            },
+        }
     }
 
     /// Pictures the base commit and the step commit and compares them. The pictures that differ are
@@ -460,12 +567,29 @@ fn tell_finished(
     told
 }
 
+/// The step report's plan line: the revision the step was made under, and who approved it.
+fn plan_line<'a>(
+    latest: Option<&PlanRevision>,
+    approved: Option<&'a Approved>,
+) -> Option<Plan<'a>> {
+    let latest = latest?;
+    Some(match approved {
+        None => Plan::Posted {
+            number: latest.number,
+        },
+        Some(approved) => Plan::Approved {
+            number: approved.number,
+            by: &approved.by,
+        },
+    })
+}
+
 /// An issue as the agent reads it from `open_issue`.
 fn describe(
     issue: &Issue,
     branch: Option<&str>,
     followed: &Followed,
-    latest: &Result<Option<PlanRevision>, PlanError>,
+    plan: &Planned,
     comments: &[Comment],
 ) -> String {
     let mut text = format!(
@@ -490,17 +614,38 @@ fn describe(
             description
         }
     );
-    match latest {
-        Ok(None) => text.push_str("\nNo plan revision yet.\n"),
-        Ok(Some(revision)) => {
-            let _ = write!(
-                text,
-                "\nPlan revision {} ({}):\n{}\n",
-                revision.number, revision.comment.id, revision.plan
-            );
-        }
-        Err(error) => {
+    match plan {
+        Planned::Unreadable(error) => {
             let _ = write!(text, "\nThe plan revisions cannot be read: {error}\n");
+        }
+        Planned::Read {
+            revisions,
+            approval,
+        } => {
+            match revisions.last() {
+                None => text.push_str("\nNo plan revision yet.\n"),
+                Some(revision) => {
+                    let _ = write!(
+                        text,
+                        "\nPlan revision {} ({}):\n{}\n",
+                        revision.number, revision.comment.id, revision.plan
+                    );
+                }
+            }
+            let _ = match approval {
+                ApprovalState::NotRequired => {
+                    writeln!(text, "Approval: the repository needs none for its plans.")
+                }
+                ApprovalState::Judged(Ok(approved)) => {
+                    writeln!(text, "Approval: approved by {}.", approved.by)
+                }
+                ApprovalState::Judged(Err(unapproved)) => {
+                    writeln!(text, "Approval: not yet; {unapproved}.")
+                }
+                ApprovalState::Unknown(error) => {
+                    writeln!(text, "Approval: cannot be judged: {error}")
+                }
+            };
         }
     }
     let comments: Vec<&Comment> = comments.iter().filter(|comment| !comment.deleted).collect();
@@ -558,6 +703,8 @@ case "$1 $2" in
     printf '%s' '{"id": "comment-1", "revision": 1}' ;;
   "issue timeline") cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
+  "user profile") printf '%s' '{"id": "kim", "name": "Kim"}' ;;
+  "issue-status list") printf '%s' '[{"key": "backlog", "category": "unstarted"}, {"key": "todo", "category": "unstarted"}]' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
@@ -651,6 +798,78 @@ esac
             tools.post_plan(" 1. Add the form. \n"),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
+    }
+
+    #[test]
+    fn a_step_commits_under_a_plan_only_once_another_member_approved_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(
+            root.path(),
+            "version = 0\n[approval]\nplan = \"another_member\"\n",
+        );
+        tools.post_plan("1. Add the form.").unwrap();
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        let entry = |kind: &str, id: &str, by: &str, minute: u32| {
+            let mut entry = serde_json::json!({
+                "type": kind, "id": id, "actor_type": "member", "actor_id": by,
+                "actor_name": by.to_uppercase(), "created_at": format!("2026-11-29T10:{minute:02}:00Z"),
+            });
+            if kind == "comment" {
+                entry["content"] = posted.clone().into();
+                entry["updated_at"] = entry["created_at"].clone();
+            }
+            entry
+        };
+        let moved = |by: &str, from: &str, to: &str, minute: u32| {
+            let mut entry = entry("activity", &format!("move-{minute}"), by, minute);
+            entry["action"] = "status_changed".into();
+            entry["details"] = serde_json::json!({"from": from, "to": to});
+            entry
+        };
+        let write_timeline = |entries: Vec<serde_json::Value>| {
+            fs::write(
+                root.path().join("timeline.json"),
+                serde_json::Value::from(entries).to_string(),
+            )
+            .unwrap();
+        };
+        write_timeline(vec![
+            entry("comment", "comment-1", "kim", 1),
+            moved("kim", "todo", "backlog", 2),
+            moved("kim", "backlog", "todo", 3),
+        ]);
+        fs::write(work.join("form.txt"), "form").unwrap();
+        let refused = tools.finish_step("Add the form", "").unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                StepError::NotApproved {
+                    reason: Unapproved::ByWriter { number: 1 },
+                    in_run: false,
+                    ..
+                }
+            ),
+            "{refused}"
+        );
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n"
+        );
+
+        write_timeline(vec![
+            entry("comment", "comment-1", "kim", 1),
+            moved("kim", "todo", "backlog", 2),
+            moved("lee", "backlog", "todo", 3),
+        ]);
+        tools.finish_step("Add the form", "").unwrap();
+        assert!(
+            git(&work, &["log", "-1", "--format=%b"]).contains("Steprail-Plan-Revision: comment-1"),
+        );
+        assert!(
+            fs::read_to_string(root.path().join("comment.md"))
+                .unwrap()
+                .contains("- 플랜: 리비전 1, 승인한 사람 LEE\n")
+        );
     }
 
     #[test]

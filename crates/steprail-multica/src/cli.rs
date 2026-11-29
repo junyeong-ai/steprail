@@ -157,6 +157,14 @@ pub enum RunStart {
     Suppressed,
 }
 
+impl FromIterator<(StatusKey, StatusCategory)> for StatusCatalog {
+    fn from_iter<T: IntoIterator<Item = (StatusKey, StatusCategory)>>(statuses: T) -> Self {
+        Self {
+            categories: statuses.into_iter().collect(),
+        }
+    }
+}
+
 impl StatusCatalog {
     /// The category of `key`, or `None` for a status the catalog does not hold.
     #[must_use]
