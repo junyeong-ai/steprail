@@ -20,6 +20,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 데몬 | daemon | `daemon` | The Multica process on a machine that takes runs for the runtimes there and starts their commands. | worker |
 | 런타임 프로필 | runtime profile | `runtime_profile` | Multica's registration of a command that daemons start for agents, in one protocol family. Steprail's wrappers are registered as custom runtime profiles. | |
 | 실행 | run | `run`, `Run` | One execution of an agent on an issue. Multica calls it a task (`MULTICA_TASK_ID`); here it is a run, because "task" reads as the work itself, which is the issue. | task |
+| 앱 API | App API | | The HTTP API Multica's apps and the `multica` CLI call. Multica does not version it, so Steprail reaches it only through the `multica` CLI. | |
 
 ## Parts
 
@@ -30,6 +31,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 샌드박스 | sandbox | `sandbox` | The agent CLI's own sandbox, as the wrapper sets it for a run. The agent edits files in the checkout and cannot write the repository's git directory, so only the step tools commit. | |
 | 단계 | step | `step` | One step of the plan a run follows. The agent ends it by calling the step tools. Not a milestone of building Steprail. | |
 | 단계 도구 | step tools | `step_tools` | The MCP server the agent CLI starts for a run, outside the sandbox. At each step boundary the agent calls it, and it runs the repository's checks, commits the step, pushes it and reports to the issue. | |
+| 저장소 계약 | repository contract | `steprail.toml`, `RepoContract` | What a repository declares for Steprail to follow: its setup commands, writable paths, checks, evidence, pull request and approval rules. Read at the base commit a run's branch started from, never from the run's own changes. | |
 | 플러그인 | plugin | `plugin` | Steprail's Multica plugin: an issue panel that shows a run's plan, pictures and overlaps. It only shows; nothing done in it counts as an approval. | |
 
 ## What the check reads

@@ -3,7 +3,8 @@
 Steprail makes the changes coding agents leave in a repository trustworthy. It runs on Multica, which owns
 issues, agents, runs and every screen people use. Steprail adds three parts: a wrapper that starts the agent
 CLI in a sandbox, step tools the agent calls to check, commit and report each step from outside that sandbox,
-and a plugin that shows the work on the issue.
+and a plugin that shows the work on the issue. The product's scope is
+`docs/decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md`.
 
 This repository is built mostly by agents. Its structure is chosen so an agent can find the one place a
 fact lives, and so a mistake is caught by a check rather than by a reader.
@@ -20,6 +21,7 @@ on which.
 | Which language a sentence is written in | `.claude/rules/language.md` |
 | How Rust here is written | `.claude/rules/rust.md` |
 | How the rules, hooks and checks are kept | `.claude/rules/harness.md` |
+| Why something is built or decided this way | `docs/decisions/`, in Korean; how a record is written is `.claude/rules/decision-records.md` |
 
 Find the one place a fact lives before writing it again; point to it instead.
 
