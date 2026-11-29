@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use steprail_contract::{PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
-    ActorType, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId,
+    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId,
 };
 use tempfile::TempDir;
 
@@ -227,7 +227,8 @@ impl StepTools {
                 linked.reply_to.as_ref(),
                 &report.to_string(),
             ),
-        };
+        }
+        .map(drop);
         Ok(tell_finished(
             &report,
             &pushed,
@@ -443,6 +444,7 @@ fn describe(issue: &Issue, branch: Option<&str>, moved: &Moved, comments: &[Comm
             description
         }
     );
+    let comments: Vec<&Comment> = comments.iter().filter(|comment| !comment.deleted).collect();
     if comments.is_empty() {
         text.push_str("\nNo comments.\n");
         return text;
@@ -453,10 +455,13 @@ fn describe(issue: &Issue, branch: Option<&str>, moved: &Moved, comments: &[Comm
     );
     for comment in comments {
         let author = match &comment.author {
-            ActorType::Member => "a member",
-            ActorType::Agent => "an agent",
-            ActorType::System => "Multica",
-            ActorType::Other(kind) => kind.as_str(),
+            Actor::Member {
+                name: Some(name), ..
+            } => name.as_str(),
+            Actor::Member { name: None, .. } => "a member",
+            Actor::Agent(_) => "an agent",
+            Actor::System => "Multica",
+            Actor::Other(kind) => kind.as_str(),
         };
         let _ = write!(
             text,
@@ -490,7 +495,8 @@ case "$1 $2" in
   "issue comment")
     cat > "$(dirname "$0")/comment.md"
     printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
-    find . -type f | sort > "$(dirname "$0")/comment-files" ;;
+    find . -type f | sort > "$(dirname "$0")/comment-files"
+    printf '%s' '{"id": "comment-1", "revision": 1}' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;

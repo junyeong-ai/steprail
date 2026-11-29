@@ -18,8 +18,9 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 이슈 키 | issue key | `IssueKey` | What people read and type for an issue, such as `APP-12`: Multica's `identifier`. A local session's branch is named for it. | |
 | 에이전트 | agent | `agent` | A Multica agent: what an issue is assigned to, with the runtime it runs on. Not the agent CLI. | |
 | 에이전트 CLI | agent CLI | `AgentCli` | The coding agent command line a run starts: Claude Code or Codex, as the runtime profile's protocol family (`claude`, `codex`) names it. | |
-| 멤버 | member | `member` | A person in a Multica workspace, and the `actor_type` Multica records for what a person does. The other actor types are `agent` and `system`. | |
+| 멤버 | member | `member` | A person in a Multica workspace, and the `actor_type` Multica records for what a person does, with their user id (`UserId`) as the actor. The other actor types are `agent` and `system`. | |
 | 상태 | status | `status` | The column an issue is in on Multica's board. A change of it is a timeline activity (`status_changed`) with its actor. | |
+| 상태 카탈로그 | status catalog | `StatusCatalog` | A workspace's statuses, each with its category: unstarted, started, done or closed. The built-in ones are fixed; owners and admins add custom ones. `multica issue-status list` reads it. | |
 | 타임라인 | timeline | `timeline` | An issue's history in Multica: its comments and activities, each with who did it (`actor_type`, `actor_id`) and when. `multica issue timeline` reads it. | |
 | 데몬 | daemon | `daemon` | The Multica process on a machine that takes runs for the runtimes there and starts their commands. | worker |
 | 데몬 소유자 | daemon owner | `owner` | The person whose machine and Multica sign-in a daemon runs on, and who owns the runtimes it registers. A run there uses that machine, its agent CLI subscriptions and its forge credentials. | |

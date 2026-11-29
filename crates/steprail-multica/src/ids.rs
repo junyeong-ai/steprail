@@ -45,3 +45,40 @@ id!(
     /// A project's id.
     ProjectId
 );
+id!(
+    /// A Multica user's id: who a member is, and what the timeline records as a member's
+    /// `actor_id`.
+    UserId
+);
+id!(
+    /// A status's key, such as `todo`: what an issue records as its status and what
+    /// `multica issue status` takes.
+    StatusKey
+);
+
+impl StatusKey {
+    /// The status that parks work. Multica starts no run for an issue in it, and starts the
+    /// assigned agent's run when a status change takes the issue out of it.
+    #[must_use]
+    pub fn backlog() -> Self {
+        Self("backlog".to_owned())
+    }
+
+    /// The built-in status of work that is ready to start.
+    #[must_use]
+    pub fn todo() -> Self {
+        Self("todo".to_owned())
+    }
+
+    /// The built-in status of work that was dropped.
+    #[must_use]
+    pub fn cancelled() -> Self {
+        Self("cancelled".to_owned())
+    }
+
+    /// Whether this is the backlog.
+    #[must_use]
+    pub fn is_backlog(&self) -> bool {
+        self.0 == "backlog"
+    }
+}

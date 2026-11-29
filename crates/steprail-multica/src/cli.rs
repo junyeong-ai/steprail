@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -5,7 +6,7 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use serde::Deserialize;
 
-use crate::ids::{CommentId, IssueId, IssueKey, ProjectId, RunId};
+use crate::ids::{AgentId, CommentId, IssueId, IssueKey, ProjectId, RunId, StatusKey, UserId};
 use crate::run::RunContext;
 
 /// The `multica` CLI, signed in as its environment says. In a run it reads the run token, the
@@ -38,19 +39,25 @@ pub struct Issue {
     /// Its description, in Markdown. Empty when it has none.
     pub description: String,
     /// The status it is in.
-    pub status: String,
+    pub status: StatusKey,
     /// The project it belongs to, if any.
     pub project: Option<ProjectId>,
 }
 
-/// Who did something Multica records, as its `actor_type` or `author_type` says.
+/// Who did something Multica records, as its `actor_type` and `actor_id` (or `author_type` and
+/// `author_id`) say.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ActorType {
-    /// A person.
-    Member,
+pub enum Actor {
+    /// A person, with the name Multica shows for them when it gives one.
+    Member {
+        /// Their user id.
+        user: UserId,
+        /// Their name.
+        name: Option<String>,
+    },
     /// A Multica agent, through a run token.
-    Agent,
-    /// Multica itself, such as an automation.
+    Agent(AgentId),
+    /// Multica itself, such as its pull request automation.
     System,
     /// A kind this Steprail does not know, by its name.
     Other(String),
@@ -62,13 +69,113 @@ pub struct Comment {
     /// Its id.
     pub id: CommentId,
     /// Who wrote it.
-    pub author: ActorType,
+    pub author: Actor,
     /// The comment it replies to, if it is a reply.
     pub parent: Option<CommentId>,
-    /// What it says, in Markdown.
+    /// What it says, in Markdown. A deleted comment keeps what Multica leaves of it.
     pub content: String,
     /// When it was written.
     pub created_at: jiff::Timestamp,
+    /// When its content last changed, or its thread was last resolved or reopened: `created_at`
+    /// until one of those happens. Reactions and attachments leave it as it is.
+    pub updated_at: jiff::Timestamp,
+    /// Whether it was deleted.
+    pub deleted: bool,
+}
+
+/// A comment just posted, as `multica issue comment update` needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedComment {
+    /// Its id.
+    pub id: CommentId,
+    /// The revision Multica holds it at, which an update must name. It rises on reactions and
+    /// attachments too, so it does not tell an edit apart.
+    revision: u64,
+}
+
+/// What an issue's timeline holds that Steprail reads, in Multica's order: oldest first, by when
+/// it happened and then by id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimelineEntry {
+    /// A comment.
+    Comment(Comment),
+    /// A change of the issue's status.
+    StatusChanged(StatusChange),
+}
+
+/// A change of an issue's status, from its timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusChange {
+    /// Who changed it.
+    pub by: Actor,
+    /// The status it left.
+    pub from: StatusKey,
+    /// The status it moved to.
+    pub to: StatusKey,
+    /// When.
+    pub at: jiff::Timestamp,
+}
+
+/// The lifecycle category of a status. The built-in statuses fall into the first four, and a
+/// custom status is created in one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusCategory {
+    /// Not started: `backlog`, `todo`.
+    Unstarted,
+    /// Under way: `in_progress`, `in_review`, `blocked`.
+    Started,
+    /// Finished: `done`.
+    Done,
+    /// Dropped: `cancelled`.
+    Closed,
+    /// A category this Steprail does not know, by its name.
+    Other(String),
+}
+
+/// A workspace's statuses with the category of each, archived ones included, since an issue can
+/// still be in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusCatalog {
+    categories: BTreeMap<StatusKey, StatusCategory>,
+}
+
+/// A Multica user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    /// Their id.
+    pub id: UserId,
+    /// Their name.
+    pub name: String,
+}
+
+/// Whether a status change may start the issue's assigned agent's run, as Multica decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunStart {
+    /// Multica decides, as for any status change.
+    Allowed,
+    /// No run starts (`--no-start`).
+    Suppressed,
+}
+
+impl StatusCatalog {
+    /// The category of `key`, or `None` for a status the catalog does not hold.
+    #[must_use]
+    pub fn category(&self, key: &StatusKey) -> Option<&StatusCategory> {
+        self.categories.get(key)
+    }
+
+    /// Whether `change` takes the issue out of `backlog` into a status that is neither backlog nor
+    /// finished nor dropped: the change Multica starts the issue's assigned agent's run on. A
+    /// status the catalog does not hold does not count.
+    #[must_use]
+    pub fn leaves_backlog_for_work(&self, change: &StatusChange) -> bool {
+        change.from.is_backlog()
+            && !change.to.is_backlog()
+            && matches!(
+                self.category(&change.to),
+                Some(StatusCategory::Unstarted | StatusCategory::Started)
+            )
+    }
 }
 
 /// Something a project lists.
@@ -234,6 +341,65 @@ impl Multica {
         parse_comments(&stdout).map_err(|error| error.into_multica(&args))
     }
 
+    /// What `issue`'s timeline holds that Steprail reads: its comments and its status changes. A
+    /// timeline holds at most the latest 2000 comments and the latest 2000 activities.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn timeline(&self, issue: &IssueId) -> Result<Vec<TimelineEntry>, MulticaError> {
+        let args = ["issue", "timeline", issue.as_ref(), "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_timeline(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The workspace's statuses and their categories.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn status_catalog(&self) -> Result<StatusCatalog, MulticaError> {
+        let args = [
+            "issue-status",
+            "list",
+            "--include-archived",
+            "--output",
+            "json",
+        ];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_status_catalog(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The user the CLI is signed in as. With a run token Multica answers with the runtime's
+    /// owner, not the run's agent, so it says nothing about who a run writes as.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn signed_in_user(&self) -> Result<User, MulticaError> {
+        let args = ["user", "profile", "get", "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_user(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Moves `issue` to `status`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not move it.
+    pub fn set_status(
+        &self,
+        issue: &IssueId,
+        status: &StatusKey,
+        run_start: RunStart,
+    ) -> Result<(), MulticaError> {
+        let mut args = vec!["issue", "status", issue.as_ref(), status.as_ref()];
+        if run_start == RunStart::Suppressed {
+            args.push("--no-start");
+        }
+        self.call(&args, None, None).map(drop)
+    }
+
     /// What a project lists, in its order.
     ///
     /// # Errors
@@ -285,13 +451,14 @@ impl Multica {
     ///
     /// # Errors
     ///
-    /// Returns why the CLI did not post it.
+    /// Returns why the CLI did not post it, or that it posted and printed what this Steprail
+    /// cannot read.
     pub fn comment(
         &self,
         issue: &IssueId,
         reply_to: Option<&CommentId>,
         content: &str,
-    ) -> Result<(), MulticaError> {
+    ) -> Result<PostedComment, MulticaError> {
         self.post_comment(issue, reply_to, content, None)
     }
 
@@ -301,7 +468,8 @@ impl Multica {
     ///
     /// # Errors
     ///
-    /// Returns why the CLI did not post it.
+    /// Returns why the CLI did not post it, or that it posted and printed what this Steprail
+    /// cannot read.
     pub fn comment_attaching(
         &self,
         issue: &IssueId,
@@ -309,8 +477,34 @@ impl Multica {
         content: &str,
         dir: &Path,
         files: &[String],
-    ) -> Result<(), MulticaError> {
+    ) -> Result<PostedComment, MulticaError> {
         self.post_comment(issue, reply_to, content, Some((dir, files)))
+    }
+
+    /// Replaces the content of `comment`, which must still be at the revision it was posted at.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not update it, such as a revision that moved on.
+    pub fn update_comment(
+        &self,
+        comment: &PostedComment,
+        content: &str,
+    ) -> Result<PostedComment, MulticaError> {
+        let revision = comment.revision.to_string();
+        let args = [
+            "issue",
+            "comment",
+            "update",
+            comment.id.as_ref(),
+            "--expected-revision",
+            revision.as_str(),
+            "--content-stdin",
+            "--output",
+            "json",
+        ];
+        let stdout = self.call(&args, None, Some(content))?.stdout;
+        parse_posted_comment(&stdout).map_err(|error| error.into_multica(&args))
     }
 
     fn post_comment(
@@ -319,8 +513,16 @@ impl Multica {
         reply_to: Option<&CommentId>,
         content: &str,
         attached: Option<(&Path, &[String])>,
-    ) -> Result<(), MulticaError> {
-        let mut args = vec!["issue", "comment", "add", issue.as_ref(), "--content-stdin"];
+    ) -> Result<PostedComment, MulticaError> {
+        let mut args = vec![
+            "issue",
+            "comment",
+            "add",
+            issue.as_ref(),
+            "--content-stdin",
+            "--output",
+            "json",
+        ];
         if let Some(parent) = reply_to {
             args.extend(["--parent", parent.as_ref()]);
         }
@@ -330,7 +532,8 @@ impl Multica {
             }
             dir
         });
-        self.call(&args, dir, Some(content)).map(drop)
+        let stdout = self.call(&args, dir, Some(content))?.stdout;
+        parse_posted_comment(&stdout).map_err(|error| error.into_multica(&args))
     }
 
     /// Runs the CLI with `args`. What a call that succeeds writes to stderr is returned, not
@@ -463,19 +666,34 @@ fn parse_issue(text: &str) -> Result<Issue, ParseError> {
         key: IssueKey(key),
         title: issue.title,
         description: issue.description.unwrap_or_default(),
-        status: issue.status,
+        status: StatusKey(issue.status),
         project: present(issue.project_id).map(ProjectId),
     })
 }
 
-impl ActorType {
-    fn from_name(name: &str) -> Self {
-        match name {
-            "member" => Self::Member,
-            "agent" => Self::Agent,
-            "system" => Self::System,
-            other => Self::Other(other.to_owned()),
-        }
+fn timestamp(value: &str, what: impl FnOnce() -> String) -> Result<jiff::Timestamp, ParseError> {
+    value.parse().map_err(|error| {
+        ParseError(format!(
+            "{} has {value:?}, which is not a time: {error}",
+            what()
+        ))
+    })
+}
+
+fn actor(kind: &str, id: &str, name: Option<String>) -> Result<Actor, ParseError> {
+    let id = present(Some(id.to_owned()));
+    match kind {
+        "member" => id
+            .map(|user| Actor::Member {
+                user: UserId(user),
+                name: present(name),
+            })
+            .ok_or_else(|| ParseError("a member is recorded without an id".to_owned())),
+        "agent" => id
+            .map(|agent| Actor::Agent(AgentId(agent)))
+            .ok_or_else(|| ParseError("an agent is recorded without an id".to_owned())),
+        "system" => Ok(Actor::System),
+        other => Ok(Actor::Other(other.to_owned())),
     }
 }
 
@@ -483,9 +701,13 @@ impl ActorType {
 struct ListedComment {
     id: String,
     author_type: String,
+    #[serde(default)]
+    author_id: String,
     parent_id: Option<String>,
     content: String,
     created_at: String,
+    updated_at: String,
+    deleted_at: Option<String>,
 }
 
 fn parse_comments(text: &str) -> Result<Vec<Comment>, ParseError> {
@@ -493,21 +715,161 @@ fn parse_comments(text: &str) -> Result<Vec<Comment>, ParseError> {
     comments
         .into_iter()
         .map(|comment| {
-            let created_at = comment.created_at.parse().map_err(|error| {
-                ParseError(format!(
-                    "comment {} has `created_at` {:?}, which is not a time: {error}",
-                    comment.id, comment.created_at
-                ))
-            })?;
             Ok(Comment {
-                id: CommentId(comment.id),
-                author: ActorType::from_name(&comment.author_type),
+                created_at: timestamp(&comment.created_at, || {
+                    format!("comment {} `created_at`", comment.id)
+                })?,
+                updated_at: timestamp(&comment.updated_at, || {
+                    format!("comment {} `updated_at`", comment.id)
+                })?,
+                author: actor(&comment.author_type, &comment.author_id, None)?,
                 parent: present(comment.parent_id).map(CommentId),
                 content: comment.content,
-                created_at,
+                deleted: comment.deleted_at.is_some(),
+                id: CommentId(comment.id),
             })
         })
         .collect()
+}
+
+#[derive(Deserialize)]
+struct ListedEntry {
+    #[serde(rename = "type")]
+    kind: String,
+    id: String,
+    actor_type: String,
+    #[serde(default)]
+    actor_id: String,
+    actor_name: Option<String>,
+    created_at: String,
+    action: Option<String>,
+    details: Option<serde_json::Value>,
+    content: Option<String>,
+    parent_id: Option<String>,
+    updated_at: Option<String>,
+    deleted_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StatusDetails {
+    from: String,
+    to: String,
+}
+
+fn parse_timeline(text: &str) -> Result<Vec<TimelineEntry>, ParseError> {
+    let entries: Vec<ListedEntry> = json(text)?;
+    let mut read = Vec::new();
+    for entry in entries {
+        let at = timestamp(&entry.created_at, || {
+            format!("timeline entry {} `created_at`", entry.id)
+        })?;
+        match (entry.kind.as_str(), entry.action.as_deref()) {
+            ("comment", _) => {
+                let updated_at = entry.updated_at.as_deref().ok_or_else(|| {
+                    ParseError(format!("comment {} has no `updated_at`", entry.id))
+                })?;
+                read.push(TimelineEntry::Comment(Comment {
+                    author: actor(&entry.actor_type, &entry.actor_id, entry.actor_name)?,
+                    parent: present(entry.parent_id).map(CommentId),
+                    content: entry.content.unwrap_or_default(),
+                    created_at: at,
+                    updated_at: timestamp(updated_at, || {
+                        format!("comment {} `updated_at`", entry.id)
+                    })?,
+                    deleted: entry.deleted_at.is_some(),
+                    id: CommentId(entry.id),
+                }));
+            }
+            ("activity", Some("status_changed")) => {
+                let details: StatusDetails = entry
+                    .details
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|error| ParseError(format!("status change {}: {error}", entry.id)))?
+                    .ok_or_else(|| {
+                        ParseError(format!("status change {} has no `details`", entry.id))
+                    })?;
+                let (Some(from), Some(to)) =
+                    (present(Some(details.from)), present(Some(details.to)))
+                else {
+                    return Err(ParseError(format!(
+                        "status change {} has a blank `from` or `to`",
+                        entry.id
+                    )));
+                };
+                read.push(TimelineEntry::StatusChanged(StatusChange {
+                    by: actor(&entry.actor_type, &entry.actor_id, entry.actor_name)?,
+                    from: StatusKey(from),
+                    to: StatusKey(to),
+                    at,
+                }));
+            }
+            _ => {}
+        }
+    }
+    Ok(read)
+}
+
+#[derive(Deserialize)]
+struct ListedStatus {
+    key: String,
+    category: String,
+}
+
+fn parse_status_catalog(text: &str) -> Result<StatusCatalog, ParseError> {
+    let statuses: Vec<ListedStatus> = json(text)?;
+    let mut categories = BTreeMap::new();
+    for status in statuses {
+        let Some(key) = present(Some(status.key)) else {
+            return Err(ParseError("a status has a blank `key`".to_owned()));
+        };
+        let category = match status.category.as_str() {
+            "unstarted" => StatusCategory::Unstarted,
+            "started" => StatusCategory::Started,
+            "done" => StatusCategory::Done,
+            "closed" => StatusCategory::Closed,
+            other => StatusCategory::Other(other.to_owned()),
+        };
+        if categories
+            .insert(StatusKey(key.clone()), category)
+            .is_some()
+        {
+            return Err(ParseError(format!("the status `{key}` is listed twice")));
+        }
+    }
+    Ok(StatusCatalog { categories })
+}
+
+#[derive(Deserialize)]
+struct ListedUser {
+    id: String,
+    name: String,
+}
+
+fn parse_user(text: &str) -> Result<User, ParseError> {
+    let user: ListedUser = json(text)?;
+    let id =
+        present(Some(user.id)).ok_or_else(|| ParseError("the user has a blank `id`".to_owned()))?;
+    Ok(User {
+        id: UserId(id),
+        name: user.name,
+    })
+}
+
+#[derive(Deserialize)]
+struct ListedPostedComment {
+    id: String,
+    revision: u64,
+}
+
+fn parse_posted_comment(text: &str) -> Result<PostedComment, ParseError> {
+    let posted: ListedPostedComment = json(text)?;
+    let id = present(Some(posted.id))
+        .ok_or_else(|| ParseError("the comment has a blank `id`".to_owned()))?;
+    Ok(PostedComment {
+        id: CommentId(id),
+        revision: posted.revision,
+    })
 }
 
 #[derive(Deserialize)]
@@ -597,7 +959,7 @@ mod tests {
                 key: IssueKey("APP-12".to_owned()),
                 title: "Sign-in".to_owned(),
                 description: "Steps".to_owned(),
-                status: "todo".to_owned(),
+                status: StatusKey::todo(),
                 project: Some(ProjectId("project-3".to_owned())),
             })
         );
@@ -617,51 +979,229 @@ mod tests {
         }
     }
 
+    fn member(user: &str, name: Option<&str>) -> Actor {
+        Actor::Member {
+            user: UserId(user.to_owned()),
+            name: name.map(str::to_owned),
+        }
+    }
+
+    fn status(key: &str) -> StatusKey {
+        StatusKey(key.to_owned())
+    }
+
     #[test]
-    fn comments_keep_who_wrote_them_and_what_they_reply_to() {
+    fn comments_keep_who_wrote_them_what_they_reply_to_and_when_they_changed() {
         let listing = r#"[
-            {"id": "c1", "issue_id": "issue-9", "author_type": "member", "author_id": "m1", "content": "Please add tests", "type": "comment", "parent_id": null, "created_at": "2026-11-29T10:00:00+09:00"},
-            {"id": "c2", "issue_id": "issue-9", "author_type": "agent", "author_id": "a1", "content": "Done", "parent_id": "c1", "created_at": "2026-11-29T11:00:00Z"},
-            {"id": "c3", "issue_id": "issue-9", "author_type": "bot", "author_id": "b1", "content": "?", "created_at": "2026-11-29T12:00:00Z"}
+            {"id": "c1", "author_type": "member", "author_id": "u1", "content": "Please add tests", "type": "comment", "parent_id": null, "created_at": "2026-11-29T10:00:00+09:00", "updated_at": "2026-11-29T10:00:00+09:00", "revision": 1},
+            {"id": "c2", "author_type": "agent", "author_id": "a1", "content": "Done", "parent_id": "c1", "created_at": "2026-11-29T11:00:00Z", "updated_at": "2026-11-29T11:05:00Z", "revision": 3},
+            {"id": "c3", "author_type": "bot", "author_id": "b1", "content": "", "created_at": "2026-11-29T12:00:00Z", "updated_at": "2026-11-29T12:00:00Z", "deleted_at": "2026-11-29T12:30:00Z"}
         ]"#;
         let comments = parse_comments(listing).unwrap();
-        let read: Vec<(&ActorType, Option<&str>, String)> = comments
+        let read: Vec<(&Actor, Option<&str>, String, String, bool)> = comments
             .iter()
             .map(|comment| {
                 (
                     &comment.author,
                     comment.parent.as_ref().map(AsRef::as_ref),
                     comment.created_at.to_string(),
+                    comment.updated_at.to_string(),
+                    comment.deleted,
                 )
             })
             .collect();
         assert_eq!(
             read,
             [
-                (&ActorType::Member, None, "2026-11-29T01:00:00Z".to_owned()),
                 (
-                    &ActorType::Agent,
-                    Some("c1"),
-                    "2026-11-29T11:00:00Z".to_owned()
+                    &member("u1", None),
+                    None,
+                    "2026-11-29T01:00:00Z".to_owned(),
+                    "2026-11-29T01:00:00Z".to_owned(),
+                    false
                 ),
                 (
-                    &ActorType::Other("bot".to_owned()),
+                    &Actor::Agent(AgentId("a1".to_owned())),
+                    Some("c1"),
+                    "2026-11-29T11:00:00Z".to_owned(),
+                    "2026-11-29T11:05:00Z".to_owned(),
+                    false
+                ),
+                (
+                    &Actor::Other("bot".to_owned()),
                     None,
-                    "2026-11-29T12:00:00Z".to_owned()
+                    "2026-11-29T12:00:00Z".to_owned(),
+                    "2026-11-29T12:00:00Z".to_owned(),
+                    true
                 ),
             ]
         );
     }
 
     #[test]
-    fn a_comment_without_a_time_is_refused() {
+    fn a_comment_without_a_time_or_an_author_id_is_refused() {
         let error = parse_comments(
-            r#"[{"id": "c1", "author_type": "member", "content": "x", "created_at": ""}]"#,
+            r#"[{"id": "c1", "author_type": "member", "author_id": "u1", "content": "x", "created_at": "", "updated_at": ""}]"#,
         )
         .unwrap_err();
         assert!(
-            error.0.starts_with("comment c1 has `created_at` \"\""),
+            error.0.starts_with("comment c1 `created_at` has \"\""),
             "{error:?}"
+        );
+        for kind in ["member", "agent"] {
+            let listing = format!(
+                r#"[{{"id": "c1", "author_type": "{kind}", "author_id": " ", "content": "x", "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z"}}]"#
+            );
+            let error = parse_comments(&listing).unwrap_err();
+            assert!(
+                error
+                    .0
+                    .ends_with(&format!("{kind} is recorded without an id")),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_timeline_keeps_comments_and_status_changes_in_its_order() {
+        let timeline = r#"[
+            {"type": "activity", "id": "e1", "actor_type": "member", "actor_id": "u1", "actor_name": "Kim", "created_at": "2026-11-29T10:00:00Z", "action": "created", "details": {}},
+            {"type": "comment", "id": "c1", "actor_type": "agent", "actor_id": "a1", "created_at": "2026-11-29T10:01:00Z", "content": "<!-- plan -->", "updated_at": "2026-11-29T10:02:00Z", "revision": 2, "comment_type": "comment"},
+            {"type": "activity", "id": "e2", "actor_type": "agent", "actor_id": "a1", "created_at": "2026-11-29T10:03:00Z", "action": "status_changed", "details": {"from": "todo", "to": "backlog"}},
+            {"type": "activity", "id": "e3", "actor_type": "member", "actor_id": "u2", "actor_name": "Lee", "created_at": "2026-11-29T10:04:00Z", "action": "status_changed", "details": {"from": "backlog", "to": "todo"}},
+            {"type": "activity", "id": "e4", "actor_type": "system", "actor_id": "", "created_at": "2026-11-29T10:05:00Z", "action": "status_changed", "details": {"from": "todo", "to": "done", "source": "pr_automation"}}
+        ]"#;
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        assert_eq!(
+            parse_timeline(timeline),
+            Ok(vec![
+                TimelineEntry::Comment(Comment {
+                    id: CommentId("c1".to_owned()),
+                    author: Actor::Agent(AgentId("a1".to_owned())),
+                    parent: None,
+                    content: "<!-- plan -->".to_owned(),
+                    created_at: at("2026-11-29T10:01:00Z"),
+                    updated_at: at("2026-11-29T10:02:00Z"),
+                    deleted: false,
+                }),
+                TimelineEntry::StatusChanged(StatusChange {
+                    by: Actor::Agent(AgentId("a1".to_owned())),
+                    from: status("todo"),
+                    to: status("backlog"),
+                    at: at("2026-11-29T10:03:00Z"),
+                }),
+                TimelineEntry::StatusChanged(StatusChange {
+                    by: member("u2", Some("Lee")),
+                    from: status("backlog"),
+                    to: status("todo"),
+                    at: at("2026-11-29T10:04:00Z"),
+                }),
+                TimelineEntry::StatusChanged(StatusChange {
+                    by: Actor::System,
+                    from: status("todo"),
+                    to: status("done"),
+                    at: at("2026-11-29T10:05:00Z"),
+                }),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_status_change_without_both_statuses_is_refused() {
+        for details in [
+            r#"{"from": "backlog"}"#,
+            r#"{"from": "backlog", "to": " "}"#,
+            "null",
+        ] {
+            let timeline = format!(
+                r#"[{{"type": "activity", "id": "e1", "actor_type": "member", "actor_id": "u1", "created_at": "2026-11-29T10:00:00Z", "action": "status_changed", "details": {details}}}]"#
+            );
+            let error = parse_timeline(&timeline).unwrap_err();
+            assert!(
+                error.0.starts_with("status change e1"),
+                "{details}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_leaving_backlog_for_a_status_that_is_not_finished_starts_work() {
+        let catalog = parse_status_catalog(
+            r#"[
+                {"id": "s1", "key": "backlog", "name": "", "category": "unstarted", "is_system": true},
+                {"id": "s2", "key": "todo", "name": "", "category": "unstarted", "is_system": true},
+                {"id": "s3", "key": "in_progress", "name": "", "category": "started", "is_system": true},
+                {"id": "s4", "key": "done", "name": "", "category": "done", "is_system": true},
+                {"id": "s5", "key": "cancelled", "name": "", "category": "closed", "is_system": true},
+                {"id": "s6", "key": "spec_review", "name": "Spec review", "category": "started", "is_system": false},
+                {"id": "s7", "key": "wont_do", "name": "Won't do", "category": "closed", "is_system": false, "archived_at": "2026-11-01T00:00:00Z"}
+            ]"#,
+        )
+        .unwrap();
+        let change = |from: &str, to: &str| StatusChange {
+            by: member("u1", None),
+            from: status(from),
+            to: status(to),
+            at: jiff::Timestamp::UNIX_EPOCH,
+        };
+        for (from, to) in [
+            ("backlog", "todo"),
+            ("backlog", "in_progress"),
+            ("backlog", "spec_review"),
+        ] {
+            assert!(
+                catalog.leaves_backlog_for_work(&change(from, to)),
+                "{from} -> {to}"
+            );
+        }
+        for (from, to) in [
+            ("todo", "in_progress"),
+            ("backlog", "backlog"),
+            ("backlog", "done"),
+            ("backlog", "cancelled"),
+            ("backlog", "wont_do"),
+            ("backlog", "not_in_the_catalog"),
+        ] {
+            assert!(
+                !catalog.leaves_backlog_for_work(&change(from, to)),
+                "{from} -> {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_catalog_listing_a_status_twice_is_refused() {
+        assert_eq!(
+            parse_status_catalog(
+                r#"[{"key": "todo", "category": "unstarted"}, {"key": "todo", "category": "started"}]"#
+            ),
+            Err(ParseError("the status `todo` is listed twice".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_signed_in_user_and_a_posted_comment_read_their_ids() {
+        assert_eq!(
+            parse_user(
+                r#"{"id": "u1", "name": "Kim", "email": "kim@example.com", "language": "ko"}"#
+            ),
+            Ok(User {
+                id: UserId("u1".to_owned()),
+                name: "Kim".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_user(r#"{"id": "", "name": "Kim"}"#),
+            Err(ParseError("the user has a blank `id`".to_owned()))
+        );
+        assert_eq!(
+            parse_posted_comment(
+                r#"{"id": "c1", "issue_id": "issue-9", "revision": 1, "content": "x"}"#
+            ),
+            Ok(PostedComment {
+                id: CommentId("c1".to_owned()),
+                revision: 1,
+            })
         );
     }
 
