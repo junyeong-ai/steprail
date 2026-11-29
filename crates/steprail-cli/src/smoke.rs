@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use steprail_multica::{
-    Actor, AgentId, Issue, IssueId, Multica, MulticaError, NewIssue, RunContext, RunStart,
-    RunState, StatusCatalog, StatusKey, TimelineEntry, User,
+    Actor, AgentId, Issue, IssueId, IssueKey, Multica, MulticaError, NewIssue, RunContext,
+    RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry, User,
 };
 
 use crate::approval::{self, Unapproved, Writer};
@@ -29,6 +29,9 @@ const DESCRIPTION: &str =
     "`steprail-smoke`가 Multica의 동작을 확인하려고 만든 이슈입니다. 확인이 끝나면 취소됩니다.";
 const PROBE_PLAN: &str = "스모크 시험의 탐침이 남긴 플랜입니다.";
 const PROBE_EDIT: &str = "탐침이 이 댓글을 고쳤습니다.";
+const RELATED_TITLE: &str = "Steprail 스모크 시험의 관련 이슈";
+const FINISHED_TITLE: &str = "Steprail 스모크 시험의 끝난 이슈";
+const PROBE_RELATED: &str = "스모크 시험의 탐침이 실행 토큰으로 이 이슈에 남긴 댓글입니다.";
 
 /// The operator's check of a Multica deployment.
 #[derive(Debug, Parser)]
@@ -52,6 +55,8 @@ enum SmokeError {
     Multica(#[from] MulticaError),
     #[error("the probe's run has no issue")]
     RunWithoutIssue,
+    #[error("the probe found no unfinished issue \"{RELATED_TITLE}\" naming {key} in its project")]
+    NoRelated { key: IssueKey },
     #[error(
         "no run of the agent on issue {issue} ended within {} minutes; is its runtime online?",
         WAIT.as_secs() / 60
@@ -91,8 +96,10 @@ pub(crate) fn main(args: Vec<OsString>) -> ExitCode {
     }
 }
 
-/// The probe: posts a plan revision with the run token, edits it a second later, and parks the
-/// issue in backlog, then tells the daemon the run completed, in the `claude` protocol's terms.
+/// The probe: posts a plan revision with the run token and edits it a second later, comments on
+/// the related issue it finds among the project's unfinished ones and makes its issue wait on it,
+/// and parks its issue in backlog, then tells the daemon the run completed, in the `claude`
+/// protocol's terms.
 fn probe(multica: &Multica, run: &RunContext) -> ExitCode {
     std::thread::spawn(|| std::io::copy(&mut std::io::stdin(), &mut std::io::sink()));
     let acted = act(multica, run);
@@ -128,13 +135,34 @@ fn act(multica: &Multica, run: &RunContext) -> Result<(), SmokeError> {
     let posted = multica.comment(&issue.id, run_issue.trigger_comment.as_ref(), &content)?;
     std::thread::sleep(EDIT_AFTER);
     multica.update_comment(&posted, &format!("{content}\n{PROBE_EDIT}\n"))?;
+    let related = related_to(multica, &issue)?;
+    multica.comment(&related.id, None, PROBE_RELATED)?;
+    multica.add_blocker(&issue.id, &related.key)?;
     multica.set_status(&issue.id, &StatusKey::backlog(), RunStart::Allowed)?;
     Ok(())
 }
 
-/// The operator's check: creates an issue for the agent in backlog and moves it out, which starts
-/// the probe's run, then moves it out of backlog again and judges what the timeline recorded. The
-/// issue is cancelled at the end, whatever was found.
+/// The related issue the operator made for `issue`, found as the step tools find the work in
+/// flight: among its project's unfinished issues.
+fn related_to(multica: &Multica, issue: &Issue) -> Result<Issue, SmokeError> {
+    let missing = || SmokeError::NoRelated {
+        key: issue.key.clone(),
+    };
+    let project = issue.project.as_ref().ok_or_else(missing)?;
+    multica
+        .project_issues(project, &multica.status_catalog()?.unfinished())?
+        .into_iter()
+        .find(|other| {
+            other.title == RELATED_TITLE && other.description.contains(issue.key.as_ref())
+        })
+        .ok_or_else(missing)
+}
+
+/// The operator's check: creates an issue for the agent in backlog, a related issue and a cancelled
+/// one beside it, and moves the first out of backlog, which starts the probe's run. Then it moves
+/// that issue out of backlog again and judges what Multica recorded. Every issue it made is
+/// cancelled at the end, whatever was found: the check's first, since cancelling the related issue
+/// it waits on would wake its agent.
 fn check(multica: &Multica, agent: &AgentId, project: &str) -> ExitCode {
     let checked = observe(multica, agent, project);
     match checked {
@@ -172,14 +200,67 @@ fn observe(
         assignee: Some(agent),
         status: Some(&StatusKey::backlog()),
     })?;
-    let judged = run_and_judge(multica, agent, &me, &issue.id);
-    let closed = multica.set_status(&issue.id, &StatusKey::cancelled(), RunStart::Suppressed);
+    let mut beside = Vec::new();
+    let judged = make_beside(multica, project, &issue, &mut beside)
+        .and_then(|beside| run_and_judge(multica, agent, &me, &issue.id, &beside));
+    let closed: Vec<String> = [&issue.id]
+        .into_iter()
+        .chain(&beside)
+        .filter_map(|made| {
+            multica
+                .set_status(made, &StatusKey::cancelled(), RunStart::Suppressed)
+                .err()
+                .map(|error| format!("{made}: {error}"))
+        })
+        .collect();
     let mut checked = judged?;
     checked.push(Checked {
-        what: "the check's issue is cancelled",
-        failure: closed.err().map(|error| error.to_string()),
+        what: "the issues the check made are cancelled",
+        failure: (!closed.is_empty()).then(|| closed.join("; ")),
     });
     Ok((issue.key.to_string(), checked))
+}
+
+/// The issues made beside the check's: one for the probe to relate to, and a cancelled one an
+/// unfinished listing must leave out.
+struct Beside {
+    related: IssueId,
+    finished: IssueId,
+}
+
+/// Makes them, noting in `made` each one that is not cancelled yet, so it is cancelled whatever
+/// happens next.
+fn make_beside(
+    multica: &Multica,
+    project: &str,
+    issue: &Issue,
+    made: &mut Vec<IssueId>,
+) -> Result<Beside, SmokeError> {
+    let related = multica.create_issue(&NewIssue {
+        title: RELATED_TITLE,
+        description: &format!(
+            "{} 스모크 시험이 관련 작업으로 쓰는 이슈입니다. 확인이 끝나면 취소됩니다.",
+            issue.key
+        ),
+        project,
+        assignee: None,
+        status: Some(&StatusKey::backlog()),
+    })?;
+    made.push(related.id.clone());
+    let finished = multica.create_issue(&NewIssue {
+        title: FINISHED_TITLE,
+        description: DESCRIPTION,
+        project,
+        assignee: None,
+        status: Some(&StatusKey::cancelled()),
+    })?;
+    if finished.status != StatusKey::cancelled() {
+        made.push(finished.id.clone());
+    }
+    Ok(Beside {
+        related: related.id,
+        finished: finished.id,
+    })
 }
 
 fn run_and_judge(
@@ -187,6 +268,7 @@ fn run_and_judge(
     agent: &AgentId,
     me: &User,
     issue: &IssueId,
+    beside: &Beside,
 ) -> Result<Vec<Checked>, SmokeError> {
     multica.set_status(issue, &StatusKey::todo(), RunStart::Allowed)?;
     let ended = wait_for_run(multica, agent, issue)?;
@@ -201,9 +283,66 @@ fn run_and_judge(
     let timeline = multica.timeline(issue)?;
     let catalog = multica.status_catalog()?;
     let issue = multica.issue(issue.as_ref())?;
+    let listed = match &issue.project {
+        Some(project) => multica.project_issues(project, &catalog.unfinished())?,
+        None => Vec::new(),
+    };
+    let related_timeline = multica.timeline(&beside.related)?;
     let mut checked = vec![started];
     checked.extend(judge(&timeline, &catalog, &issue, me, agent));
+    checked.extend(judge_relations(
+        &listed,
+        beside,
+        &related_timeline,
+        &issue,
+        agent,
+    ));
     Ok(checked)
+}
+
+/// What Multica shows of the work in flight the check made: the unfinished listing holds the
+/// related issue and leaves out the cancelled one, and the probe's comment on the related issue
+/// and its issue's wait on it are there.
+fn judge_relations(
+    listed: &[Issue],
+    beside: &Beside,
+    related_timeline: &[TimelineEntry],
+    issue: &Issue,
+    agent: &AgentId,
+) -> Vec<Checked> {
+    let lists = |id: &IssueId| listed.iter().any(|listed| listed.id == *id);
+    let comment = related_timeline.iter().find_map(|entry| match entry {
+        TimelineEntry::Comment(comment) if comment.content.contains(PROBE_RELATED) => Some(comment),
+        TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
+    });
+    vec![
+        Checked {
+            what: "a listing by several statuses holds those statuses' issues only",
+            failure: match (lists(&beside.related), lists(&beside.finished)) {
+                (true, false) => None,
+                (related, finished) => Some(format!(
+                    "the unfinished listing {} the backlog issue and {} the cancelled one",
+                    if related { "held" } else { "left out" },
+                    if finished { "held" } else { "left out" }
+                )),
+            },
+        },
+        Checked {
+            what: "a run's comment on another issue is recorded as its agent",
+            failure: match comment.map(|comment| &comment.author) {
+                Some(Actor::Agent(by)) if by == agent => None,
+                other => Some(format!("saw {other:?}, not the agent {agent}")),
+            },
+        },
+        Checked {
+            what: "a run makes its issue wait on another",
+            failure: (!issue
+                .blockers
+                .iter()
+                .any(|blocker| blocker.issue == beside.related && !blocker.closed))
+            .then(|| format!("{} waits on {:?}", issue.key, issue.blockers)),
+        },
+    ]
 }
 
 /// How the newest run of `agent` on `issue` ended.
@@ -332,7 +471,7 @@ fn judge(
 
 #[cfg(test)]
 mod tests {
-    use steprail_multica::{Comment, CommentId, IssueKey, StatusCategory, StatusChange, UserId};
+    use steprail_multica::{Blocker, Comment, CommentId, StatusCategory, StatusChange, UserId};
 
     use super::*;
 
@@ -431,6 +570,85 @@ mod tests {
             .filter(|check| check.failure.is_some())
             .collect();
         assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    fn issue(id: &str, key: &str, blockers: Vec<Blocker>) -> Issue {
+        Issue {
+            id: IssueId::from(id),
+            key: IssueKey::from(key),
+            title: TITLE.to_owned(),
+            description: DESCRIPTION.to_owned(),
+            status: StatusKey::todo(),
+            project: None,
+            priority: steprail_multica::Priority::None,
+            assignee: None,
+            parent: None,
+            stage: None,
+            blockers,
+            last_activity_at: None,
+        }
+    }
+
+    #[test]
+    fn the_work_in_flight_checks_hold_only_when_multica_records_the_probe_s_relations() {
+        let beside = Beside {
+            related: IssueId::from("issue-10"),
+            finished: IssueId::from("issue-11"),
+        };
+        let waiting = issue(
+            "issue-9",
+            "SMK-1",
+            vec![Blocker {
+                issue: IssueId::from("issue-10"),
+                key: IssueKey::from("SMK-2"),
+                title: RELATED_TITLE.to_owned(),
+                closed: false,
+                by_stage: false,
+            }],
+        );
+        let commented = |by: Actor| {
+            vec![TimelineEntry::Comment(Comment {
+                id: CommentId::from("c2"),
+                author: by,
+                parent: None,
+                content: PROBE_RELATED.to_owned(),
+                created_at: at(2),
+                updated_at: at(2),
+                deleted: false,
+            })]
+        };
+        let agent = AgentId::from("agent-1");
+        let held = judge_relations(
+            &[issue("issue-10", "SMK-2", Vec::new())],
+            &beside,
+            &commented(Actor::Agent(agent.clone())),
+            &waiting,
+            &agent,
+        );
+        assert!(held.iter().all(|check| check.failure.is_none()), "{held:?}");
+
+        let failed: Vec<&str> = judge_relations(
+            &[
+                issue("issue-10", "SMK-2", Vec::new()),
+                issue("issue-11", "SMK-3", Vec::new()),
+            ],
+            &beside,
+            &commented(member()),
+            &issue("issue-9", "SMK-1", Vec::new()),
+            &agent,
+        )
+        .iter()
+        .filter(|check| check.failure.is_some())
+        .map(|check| check.what)
+        .collect();
+        assert_eq!(
+            failed,
+            [
+                "a listing by several statuses holds those statuses' issues only",
+                "a run's comment on another issue is recorded as its agent",
+                "a run makes its issue wait on another",
+            ]
+        );
     }
 
     #[test]
