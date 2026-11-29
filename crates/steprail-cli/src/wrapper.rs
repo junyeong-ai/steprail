@@ -93,7 +93,7 @@ pub(crate) enum Refusal {
     )]
     LocalDirectory,
     #[error(
-        "이 프로젝트는 저장소의 `{pinned}` 브랜치에서 일을 시작하도록 고정했습니다. Steprail은 원격의 기본 브랜치 `{default}`를 기준으로 기준 커밋, 저장소 계약, 겹침, 풀 리퀘스트의 대상을 정하므로 이 실행을 맡지 않습니다. 프로젝트의 저장소 자원에서 고정한 ref를 지우면 맡습니다."
+        "이 프로젝트는 저장소의 `{pinned}` 브랜치에서 일을 시작하도록 고정했습니다. Steprail은 원격의 기본 브랜치(`{default}`)를 기준으로 기준 커밋, 저장소 계약, 겹침, 풀 리퀘스트의 대상을 정하므로 이 실행을 맡지 않습니다. 프로젝트의 저장소 자원에서 고정한 ref를 지우면 맡습니다."
     )]
     PinnedBranch { pinned: String, default: String },
     #[error("기준 커밋이나 그 커밋의 저장소 계약을 읽지 못했습니다.\n\n```\n{0}\n```")]
@@ -117,10 +117,10 @@ pub(crate) enum Refusal {
         "에이전트의 MCP 설정에 이름이 `{0}`인 서버가 둘 있습니다. `steprail`은 단계 도구의 이름입니다."
     )]
     McpServer(String),
-    #[error("`{flag}`로 받은 값을 읽지 못했습니다: {reason}")]
+    #[error("`{flag}` 인자로 받은 값을 읽지 못했습니다: {reason}")]
     Unreadable { flag: &'static str, reason: String },
     #[error(
-        "단계 도구 `{}`이 래퍼 옆에 없습니다. 이 저장소의 checkout에서 `cargo install --path crates/steprail-cli --locked`로 둘을 함께 설치합니다.",
+        "단계 도구(`{}`)가 래퍼 옆에 없습니다. 이 저장소의 checkout에서 `cargo install --path crates/steprail-cli --locked`로 둘을 함께 설치합니다.",
         .0.display()
     )]
     StepToolsMissing(PathBuf),
