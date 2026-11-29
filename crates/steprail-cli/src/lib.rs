@@ -18,6 +18,7 @@ mod smoke;
 mod step_report;
 mod step_tools;
 mod timeout;
+mod work_in_flight;
 mod wrapper;
 
 use std::error::Error;

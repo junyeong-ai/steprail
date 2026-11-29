@@ -4,6 +4,7 @@ use std::time::Duration;
 use crate::checks::Passed;
 use crate::git::{CommitSha, LoggedCommit};
 use crate::pictures::PictureComparison;
+use steprail_multica::IssueKey;
 
 /// How many outside commits, or places pictured the same, a step report lists before it only
 /// counts the rest.
@@ -23,6 +24,20 @@ pub(crate) struct StepReport<'a> {
     pub(crate) outside_commits: &'a [LoggedCommit],
     /// `None` when the repository declares no pictures command.
     pub(crate) pictures: Option<Pictures<'a>>,
+    /// `None` when the issue is in no project.
+    pub(crate) overlaps: Option<Overlaps<'a>>,
+}
+
+pub(crate) enum Overlaps<'a> {
+    Gathered {
+        /// Each unfinished issue whose branch changed some of the paths this branch changed, with
+        /// those paths.
+        overlapping: Vec<(&'a IssueKey, &'a [String])>,
+        /// How many unfinished issues have changes nobody can tell.
+        unknown: usize,
+    },
+    /// The work in flight could not be gathered.
+    Unknown,
 }
 
 pub(crate) enum Plan<'a> {
@@ -112,12 +127,58 @@ impl fmt::Display for StepReport<'_> {
                 writeln!(f, "  - 그 밖에 {rest}개")?;
             }
         }
+        overlaps(f, self.overlaps.as_ref())?;
         match &self.pictures {
             None => Ok(()),
             Some(Pictures::Unpictured(reason)) => writeln!(f, "- 사진: {reason}"),
             Some(Pictures::Compared(comparison)) => pictures(f, comparison),
         }
     }
+}
+
+/// The paths this branch and other unfinished issues' branches both changed.
+fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::Result {
+    let (overlapping, unknown) = match overlaps {
+        None => return Ok(()),
+        Some(Overlaps::Unknown) => {
+            return writeln!(f, "- 겹침: 진행 중인 다른 이슈를 읽지 못해 알 수 없습니다.");
+        }
+        Some(Overlaps::Gathered {
+            overlapping,
+            unknown,
+        }) => (overlapping, *unknown),
+    };
+    if overlapping.is_empty() {
+        writeln!(
+            f,
+            "- 겹침: push된 다른 이슈의 브랜치와 함께 바꾼 경로가 없습니다."
+        )?;
+    } else {
+        writeln!(
+            f,
+            "- 겹침: 진행 중인 다른 이슈의 브랜치와 함께 바꾼 경로가 있습니다."
+        )?;
+        for (key, paths) in overlapping {
+            let listed: Vec<String> = paths
+                .iter()
+                .take(LISTED)
+                .map(|path| format!("`{path}`"))
+                .collect();
+            let rest = paths.len().saturating_sub(LISTED);
+            if rest > 0 {
+                writeln!(f, "  - {key}: {} 그 밖에 {rest}개", listed.join(", "))?;
+            } else {
+                writeln!(f, "  - {key}: {}", listed.join(", "))?;
+            }
+        }
+    }
+    if unknown > 0 {
+        writeln!(
+            f,
+            "  - 브랜치를 push하지 않았거나 읽지 못한 이슈 {unknown}개는 알 수 없습니다."
+        )?;
+    }
+    Ok(())
 }
 
 /// The picture comparison: its counts, the pictures that differ side by side, and the places and
@@ -221,6 +282,7 @@ mod tests {
             push: Push::Failed,
             outside_commits: &outside,
             pictures: None,
+            overlaps: None,
         };
         assert_eq!(
             report.to_string(),
@@ -252,6 +314,7 @@ mod tests {
                 push: Push::Pushed,
                 outside_commits: &[],
                 pictures: None,
+                overlaps: None,
             }
             .to_string()
         };
@@ -278,6 +341,7 @@ mod tests {
             push: Push::Pushed,
             outside_commits: &outside,
             pictures: None,
+            overlaps: None,
         }
         .to_string();
         assert_eq!(shown.matches("  - `abcdef` x\n").count(), LISTED);
@@ -307,6 +371,7 @@ mod tests {
             push: Push::Pushed,
             outside_commits: &[],
             pictures: Some(Pictures::Compared(&comparison)),
+            overlaps: None,
         }
         .to_string();
         assert!(

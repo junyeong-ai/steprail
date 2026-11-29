@@ -17,6 +17,26 @@ pub(crate) fn key_of(branch: &str) -> Option<&str> {
     branch.strip_prefix(PREFIX).filter(|key| !key.is_empty())
 }
 
+/// The keys of the issues whose branches the remote has, fetched so that their changes can be
+/// read with [`changed_paths`].
+pub(crate) fn fetch_pushed(git: &Git) -> Result<Vec<String>, GitError> {
+    let keys: Vec<String> = git
+        .remote_branches(PREFIX)?
+        .iter()
+        .filter_map(|branch| key_of(branch))
+        .map(str::to_owned)
+        .collect();
+    if !keys.is_empty() {
+        git.fetch_branches(PREFIX)?;
+    }
+    Ok(keys)
+}
+
+/// The paths the pushed branch of the issue `key` changed since it left the default branch.
+pub(crate) fn changed_paths(git: &Git, key: &str) -> Result<Vec<String>, GitError> {
+    git.changed_on(&format!("{PREFIX}{key}"))
+}
+
 /// Whose checkout the branch is followed in, which decides what happens to a local branch that
 /// was never pushed and holds no commit of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +243,36 @@ mod tests {
             Err(BranchError::Diverged { .. })
         ));
         assert_eq!(git(&ours, &["branch", "--show-current"]), "main");
+    }
+
+    #[test]
+    fn the_paths_a_pushed_branch_and_this_checkout_changed_are_read_from_git() {
+        let root = tempfile::tempdir().unwrap();
+        let [ours, theirs] = <[_; 2]>::try_from(clones(root.path(), 2)).unwrap();
+        git(
+            &theirs,
+            &["switch", "--quiet", "--create", "steprail/APP-7"],
+        );
+        std::fs::write(theirs.join("form.txt"), "form").unwrap();
+        git(&theirs, &["add", "form.txt"]);
+        commit(&theirs, "their step");
+        git(&theirs, &["push", "--quiet", "origin", "steprail/APP-7"]);
+
+        let mine = Git::discover(&ours).unwrap();
+        assert_eq!(fetch_pushed(&mine).unwrap(), ["APP-7"]);
+        assert_eq!(changed_paths(&mine, "APP-7").unwrap(), ["form.txt"]);
+
+        let base = mine.base_commit().unwrap().unwrap();
+        std::fs::write(ours.join("committed.txt"), "x").unwrap();
+        git(&ours, &["add", "committed.txt"]);
+        commit(&ours, "my step");
+        std::fs::write(ours.join("staged.txt"), "x").unwrap();
+        git(&ours, &["add", "staged.txt"]);
+        std::fs::write(ours.join("new file.txt"), "x").unwrap();
+        assert_eq!(
+            mine.changed_since(&base).unwrap(),
+            ["committed.txt", "new file.txt", "staged.txt"]
+        );
     }
 
     #[test]

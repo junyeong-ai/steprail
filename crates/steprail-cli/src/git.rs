@@ -324,6 +324,55 @@ impl Git {
         Ok(!self.is_ancestor(&local, REMOTE_HEAD)?)
     }
 
+    /// The branches the remote has whose names start with `prefix`, asking the remote rather than
+    /// the last fetch.
+    pub(crate) fn remote_branches(&self, prefix: &str) -> Result<Vec<String>, GitError> {
+        let pattern = format!("refs/heads/{prefix}*");
+        let args = ["ls-remote", "--heads", REMOTE, &pattern];
+        let listed = text(&args, self.success(&args)?)?;
+        Ok(listed
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|(_, reference)| reference.strip_prefix("refs/heads/"))
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Fetches every branch of the remote whose name starts with `prefix` into its remote-tracking
+    /// ref.
+    pub(crate) fn fetch_branches(&self, prefix: &str) -> Result<(), GitError> {
+        let refspec = format!("+refs/heads/{prefix}*:{}*", remote_ref(prefix));
+        self.success(&["fetch", "--quiet", REMOTE, &refspec])
+            .map(drop)
+    }
+
+    /// The paths the remote's `branch`, as last fetched, changed since it left the default
+    /// branch.
+    pub(crate) fn changed_on(&self, branch: &str) -> Result<Vec<String>, GitError> {
+        let range = format!("{REMOTE_HEAD}...{}", remote_ref(branch));
+        self.paths(&["diff", "--name-only", "-z", &range])
+    }
+
+    /// The paths this checkout changed since `base`: in commits, in uncommitted changes, and in
+    /// files git does not track yet.
+    pub(crate) fn changed_since(&self, base: &CommitSha) -> Result<Vec<String>, GitError> {
+        let mut paths = self.paths(&["diff", "--name-only", "-z", &base.0])?;
+        paths.extend(self.paths(&["ls-files", "--others", "--exclude-standard", "-z"])?);
+        paths.sort_unstable();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    fn paths(&self, args: &[&str]) -> Result<Vec<String>, GitError> {
+        let output = self.success(args)?;
+        Ok(output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
+    }
+
     fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, GitError> {
         let args = ["merge-base", "--is-ancestor", ancestor, descendant];
         let output = self.call(&args, None)?;

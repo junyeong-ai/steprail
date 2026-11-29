@@ -112,6 +112,19 @@ pub enum Priority {
     Other(String),
 }
 
+impl std::fmt::Display for Priority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Urgent => "urgent",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+            Self::None => "none",
+            Self::Other(name) => name,
+        })
+    }
+}
+
 /// Who an issue is assigned to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Assignee {

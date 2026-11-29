@@ -15,7 +15,8 @@ record each step of the work there.
 1. Link the session to an issue before you change files: open_issue with the issue's key, or \
 create_issue once the requirements are clear. A session on a branch `steprail/<issue key>`, or in a \
 Multica run, is already linked; open_issue without a key reads its issue.
-2. Post the plan with post_plan before the first step, and again whenever it changes. When the \
+2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project. \
+Post the plan with post_plan before the first step, and again whenever it changes. When the \
 repository requires approval of its plans, no step commits until a member approves the latest \
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
 run.
@@ -89,6 +90,15 @@ impl Server {
     async fn open_issue(&self, Parameters(input): Parameters<OpenIssue>) -> Result<String, String> {
         self.call(move |tools| tools.open_issue(input.key.as_deref()))
             .await
+    }
+
+    /// Lists the other unfinished issues of the linked issue's Multica project, before you write
+    /// or change the plan: each with its status, priority, assignee, blockers, latest plan
+    /// revision and the paths its pushed branch changed, and the paths this checkout changed too.
+    /// Read it to find work this plan depends on or conflicts with; say so in `post_plan`.
+    #[tool]
+    async fn list_work_in_flight(&self) -> Result<String, String> {
+        self.call(StepTools::work_in_flight).await
     }
 
     /// Posts the plan as the issue's next plan revision, a comment that shows what changed from the

@@ -16,7 +16,8 @@ use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{self, PlanError, PlanRevision, Requirements};
-use crate::step_report::{self, Pictures, Plan, StepReport};
+use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
+use crate::work_in_flight::{self, GatherError, Plans};
 
 /// What a run waiting for an approval does.
 const RUN_WAITS: &str = " End this run once nothing else is left: the member's move out of backlog starts the next run, which continues on this branch.";
@@ -83,6 +84,8 @@ pub(crate) enum StepError {
     },
     #[error(transparent)]
     Plan(#[from] PlanError),
+    #[error("cannot gather the work in flight: {0}")]
+    InFlight(#[from] GatherError),
     #[error(transparent)]
     Branch(#[from] BranchError),
     #[error(transparent)]
@@ -189,13 +192,37 @@ impl StepTools {
             },
             Err(error) => Planned::Unreadable(error),
         };
+        let parent = issue
+            .parent
+            .as_ref()
+            .map(|parent| self.multica.issue(parent.as_ref()))
+            .transpose()?;
         let branch = self.git.current_branch()?;
         Ok(describe(
             &issue,
+            parent.as_ref(),
             branch.as_deref(),
             &followed,
             &plan,
             &comments,
+        ))
+    }
+
+    /// The other unfinished issues of the linked issue's project, with their plans and what their
+    /// branches changed.
+    pub(crate) fn work_in_flight(&self) -> Result<String, StepError> {
+        let linked = self.linked()?;
+        let base = Base::read(&self.git)?;
+        let gathered = work_in_flight::gather(
+            &self.multica,
+            &self.git,
+            &linked.issue,
+            &base.commit,
+            Plans::Read,
+        )?;
+        Ok(gathered.map_or_else(
+            || "The issue is in no project, so no other work is in flight beside it.\n".to_owned(),
+            |gathered| gathered.describe(),
         ))
     }
 
@@ -317,6 +344,13 @@ Until it is there, no move can approve the plan: a member must move it to backlo
             .as_ref()
             .and_then(|contract| contract.evidence.pictures.as_ref())
             .map(|command| self.picture(&base, command));
+        let in_flight = work_in_flight::gather(
+            &self.multica,
+            &self.git,
+            &linked.issue,
+            &base.commit,
+            Plans::Skipped,
+        );
         let report = StepReport {
             title,
             summary,
@@ -336,8 +370,39 @@ Until it is there, no move can approve the plan: a member must move it to backlo
                 Ok((_, comparison)) => Pictures::Compared(comparison),
                 Err(unpictured) => Pictures::Unpictured(unpictured.in_korean()),
             }),
+            overlaps: match &in_flight {
+                Ok(None) => None,
+                Ok(Some(gathered)) => Some(Overlaps::Gathered {
+                    overlapping: gathered
+                        .shown
+                        .iter()
+                        .filter(|in_flight| !in_flight.overlaps.is_empty())
+                        .map(|in_flight| (&in_flight.issue.key, &in_flight.overlaps[..]))
+                        .collect(),
+                    unknown: gathered.unknown,
+                }),
+                Err(_) => Some(Overlaps::Unknown),
+            },
         };
-        let posted = match &pictured {
+        let posted = self.post_report(&linked, &report, pictured.as_ref());
+        Ok(tell_finished(
+            &report,
+            &pushed,
+            &posted,
+            pictured.as_ref(),
+            in_flight.as_ref().err(),
+            &linked.issue.key,
+        ))
+    }
+
+    /// Posts `report` on the linked issue, with the pictures that differ attached.
+    fn post_report(
+        &self,
+        linked: &Linked,
+        report: &StepReport<'_>,
+        pictured: Option<&Result<(TempDir, PictureComparison), Unpictured>>,
+    ) -> Result<(), MulticaError> {
+        match pictured {
             Some(Ok((shown, comparison))) if !comparison.files.is_empty() => {
                 self.multica.comment_attaching(
                     &linked.issue.id,
@@ -353,14 +418,7 @@ Until it is there, no move can approve the plan: a member must move it to backlo
                 &report.to_string(),
             ),
         }
-        .map(drop);
-        Ok(tell_finished(
-            &report,
-            &pushed,
-            &posted,
-            pictured.as_ref(),
-            &linked.issue.key,
-        ))
+        .map(drop)
     }
 
     /// The approval of the latest plan revision when the contract wants one, refused when it is
@@ -504,6 +562,7 @@ fn tell_finished(
     pushed: &Result<(), GitError>,
     posted: &Result<(), MulticaError>,
     pictured: Option<&Result<(TempDir, PictureComparison), Unpictured>>,
+    unknown_in_flight: Option<&GatherError>,
     key: &IssueKey,
 ) -> String {
     let mut told = format!("Committed {} on `{}`", report.commit.short(), report.branch);
@@ -556,6 +615,22 @@ fn tell_finished(
             let _ = write!(told, "\nCould not post the step report on {key}: {error}");
         }
     }
+    if let Some(error) = unknown_in_flight {
+        let _ = write!(
+            told,
+            "\nThe work in flight could not be gathered, so the step report says its overlaps are unknown: {error}"
+        );
+    }
+    if let Some(Overlaps::Gathered { overlapping, .. }) = &report.overlaps
+        && !overlapping.is_empty()
+    {
+        let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
+        let _ = write!(
+            told,
+            "\nThis branch changed paths the branches of {} changed too; the step report lists them. Read list_work_in_flight if the plan should say how they meet.",
+            keys.join(", ")
+        );
+    }
     match report.outside_commits.len() {
         0 => {}
         1 => told.push_str(
@@ -590,36 +665,35 @@ fn plan_line<'a>(
     })
 }
 
-/// An issue as the agent reads it from `open_issue`.
-fn describe(
-    issue: &Issue,
-    branch: Option<&str>,
-    followed: &Followed,
-    plan: &Planned,
-    comments: &[Comment],
-) -> String {
-    let mut text = format!(
-        "{key}: {title}\nStatus: {status}\nId: {id}\n",
-        key = issue.key,
-        title = issue.title,
-        status = issue.status,
-        id = issue.id,
-    );
-    let branch = branch.map_or_else(
-        || "a detached HEAD".to_owned(),
-        |branch| format!("`{branch}`"),
-    );
-    let _ = writeln!(text, "Branch: {branch}, {}", followed.how());
-    let description = issue.description.trim();
-    let _ = write!(
-        text,
-        "\nDescription:\n{}\n",
-        if description.is_empty() {
-            "(none)"
-        } else {
-            description
-        }
-    );
+/// Where the issue stands in the plan of work: its parent and stage, and what it waits on.
+fn describe_place(text: &mut String, issue: &Issue, parent: Option<&Issue>) {
+    if let Some(parent) = parent {
+        let _ = write!(text, "A sub-issue of {} \"{}\"", parent.key, parent.title);
+        let _ = match issue.stage {
+            Some(stage) => writeln!(
+                text,
+                ", in stage {stage}; a later stage waits for every earlier one."
+            ),
+            None => writeln!(text, "."),
+        };
+    }
+    let waits: Vec<String> = issue
+        .blockers
+        .iter()
+        .filter(|blocker| !blocker.closed)
+        .map(|blocker| format!("{} \"{}\"", blocker.key, blocker.title))
+        .collect();
+    if !waits.is_empty() {
+        let _ = writeln!(
+            text,
+            "It waits on {}: Multica starts no run of it until they are finished.",
+            waits.join(", ")
+        );
+    }
+}
+
+/// The issue's latest plan revision and whether it is approved.
+fn describe_plan(text: &mut String, plan: &Planned) {
     match plan {
         Planned::Unreadable(error) => {
             let _ = write!(text, "\nThe plan revisions cannot be read: {error}\n");
@@ -654,6 +728,41 @@ fn describe(
             };
         }
     }
+}
+
+/// An issue as the agent reads it from `open_issue`.
+fn describe(
+    issue: &Issue,
+    parent: Option<&Issue>,
+    branch: Option<&str>,
+    followed: &Followed,
+    plan: &Planned,
+    comments: &[Comment],
+) -> String {
+    let mut text = format!(
+        "{key}: {title}\nStatus: {status}\nId: {id}\n",
+        key = issue.key,
+        title = issue.title,
+        status = issue.status,
+        id = issue.id,
+    );
+    let branch = branch.map_or_else(
+        || "a detached HEAD".to_owned(),
+        |branch| format!("`{branch}`"),
+    );
+    let _ = writeln!(text, "Branch: {branch}, {}", followed.how());
+    describe_place(&mut text, issue, parent);
+    let description = issue.description.trim();
+    let _ = write!(
+        text,
+        "\nDescription:\n{}\n",
+        if description.is_empty() {
+            "(none)"
+        } else {
+            description
+        }
+    );
+    describe_plan(&mut text, plan);
     let comments: Vec<&Comment> = comments.iter().filter(|comment| !comment.deleted).collect();
     if comments.is_empty() {
         text.push_str("\nNo comments.\n");
@@ -708,6 +817,7 @@ case "$1 $2" in
     find . -type f | sort > "$(dirname "$0")/comment-files"
     printf '%s' '{"id": "comment-1", "revision": 1}' ;;
   "issue timeline") cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
+  "issue list") cat "$(dirname "$0")/issues.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
   "user profile") printf '%s' '{"id": "kim", "name": "Kim"}' ;;
   "issue-status list") printf '%s' '[{"key": "backlog", "category": "unstarted"}, {"key": "todo", "category": "unstarted"}]' ;;
@@ -875,6 +985,70 @@ esac
             fs::read_to_string(root.path().join("comment.md"))
                 .unwrap()
                 .contains("- 플랜: 리비전 1, 승인한 사람 LEE\n")
+        );
+    }
+
+    #[test]
+    fn the_work_in_flight_puts_overlapping_branches_first_and_the_step_report_names_them() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let theirs = root.path().join("theirs");
+        git(
+            root.path(),
+            &[
+                "clone",
+                "--quiet",
+                root.path().join("remote.git").to_str().unwrap(),
+                "theirs",
+            ],
+        );
+        git(
+            &theirs,
+            &["switch", "--quiet", "--create", "steprail/APP-7"],
+        );
+        fs::write(theirs.join("form.txt"), "their form").unwrap();
+        git(&theirs, &["add", "form.txt"]);
+        git(
+            &theirs,
+            &[
+                "-c",
+                "user.name=Lee",
+                "-c",
+                "user.email=lee@example.com",
+                "commit",
+                "--quiet",
+                "--message",
+                "their step",
+            ],
+        );
+        git(&theirs, &["push", "--quiet", "origin", "steprail/APP-7"]);
+        let issue = |id: &str, key: &str, status: &str, priority: &str| serde_json::json!({"id": id, "identifier": key, "title": key, "status": status, "priority": priority, "project_id": "project-3"});
+        let issues = serde_json::json!({"issues": [
+            issue("issue-8", "APP-9", "todo", "urgent"),
+            issue("issue-9", "APP-12", "in_progress", "none"),
+            issue("issue-7", "APP-7", "in_progress", "low"),
+        ], "has_more": false});
+        fs::write(root.path().join("issues.json"), issues.to_string()).unwrap();
+
+        fs::write(work.join("form.txt"), "my form").unwrap();
+        let listed = tools.work_in_flight().unwrap();
+        let (seven, nine) = (
+            listed.find("- APP-7 ").unwrap(),
+            listed.find("- APP-9 ").unwrap(),
+        );
+        assert!(seven < nine && !listed.contains("- APP-12 "), "{listed}");
+        assert!(
+            listed.contains("This checkout changed the same paths: `form.txt`")
+                && listed.contains("Its branch is not pushed"),
+            "{listed}"
+        );
+
+        let told = tools.finish_step("Add the form", "").unwrap();
+        assert!(told.contains("the branches of APP-7 changed too"), "{told}");
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            report.contains("- 겹침: 진행 중인 다른 이슈의 브랜치와 함께 바꾼 경로가 있습니다.\n  - APP-7: `form.txt`\n  - 브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
+            "{report}"
         );
     }
 
