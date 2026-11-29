@@ -45,6 +45,9 @@
 - 단계 보고에 플러그인이 읽는 기계의 부분을 더하고, 그 형식을 버전을 매긴 계약으로 낸다. 플러그인은 사람마다 다른 Steprail 커밋이 쓴 보고를
   읽는다([steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](../decisions/steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)).
   Multica가 댓글의 HTML 주석을 보존하는지 확인하고 그 자리를 고른다.
+- 팀이 운영하는 Multica를 올릴 때 dev에서 돌리는 스모크 시험을 `steprail`의 하위 명령으로 함께 만든다. 확인하는 것은 승인이 기대는 서버 동작(실행
+  토큰으로 바꾼 status의 actor, 브리지가 status를 바꾸지 못하는 것, timeline의 모양)과 CLI JSON의 모양이다. 에이전트 CLI가 필요한 확인은
+  넣지 않는다. 모델이 명령을 거절하기도 해서 결정적이지 않기 때문이다. 2026-11-29 메인테이너가 "승인과 함께 만든다 (권장)"를 골랐다.
 - 정할 것:
   - 플랜 리비전을 이슈의 어디에 어떤 형식으로 둘지.
   - 어느 status 변경을 승인으로 볼지와 `by`가 무엇을 가리킬지.
