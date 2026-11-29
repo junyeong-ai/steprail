@@ -33,31 +33,11 @@
 
 ### 3. 단계 도구와 로컬 세션
 
-사람이 일하는 자리는 로컬 세션이다
-([people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)).
-그래서 데몬 없이 쓰는 이 흐름을 먼저 만든다. 이 마일스톤이 끝나면, 사람이 자기 checkout의 루트에서 연 Claude Code 세션이 이슈를 만들거나
-이어받는다. 그리고 단계마다 검사를 지난 커밋이 트레일러를 달고 push되고, 이슈에 단계 보고가 남는다. 다른 PC에서는 그 이슈로 지켜본다.
-
-- `steprail mcp`를 만든다. 로컬 세션에서는 저장소의 `.mcp.json`이나 사람이 등록하고, Multica 실행에서는 래퍼가 `--mcp-config`로 등록한다.
-  어느 쪽이든 에이전트 CLI가 샌드박스 밖에서 띄운다.
-- 단계 도구는 세션을 이슈 하나에 잇는다. 세션 안에서 이슈를 새로 만들거나 키로 이어받고, 이슈의 설명과 댓글을 세션에 가져온다. Multica
-  실행에서는 실행의 이슈를 쓴다.
-- Multica에 쓰는 신원은 로컬 세션에서 그 사람의 `multica` CLI 로그인이고, Multica 실행에서는 실행 토큰이다. `steprail-multica`가 두 경우를
-  함께 다룬다.
-- 저장소 계약에 `[[checks]]`(`when` 포함)를 더한다. 단계 도구는 검사가 실패하면 커밋하지 않고, 실패한 검사와 그 출력을 에이전트에게 돌려준다.
-- 단계 커밋에 트레일러를 단다. 트레일러의 형식은 공개 계약으로 `contracts/`에 낸다.
-- 단계 보고는 `multica issue comment add`로 올린다. 보고의 기계가 읽는 부분은 버전을 매긴 계약이다. 플러그인은 사람마다 다른 Steprail 커밋이
-  쓴 보고를 읽기 때문이다
-  ([steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](../decisions/steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)).
-- 에이전트는 MCP 서버의 `instructions`와 도구 설명으로 단계의 규칙을 받는다. 커밋, push, PR은 단계 도구가 한다.
-- 정할 것:
-  - 도구의 이름과 입력.
-  - 다음 세션이 같은 이슈를 이어받을 때 세션이 이슈를 아는 방법.
-  - 로컬 세션의 단계 커밋이 쌓이는 브랜치.
-  - 로컬 세션에 샌드박스를 걸지. 걸지 않으면 사람이 곁에 있어도 에이전트가 직접 커밋할 수 있다.
-  - 트레일러에 담을 이슈 식별자(이슈 id와 키 가운데 바뀌지 않는 것).
-- 실제 Multica에서 확인할 것: 로컬 세션에서 이슈를 만들고 이어받는지, 단계 커밋과 push가 되는지, 단계 보고와 첨부가 그 사람의 이름으로
-  다른 PC의 Multica 화면에 보이는지.
+사람이 일하는 자리는 로컬 세션이므로
+([people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)),
+데몬 없이 쓰는 이 흐름을 먼저 만든다. 이 마일스톤이 끝나면, 사람이 자기 checkout의 루트에서 연 Claude Code 세션이 이슈를 만들거나 이어받는다.
+그리고 단계마다 검사를 지난 커밋이 트레일러를 달고 push되고, 이슈에 단계 보고가 남는다. 설계는
+[step-tools-and-local-sessions.md](step-tools-and-local-sessions.md)다.
 
 ### 2. Claude 래퍼
 
