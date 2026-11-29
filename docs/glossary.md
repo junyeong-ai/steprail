@@ -32,6 +32,8 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 단계 | step | `step` | One step of the plan a run follows. The agent ends it by calling the step tools. Not a milestone of building Steprail. | |
 | 단계 도구 | step tools | `step_tools` | The MCP server the agent CLI starts for a run, outside the sandbox. At each step boundary the agent calls it, and it runs the repository's checks, commits the step, pushes it and reports to the issue. | |
 | 저장소 계약 | repository contract | `steprail.toml`, `RepoContract` | What a repository declares for Steprail to follow: its setup commands, writable paths, checks, evidence, pull request and approval rules. Read at the base commit a run's branch started from, never from the run's own changes. | |
+| 공개 계약 | public contract | `contract` | A format Steprail publishes, versioned, for other tools to read and write: the repository contract's schema and the trailers' form. | |
+| 트레일러 | trailers | `Steprail-<Concept>` | The git trailers the step tools add to every commit they make, so git keeps which issue and plan the commit was made for. Their form is a public contract. | |
 | 플러그인 | plugin | `plugin` | Steprail's Multica plugin: an issue panel that shows a run's plan, pictures and overlaps. It only shows; nothing done in it counts as an approval. | |
 
 ## What the check reads
