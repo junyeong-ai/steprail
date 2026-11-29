@@ -1,12 +1,13 @@
 # Claude 래퍼
 
-상태: 설계, 2026-11-29. 구현 계획의 2번 마일스톤이다. 근거는
+상태: 구현, 2026-11-29. 2번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 설치와 등록은
+[guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 근거는
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md),
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
 [agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](../decisions/agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md),
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)다.
 
-래퍼는 사람 없이 맡긴 Multica 실행을 위한 길이다. 이 마일스톤이 끝나면, 커스텀 런타임 프로필 `steprail-claude`에 묶인 에이전트에게 맡긴
+래퍼는 사람 없이 맡긴 Multica 실행을 위한 길이다. 이 마일스톤으로, 커스텀 런타임 프로필 `steprail-claude`에 묶인 에이전트에게 맡긴
 이슈가 샌드박스 안의 Claude Code로 돈다. 저장소의 하네스는 로컬 세션과 똑같이 적용된다. 단계 도구는 3번 마일스톤이 만든 `steprail mcp`다.
 
 ## 데몬이 래퍼를 부르는 모양
@@ -28,7 +29,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 | --- | --- |
 | 데몬의 버전 확인이나 모델 확인(`MULTICA_TASK_ID`가 없다) | 받은 인자 그대로 `claude`를 `exec`한다 |
 | 저장소가 하나인 프로젝트의 이슈 | checkout, 기준 커밋의 계약, 준비 명령, 샌드박스, checkout의 루트에서 `exec` |
-| 같은 이슈의 다음 실행 | `multica repo checkout`이 남겨 둔 checkout을 쓰고, 계약은 기준 커밋에서 다시 읽고, 준비 명령을 다시 돌린다 |
+| 같은 이슈의 다음 실행 | 같은 checkout 폴더에서, Multica가 기본 브랜치에서 새로 만든 실행의 브랜치로 시작한다. 계약은 기준 커밋에서 다시 읽고, 준비 명령을 다시 돌린다 |
 | 채팅 실행, 또는 저장소가 없는 프로젝트의 이슈 | checkout 없이, 선언 없는 계약으로 샌드박스 안에서 돈다 |
 | 저장소가 둘 이상인 프로젝트 | 거절한다. 어느 저장소의 계약을 따를지 정할 수 없다 |
 | `local_directory` 자원이 있는 프로젝트 | 거절한다. 사람의 작업 폴더에서 그 자리로 도는 실행은 v0에서 다루지 않는다 |
@@ -66,6 +67,9 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
   저장소 파일을 연 뒤에야 붙는다([premises.md](../premises.md)의 4절). 루트에서 시작하면 상위 폴더인 작업 폴더의 Multica 브리프는 조상
   `CLAUDE.md`로 실린다. Multica가 작업 폴더에 둔 스킬은 `--add-dir=<작업 폴더>`로 싣는다. `--add-dir`은 여러 값을 받으므로 `=`로 붙여
   넘긴다. 작업 폴더는 원래 에이전트가 쓰는 곳이라 쓰기 범위는 넓어지지 않는다.
+- **checkout의 git 디렉터리는 실제 경로로 막는다.** `multica repo checkout`이 만드는 worktree의 `.git`은 파일이고, git 디렉터리는 작업 폴더
+  밖 데몬의 캐시에 있다. 래퍼는 `git rev-parse --git-dir --git-common-dir`로 두 디렉터리를 읽어 `denyWrite`와 `Edit` 거부에 넣는다.
+  `**/.git`만 막았던 실행에서는 에이전트가 worktree의 git 디렉터리에 쓸 수 있었다.
 - **checkout 루트의 `.claude/settings.json`과 `.claude/settings.local.json`에는 쓰지 못하게 한다.** 루트에서 시작하면 이 파일의 훅이
   샌드박스 밖에서 돈다. 사람 없이 도는 실행이 자기 다음 세션의 훅을 고치지 못하게 하려는 것이다. 저장소의 Claude 설정을 바꾸는 일은
   로컬 세션에서 한다.
@@ -100,25 +104,11 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 - **기준 커밋은 단계 도구와 같은 방법으로 정한다.** HEAD와 `origin/HEAD`의 merge-base다. 프로젝트가 ref를 고정했어도 그렇다. 래퍼와 단계
   도구가 같은 커밋에서 같은 계약을 읽어야 하기 때문이다.
 
-## 실제 Multica에서 확인할 것
+## 확인한 것
 
-- 루트에서 띄운 실행에 저장소의 지침, 규칙, 스킬, 훅과 Multica의 브리프, 스킬이 함께 실리는지.
-- 실행 안에서 `~/.ssh`와 `~/.multica` 읽기, 작업 폴더 밖 쓰기, git 디렉터리 쓰기가 거부되고, 테스트 실행 같은 일반 작업은 되는지.
-- `~/.config`처럼 가려 둔 경로를 품는 쓰기 경로를 열어도, 그 안의 가려 둔 경로 쓰기는 거부되는지.
-- 실행 기록과 결과 댓글이 래퍼 없이 돌린 실행과 같은지.
-- 샌드박스 안에서 에이전트의 `multica` CLI가 실행 토큰과 작업별 설정으로 도는지. `~/.multica`를 가렸기 때문이다.
-- `multica repo checkout`이 만드는 checkout의 모양, 그리고 그 checkout에서 기본 브랜치를 읽는 방법.
-- `multica agent tasks`의 응답에 `issue_id`, `trigger_comment_id`, `trigger_thread_id`가 채워지는지.
-- 데몬의 settings 정책이 켜졌을 때 합친 `--settings`가 적용되는지.
-- 거절한 실행이 Multica에 어떻게 보이는지.
+실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 7절에 있다. 확인하면서 고친 것이 둘 있다. git
+디렉터리를 실제 경로로 막는 것, 그리고 준비 명령의 출력을 작업 폴더의 파일에 남기는 것이다.
 
 ## 계약에서 바뀌는 것
 
 없다. 래퍼가 읽는 `[[setup]]`과 `[[writable]]`은 v0에 이미 있다.
-
-## 커밋 순서
-
-1. 이 설계 기록.
-2. `steprail-multica`: 실행의 문맥과 CLI 호출.
-3. `steprail-cli`의 래퍼: 샌드박스 설정, 인자 다시 짜기, checkout과 계약, 준비 명령, `exec`.
-4. 실제 Multica에서 확인한 것을 `premises.md`에 적고, `docs/guides/`에 설치 안내를 쓴다.

@@ -11,7 +11,7 @@
 
 지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 앞으로 더할 것은 다음과 같다.
 
-- 래퍼 `steprail-claude`와 `steprail-codex`는 `steprail-cli`의 바이너리로 더한다.
+- Codex 래퍼 `steprail-codex`는 `steprail-claude`처럼 `steprail-cli`의 바이너리로 더한다.
 - 플러그인은 `plugin/`에 둔다. 빌드 도구는 5번 마일스톤에서 정한다.
 - 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 앞으로 예상하는 것은 사진의 해시를 구할 `sha2`다.
 
@@ -25,13 +25,6 @@
 - 따질 것이 있는 마일스톤은 시작할 때 `docs/design/`에 설계 기록을 쓰고, 그 기록이 이 계획의 해당 항목을 대신한다.
 
 ## 마일스톤
-
-### 2. Claude 래퍼
-
-사람 없이 맡긴 이슈가 샌드박스 안의 Claude Code로 돌고, 에이전트는 checkout의 루트에서 시작해 로컬 세션과 같은 하네스를
-쓴다. 설계는 [claude-wrapper.md](claude-wrapper.md)다. 래퍼가 단계 도구를 등록하므로, 단계 도구가 실행 토큰으로 하는 일도 여기서
-확인한다. 에이전트가 도구로 단계를 끝내는지, 직접 커밋하려 하면 막히는지, 단계 보고가 에이전트의 이름으로 보이는지, 실행 토큰이 실행이 끝난 뒤에도
-유효한지가 그것이다.
 
 ### 4. 사진
 

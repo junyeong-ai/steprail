@@ -1,0 +1,80 @@
+# Multica 실행에 Claude 래퍼 쓰기
+
+사람 없이 Multica 에이전트에게 맡긴 이슈를, 샌드박스 안의 Claude Code로 돌리는 방법이다. 래퍼 `steprail-claude`는 실행의 저장소를
+checkout하고, 저장소 계약의 준비 명령을 돌린다. 그런 다음 checkout의 루트에서 샌드박스를 건 Claude Code가 된다. 저장소의 하네스는 로컬 세션과
+똑같이 실리고, 에이전트는 단계 도구로 단계를 커밋한다.
+
+## 준비
+
+- Multica 데몬이 도는 기계. 그 기계의 `claude`와 `multica` CLI가 로그인되어 있어야 한다.
+- 이 저장소의 checkout과, 그 `rust-toolchain.toml`이 정한 Rust 툴체인.
+- 실제로 확인한 것은 macOS다([premises.md](../premises.md)의 7절). Linux에서의 샌드박스는 확인하지 않았다.
+
+## 설치
+
+이 저장소의 checkout에서 설치한다. `steprail`과 `steprail-claude`가 함께 `~/.cargo/bin`에 놓인다. 래퍼는 단계 도구를 자기 옆의 `steprail`에서
+찾으므로, 둘은 같은 폴더에 있어야 한다. 그 폴더는 데몬의 `PATH`에 있어야 한다.
+
+```bash
+cargo install --path crates/steprail-cli --locked
+```
+
+## 런타임과 에이전트 등록하기
+
+래퍼를 `claude` 계열의 커스텀 런타임 프로필로 등록한다. 데몬이 명령을 찾으면 런타임 목록에 online으로 올라온다.
+
+```bash
+multica runtime profile create --protocol-family claude --command-name steprail-claude --display-name steprail-claude
+multica runtime list
+```
+
+그 런타임으로 에이전트를 만든다. 이 에이전트에게 맡긴 이슈가 래퍼로 돈다. 같은 데몬의 기본 Claude 런타임에 묶인 에이전트는 샌드박스 없이
+데몬 사용자의 권한으로 돈다.
+
+```bash
+multica agent create --name <이름> --runtime-id <런타임 id> --model <모델>
+```
+
+## 프로젝트와 저장소
+
+래퍼는 이슈의 프로젝트가 저장소(`github_repo`)를 하나만 둘 때 그 저장소를 checkout한다. 저장소가 없거나 채팅 실행이면 checkout 없이
+작업 폴더에서 돈다. 다음 경우에는 실행을 시작하지 않고, 이슈에 이유를 남긴다.
+
+- 저장소가 둘 이상이다. 어느 저장소의 계약을 따를지 정할 수 없다.
+- 로컬 폴더 자원(`local_directory`)이 있다.
+- 기본 브랜치(`origin/HEAD`)를 읽을 수 없거나, 기준 커밋의 `steprail.toml`이 잘못됐다.
+- 준비 명령이 실패하거나 제한 시간을 넘긴다. 그 출력은 이슈에 올리지 않고, 데몬 기계의 작업 폴더에 `steprail-setup.log`로 남긴다.
+- 런타임 프로필이나 에이전트 설정에 래퍼가 받지 않는 인자가 있다.
+
+## 저장소 계약
+
+`steprail.toml`은 기준 커밋에서 읽는다. 실행이 고친 계약은 그 실행에 아무것도 넓히지 않는다. 검사를 선언하는 법은
+[local-sessions.md](local-sessions.md)에 있다. 실행에는 다음 둘을 더할 수 있다.
+
+```toml
+version = 0
+
+# checkout의 루트에서 샌드박스 밖에서, 에이전트가 시작하기 전에 차례로 돈다.
+[[setup]]
+run = "npm ci"
+timeout = "15m"
+
+# 에이전트의 명령이 작업 폴더와 임시 폴더 밖에서 쓸 수 있는 경로. 도구의 캐시 같은 곳이다.
+[[writable]]
+path = "~/.npm"
+```
+
+## 샌드박스가 막는 것
+
+- 에이전트의 셸 명령은 작업 폴더, 임시 폴더, 쓰기 경로에만 쓴다. git 디렉터리와 checkout의 `.claude/settings.json`,
+  `.claude/settings.local.json`에는 쓰지 못한다. 그래서 커밋과 push는 단계 도구만 한다.
+- 셸, 클라우드, 클러스터, 컨테이너 레지스트리, 비밀 저장소의 신원과, 에이전트 CLI의 로그인, 데몬 소유자의 Multica 로그인(`~/.multica`)은
+  읽지 못한다. 목록은 `crates/steprail-cli/src/hidden.rs`에 있다. forge와 패키지 레지스트리의 자격, 실행 토큰, OS 키체인은 가리지 않는다.
+- 네트워크는 열려 있다. 검사와 준비 명령은 샌드박스 밖에서 에이전트가 쓴 코드를 돌린다. 그러므로 누가 어느 에이전트에게 이슈를 맡길 수
+  있는지는 Multica의 에이전트 권한으로 정한다.
+
+## 래퍼가 넘기는 인자
+
+래퍼는 아는 인자만 Claude Code에 넘긴다. 데몬의 프로토콜 인자와 `--model`, `--fallback-model`, `--effort`, `--max-turns`, `--max-budget-usd`,
+`--resume`, `--allowedTools`, `--disallowedTools`, `--append-system-prompt`가 그것이다. 에이전트의 MCP 설정은 단계 도구와 합쳐 넘긴다.
+`--settings`는 데몬이 비활성 스킬을 막는 설정만 받는다.

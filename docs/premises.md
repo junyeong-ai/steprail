@@ -22,8 +22,8 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 | push와 PR | 코드 | 데몬은 push하지 않고, 실행 안의 에이전트가 한다. 브랜치나 PR 제목에 이슈 키가 있으면 PR이 이슈에 이어진다 |
 | 저장소 주소 | 실행 | `multica repo add`는 `file://` 주소를 거부했다. http(s)와 ssh 주소를 받는다 |
 
-확인하지 않은 것: 실행 토큰이 실행이 끝난 뒤에도 유효한지(문서는 최대 24시간이라고 적는다), `multica repo checkout`이 이 기계에서 실제로 만드는
-checkout의 모양, Claude Code가 `--settings`와 `--mcp-config`를 여러 번 받으면 합치는지.
+확인하지 않은 것: 실행 토큰이 실행이 끝난 뒤에도 유효한지(문서는 최대 24시간이라고 적는다), Claude Code가 `--settings`와 `--mcp-config`를
+여러 번 받으면 합치는지. `multica repo checkout`이 만드는 checkout의 모양은 7절에 있다.
 
 ## 2. 실행 토큰으로 한 쓰기가 누구의 것으로 기록되는가
 
@@ -160,3 +160,31 @@ Multica에는 같은 사람으로 로그인했다.
 
 확인하지 않은 것: Multica 웹 화면에 단계 보고가 보이는 모양(댓글은 CLI로 읽었다), 다른 member로 로그인한 기계, `.mcp.json`의 서버를 사람이
 승인하는 화면(설정으로 미리 승인했다), 저장소의 훅이 커밋을 거부하는 장면, push가 실패하는 장면, Linux.
+
+## 7. Multica 실행의 Claude 래퍼
+
+2026-11-29, Multica v0.13.0과 Claude Code 2.1.332로 확인했다. 실행은 이 기계의 데몬에 등록한 커스텀 런타임 프로필 `steprail-claude`로 띄웠다.
+에이전트의 모델은 처음 두 실행이 haiku, 나머지가 sonnet이었다. 시험 저장소는 로컬 HTTP git 서버에 두었다. 그 저장소의 루트에는 확인 문구를 둔
+`CLAUDE.md`, `paths:` 없는 규칙, 스킬, `SessionStart` 훅, 그리고 준비 명령, 쓰기 경로 `~/.config`, 검사 하나를 둔 `steprail.toml`이 있었다.
+데몬의 작업 폴더 루트는 세션의 scratchpad 밖에 두었다(4절).
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 버전 확인 호출 | 실행 | 런타임 프로필을 만들자 런타임이 online이 됐다. 실행 밖이므로 래퍼는 `claude`를 그대로 띄웠다 |
+| checkout의 모양 | 실행 | `multica repo checkout`은 작업 폴더 아래 `<저장소 이름>/`에 데몬의 bare 캐시에서 git worktree를 만들었다. `.git`은 캐시 안의 `worktrees/<이름>`을 가리키는 파일이었고, `refs/remotes/origin/HEAD`가 있었다. 브랜치는 `agent/<에이전트>/<작업 키>`였다 |
+| 같은 이슈의 다음 실행 | 실행 | 같은 checkout 폴더를 다시 썼다. 다만 실행마다 기본 브랜치에서 새 브랜치 `agent/<에이전트>/<작업 키>`를 만들어 옮겼다. 앞 실행의 커밋은 새 브랜치에 없었고, 커밋하지 않은 파일은 남았다 |
+| 실린 하네스 | 실행 | checkout의 루트에서 띄운 실행에 저장소의 `CLAUDE.md`, 규칙, 스킬, `SessionStart` 훅이 실렸다. 작업 폴더의 Multica 브리프와 Multica의 스킬도 함께 실렸다. 에이전트가 각 확인 문구와 스킬 이름을 인용했다 |
+| 준비 명령 | 실행 | 샌드박스 밖에서 checkout의 루트에서 돌았고, 출력은 작업 폴더의 `steprail-setup.log`에 남았다 |
+| 샌드박스가 막은 것 | 실행 | 셸로 홈 폴더에 쓰기, Write 도구로 작업 폴더 밖에 쓰기, worktree의 git 디렉터리와 공통 git 디렉터리에 쓰기가 "Operation not permitted"로 막혔다. git 디렉터리는 `**/.git`만 막았을 때는 쓰였다. 래퍼가 실제 경로를 `denyWrite`에 넣은 뒤에 막혔다 |
+| 샌드박스 안에서 된 것 | 실행 | 쓰기 경로 `~/.config` 아래에 쓰기, 저장소의 시험 스크립트, 에이전트의 `multica` CLI가 됐다. `multica` CLI는 `~/.multica`를 가렸어도 실행 토큰으로 이슈를 읽고 댓글을 썼다 |
+| 단계 도구 | 실행 | 에이전트가 `finish_step`을 불러 검사, 커밋, push, 단계 보고까지 마쳤다. 커밋에는 `Steprail-Issue`와 `Steprail-Run`이 붙었고, 단계 보고의 `author_type`은 `agent`였다. 검사가 실패한 실행에서는 커밋하지 않고 출력을 돌려주었다 |
+| 커밋의 신원과 트레일러 | 실행 | 작성자와 커미터는 Multica가 worktree 설정에 넣은 `multica-identity.config`의 신원이었다. 데몬이 bare 캐시에 둔 `prepare-commit-msg` 훅이 워크스페이스 설정에 따라 `Co-authored-by: multica-agent <github@multica.ai>`를 더했다 |
+| 실행 목록 | 실행 | `multica agent tasks`는 `issue_id`를 채웠고, 댓글로 시작된 실행에는 `trigger_comment_id`도 채웠다. `trigger_thread_id`는 비어 있었다 |
+| 댓글로 시작된 실행 | 실행 | 에이전트의 답이 시작 댓글의 스레드 아래에 달렸다 |
+| 거절한 실행 | 실행, 코드 | 실행: 목록 밖의 인자(`--debug-file`)를 받은 래퍼는 `claude`를 띄우지 않고, 시작 댓글 아래에 거절 이유를 남겼다. 실행은 `failed`(`agent_error.process_failure`)로 끝났고, Multica가 래퍼 stderr의 끝을 담은 실패 댓글을 따로 달았다. 코드: 데몬은 실패한 실행의 stderr에서 끝 2048바이트를 실패 사유에 붙인다(`withAgentStderr`) |
+
+확인하지 않은 것: 가려 둔 신원 읽기(`~/.ssh`, `~/.multica`)와, 쓰기 경로 안의 가려 둔 경로(`~/.config/gcloud`)에 쓰기. haiku와 sonnet
+에이전트 모두 자격 증명 경로라는 이유로 그 명령을 돌리지 않았다. 같은 설정 키가 그것을 막는 것은 5절에서 실행으로 확인했다. 에이전트가 직접
+`git commit`을 돌리는 장면도 보지 못했다. 에이전트가 단계 도구의 지시를 따라 돌리지 않았다. git 디렉터리 쓰기가 막혔으므로 커밋도 막힐 것으로
+보인다. 그 밖에 데몬의 스킬 정책이 든 `--settings`와 합친 설정, 댓글로 시작된 실행의 단계 보고가 스레드 아래에 달리는지, 실행 토큰이 실행이
+끝난 뒤에도 유효한지, Linux는 확인하지 않았다.
