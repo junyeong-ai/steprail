@@ -68,7 +68,11 @@ impl Git {
     /// The repository `dir` is in.
     pub(crate) fn discover(dir: &Path) -> Result<Self, GitError> {
         let args = ["rev-parse", "--show-toplevel"];
-        let root = text(&args, call(dir, &args, None)?)?;
+        let output = call(dir, &args, None)?;
+        if !output.status.success() {
+            return Err(failed(&args, &output));
+        }
+        let root = text(&args, output)?;
         Ok(Self {
             root: PathBuf::from(root.trim_end_matches('\n')),
         })
@@ -300,4 +304,18 @@ fn sha(args: &[&str], output: Output) -> Result<CommitSha, GitError> {
         });
     }
     Ok(CommitSha(sha.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_outside_any_repository_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            Git::discover(dir.path()),
+            Err(GitError::Failed { .. })
+        ));
+    }
 }
