@@ -165,7 +165,7 @@ impl Multica {
             "--limit",
             LISTED_RUNS,
         ];
-        let stdout = self.call(&args, None, None)?;
+        let stdout = self.call(&args, None, None)?.stdout;
         parse_run_issue(&stdout, &run.run).map_err(|error| error.into_multica(&args))
     }
 
@@ -176,7 +176,7 @@ impl Multica {
     /// Returns why the CLI gave no usable answer.
     pub fn issue(&self, reference: &str) -> Result<Issue, MulticaError> {
         let args = ["issue", "get", reference, "--output", "json"];
-        let stdout = self.call(&args, None, None)?;
+        let stdout = self.call(&args, None, None)?.stdout;
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 
@@ -203,7 +203,7 @@ impl Multica {
             "--output",
             "json",
         ];
-        let stdout = self.call(&args, None, Some(description))?;
+        let stdout = self.call(&args, None, Some(description))?.stdout;
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 
@@ -229,7 +229,7 @@ impl Multica {
             "--recent",
             threads.as_str(),
         ];
-        let stdout = self.call(&args, None, None)?;
+        let stdout = self.call(&args, None, None)?.stdout;
         parse_comments(&stdout).map_err(|error| error.into_multica(&args))
     }
 
@@ -250,13 +250,13 @@ impl Multica {
             "--output",
             "json",
         ];
-        let stdout = self.call(&args, None, None)?;
+        let stdout = self.call(&args, None, None)?.stdout;
         parse_project_resources(&stdout).map_err(|error| error.into_multica(&args))
     }
 
     /// Checks `repository` out under `workdir` through the daemon, or finds the checkout an earlier
-    /// run of the issue left there, and returns its path. What the CLI says about the checkout goes
-    /// to stderr.
+    /// run of the issue left there, and returns its path. What the CLI says about the checkout, such
+    /// as its branch, goes to stderr.
     ///
     /// # Errors
     ///
@@ -270,8 +270,11 @@ impl Multica {
         if let Some(pinned) = &repository.pinned_ref {
             args.extend(["--ref", pinned.as_str()]);
         }
-        let stdout = self.call(&args, Some(workdir), None)?;
-        match stdout.trim() {
+        let answer = self.call(&args, Some(workdir), None)?;
+        if !answer.stderr.is_empty() {
+            eprintln!("{}", answer.stderr);
+        }
+        match answer.stdout.trim() {
             "" => Err(ParseError("it printed no path".to_owned()).into_multica(&args)),
             path => Ok(workdir.join(path)),
         }
@@ -295,12 +298,15 @@ impl Multica {
         self.call(&args, None, Some(content)).map(drop)
     }
 
+    /// Runs the CLI with `args`. What a call that succeeds writes to stderr is returned, not
+    /// printed: most of it, such as a pagination hint, says nothing to whoever reads Steprail's
+    /// stderr.
     fn call(
         &self,
         args: &[&str],
         workdir: Option<&Path>,
         input: Option<&str>,
-    ) -> Result<String, MulticaError> {
+    ) -> Result<Answer, MulticaError> {
         let mut command = Command::new(&self.program);
         command
             .args(args)
@@ -332,14 +338,18 @@ impl Multica {
                 stderr,
             });
         }
-        if !stderr.is_empty() {
-            eprintln!("{stderr}");
-        }
-        String::from_utf8(output.stdout).map_err(|_| MulticaError::Output {
+        let stdout = String::from_utf8(output.stdout).map_err(|_| MulticaError::Output {
             command: args.join(" "),
             reason: "it is not UTF-8".to_owned(),
-        })
+        })?;
+        Ok(Answer { stdout, stderr })
     }
+}
+
+/// What a call that succeeded printed.
+struct Answer {
+    stdout: String,
+    stderr: String,
 }
 
 /// Why an answer did not parse, before it is tied to the command that printed it.
