@@ -210,6 +210,7 @@ Multica에는 같은 사람으로 로그인했다.
 | --- | --- | --- |
 | 상위·하위 이슈와 단계 | 코드, 문서 | `multica issue create --parent <이슈> --stage <N>`이 하위 이슈를 순서가 있는 단계로 묶는다. 단계가 있는 하위 이슈는 앞 단계의 하위 이슈가 모두 done이나 closed 범주가 될 때까지 기다리고, `issue get`의 `blocked_by`에 `via: stage`로 보인다. `multica issue children`이 단계별로 보인다 |
 | 의존 | 코드, 문서 | `--blocked-by <이슈>`가 다른 이슈를 기다리게 하고, 순환은 거부된다. backlog가 아닌 이슈는 차단 이슈가 모두 끝나야 담당 에이전트의 실행이 시작되고, backlog 이슈는 그대로 머문다. 차단 관계는 status를 바꾸지 않는다. `issue list --blocked`가 기다리는 이슈를 찾는다 |
+| 차단 관계를 더할 때 | 코드 | 차단 관계를 넣으면 트리거가 `blockers_done` 깨우기를 건다. 차단 이슈가 모두 끝나면 이슈의 담당을 깨우고, 담당이 member면 인박스에 알린다. 이슈가 backlog에 있으면 깨우지 않는다. 이미 도는 실행은 멈추지 않는다. 실행을 취소하는 것은 이슈를 지울 때뿐이다. 이슈 자신이나 상위·하위 이슈 사이의 차단은 거부되고, 같은 차단 관계를 다시 넣는 것은 오류 없이 지나간다(`ON CONFLICT DO NOTHING`) |
 | 우선순위와 일정 | 코드 | 이슈에 `priority`, `start_date`, `due_date`, 보드 순서(`position`), label이 있고, `issue list`가 이것들로 거르고 정렬한다 |
 | 프로젝트 | 코드 | `multica project progress`와 `overview`가 진척, 주별 추이, 예측, 담당별 분해, 지금 그 프로젝트의 이슈에서 도는 에이전트를 보인다 |
 | 지식 문서 | 코드 | `multica doc`이 리비전 기록과 댓글이 있는 문서를 다룬다 |
