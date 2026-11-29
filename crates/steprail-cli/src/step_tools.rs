@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use steprail_contract::{Approver, PicturesCommand, RepoContract, StepTrailers};
+use steprail_contract::{Approver, CheckWhen, PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
     Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
     RunStart, StatusKey, TimelineEntry,
@@ -421,7 +421,9 @@ impl StepTools {
             .contract
             .as_ref()
             .map_or(&[][..], |contract| &contract.checks);
-        let passed = match checks::run(self.git.root(), declared).map_err(StepError::Checks)? {
+        let passed = match checks::run(self.git.root(), declared, CheckWhen::Step)
+            .map_err(StepError::Checks)?
+        {
             Checked::AllPassed(passed) => passed,
             Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
         };

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use steprail_contract::{Check, Name};
+use steprail_contract::{Check, CheckWhen, Name};
 
 use crate::output;
 use crate::timeout::{Failed, run_bounded};
@@ -36,8 +36,14 @@ pub(crate) struct Failure {
     pub(crate) not_run: Vec<Name>,
 }
 
-/// Runs `checks` in order with `sh -c` at `root`, each within its timeout.
-pub(crate) fn run(root: &Path, checks: &[Check]) -> io::Result<Checked> {
+/// Runs in order, with `sh -c` at `root` and each within its timeout, the `checks` that run at
+/// `moment`: at a step those for steps, and before a pull request every one, since commits made
+/// outside the step tools may have passed none.
+pub(crate) fn run(root: &Path, checks: &[Check], moment: CheckWhen) -> io::Result<Checked> {
+    let checks: Vec<&Check> = checks
+        .iter()
+        .filter(|check| moment == CheckWhen::PullRequest || check.when == CheckWhen::Step)
+        .collect();
     let mut passed = Vec::new();
     for (index, check) in checks.iter().enumerate() {
         let mut log = tempfile::tempfile()?;
@@ -132,7 +138,7 @@ mod tests {
             run = "touch ran"
             "#,
         );
-        let Checked::Failed(failure) = run(dir.path(), &checks).unwrap() else {
+        let Checked::Failed(failure) = run(dir.path(), &checks, CheckWhen::Step).unwrap() else {
             panic!("the failing check passed");
         };
         assert_eq!(failure.name.as_ref(), "test");
@@ -151,6 +157,40 @@ mod tests {
     }
 
     #[test]
+    fn a_check_for_the_pull_request_runs_only_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let checks = contract(
+            r#"
+            [[checks]]
+            name = "lint"
+            run = "true"
+            [[checks]]
+            name = "e2e"
+            run = "touch e2e"
+            when = "pull_request"
+            [pull_request]
+            run = "true"
+            "#,
+        );
+        let names = |checked: Checked| match checked {
+            Checked::AllPassed(passed) => passed
+                .into_iter()
+                .map(|passed| passed.name.as_ref().to_owned())
+                .collect::<Vec<_>>(),
+            Checked::Failed(failure) => panic!("{failure}"),
+        };
+        assert_eq!(
+            names(run(dir.path(), &checks, CheckWhen::Step).unwrap()),
+            ["lint"]
+        );
+        assert!(!dir.path().join("e2e").exists());
+        assert_eq!(
+            names(run(dir.path(), &checks, CheckWhen::PullRequest).unwrap()),
+            ["lint", "e2e"]
+        );
+    }
+
+    #[test]
     fn a_check_past_its_timeout_fails() {
         let dir = tempfile::tempdir().unwrap();
         let checks = contract(
@@ -161,7 +201,7 @@ mod tests {
             timeout = "1s"
             "#,
         );
-        let Checked::Failed(failure) = run(dir.path(), &checks).unwrap() else {
+        let Checked::Failed(failure) = run(dir.path(), &checks, CheckWhen::Step).unwrap() else {
             panic!("the slow check passed");
         };
         assert!(matches!(failure.failed, Failed::TimedOut(_)));

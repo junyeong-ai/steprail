@@ -1,6 +1,6 @@
 //! What a maintainer meets when `steprail.toml` is right, and when it is wrong.
 
-use steprail_contract::{Approver, ContractError, RepoContract};
+use steprail_contract::{Approver, CheckWhen, ContractError, RepoContract};
 
 const FULL: &str = r#"
 version = 0
@@ -105,6 +105,13 @@ fn a_bad_value_is_refused_where_it_is() {
             FULL.replace("another_member", "anyone"),
             "unknown variant `anyone`",
         ),
+        (
+            FULL.replace(
+                "run = \"cargo test\"",
+                "run = \"cargo test\"\nwhen = \"push\"",
+            ),
+            "unknown variant `push`",
+        ),
         (writable("cache"), "it is relative"),
         (writable("~"), "the whole home directory"),
         (writable("~/"), "the whole home directory"),
@@ -121,6 +128,51 @@ fn a_bad_value_is_refused_where_it_is() {
         assert!(message.contains(expected), "{expected}: {message}");
         assert!(message.contains("line"), "no location in: {message}");
     }
+}
+
+#[test]
+fn a_check_may_run_only_before_the_pull_request_the_contract_opens() {
+    let contract = RepoContract::parse(&format!(
+        "{FULL}[[checks]]\nname = \"e2e\"\nrun = \"npm run e2e\"\nwhen = \"pull_request\"\n[pull_request]\nrun = \"gh pr create --fill\"\ntimeout = \"2m\"\n"
+    ))
+    .unwrap();
+    let when: Vec<(&str, CheckWhen)> = contract
+        .checks
+        .iter()
+        .map(|check| (check.name.as_ref(), check.when))
+        .collect();
+    assert_eq!(
+        when,
+        [
+            ("unit-tests", CheckWhen::Step),
+            ("lint", CheckWhen::Step),
+            ("e2e", CheckWhen::PullRequest)
+        ]
+    );
+    let command = contract.pull_request.unwrap();
+    assert_eq!(
+        (
+            command.run.as_ref(),
+            command.timeout.duration().as_secs().unsigned_abs()
+        ),
+        ("gh pr create --fill", 120)
+    );
+    assert!(
+        RepoContract::parse("version = 0")
+            .unwrap()
+            .pull_request
+            .is_none()
+    );
+
+    let Err(ContractError::Invalid(problems)) = RepoContract::parse(
+        "version = 0\n[[checks]]\nname = \"e2e\"\nrun = \"npm run e2e\"\nwhen = \"pull_request\"\n",
+    ) else {
+        panic!("a check that never runs was accepted");
+    };
+    assert_eq!(
+        problems,
+        ["check `e2e` runs only before a pull request, but no `[pull_request]` command opens one"]
+    );
 }
 
 #[test]

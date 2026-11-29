@@ -22,8 +22,8 @@ pub struct RepoContract {
     /// it, since they run outside the sandbox.
     #[serde(default)]
     pub writable: Vec<Writable>,
-    /// Commands whose exit status says whether the work holds. The step tools run them in order
-    /// before they commit a step, outside any sandbox, and commit only when every one exits zero.
+    /// Commands whose exit status says whether the work holds. The step tools run them in order,
+    /// outside any sandbox, as each one's `when` says, and go on only when every one exits zero.
     #[serde(default)]
     pub checks: Vec<Check>,
     /// Commands that record what a commit looks like for people to see.
@@ -32,6 +32,9 @@ pub struct RepoContract {
     /// Whose approval the work needs before the step tools commit it.
     #[serde(default)]
     pub approval: Approval,
+    /// Opens or updates the issue branch's pull request when the agent hands the work over for
+    /// review. Without it, the step tools open none and the branch waits on the remote.
+    pub pull_request: Option<PullRequestCommand>,
 }
 
 /// Whose approval the work needs.
@@ -88,6 +91,51 @@ pub struct Check {
     /// How long it may run before it is stopped and counted as failed.
     #[serde(default)]
     pub timeout: Timeout,
+    /// When it runs.
+    #[serde(default)]
+    pub when: CheckWhen,
+}
+
+/// When a check runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckWhen {
+    /// Before each step commit, and again before the pull request is opened or updated.
+    #[default]
+    Step,
+    /// Only before the pull request is opened or updated: a check too slow to run at every step,
+    /// such as a whole test suite.
+    PullRequest,
+}
+
+/// The command that opens the issue branch's pull request, or updates it when one is open. The
+/// step tools run it at the checkout's root, outside any sandbox, once every check has passed and
+/// the branch is pushed. It reads the pull request's title from `STEPRAIL_PULL_REQUEST_TITLE`, its
+/// Markdown body from the file `STEPRAIL_PULL_REQUEST_BODY_FILE` names, and the issue key, the
+/// issue branch and the base branch it goes into from `STEPRAIL_ISSUE_KEY`,
+/// `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints the pull request's `http` or
+/// `https` URL as the last line of its standard output.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PullRequestCommand {
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
+}
+
+impl PullRequestCommand {
+    /// The variable that holds the pull request's title.
+    pub const TITLE_VARIABLE: &str = "STEPRAIL_PULL_REQUEST_TITLE";
+    /// The variable that names the file holding the pull request's body.
+    pub const BODY_FILE_VARIABLE: &str = "STEPRAIL_PULL_REQUEST_BODY_FILE";
+    /// The variable that holds the issue key, such as `APP-12`.
+    pub const ISSUE_KEY_VARIABLE: &str = "STEPRAIL_ISSUE_KEY";
+    /// The variable that holds the issue branch, the pull request's head.
+    pub const ISSUE_BRANCH_VARIABLE: &str = "STEPRAIL_ISSUE_BRANCH";
+    /// The variable that holds the remote's default branch, the pull request's base.
+    pub const BASE_BRANCH_VARIABLE: &str = "STEPRAIL_BASE_BRANCH";
 }
 
 /// A command that prepares a fresh checkout.
@@ -194,6 +242,19 @@ impl RepoContract {
             "checks",
             self.checks.iter().map(|check| check.name.as_ref()),
         ));
+        if self.pull_request.is_none() {
+            problems.extend(
+                self.checks
+                    .iter()
+                    .filter(|check| check.when == CheckWhen::PullRequest)
+                    .map(|check| {
+                        format!(
+                            "check `{}` runs only before a pull request, but no `[pull_request]` command opens one",
+                            check.name.as_ref()
+                        )
+                    }),
+            );
+        }
         problems
     }
 }

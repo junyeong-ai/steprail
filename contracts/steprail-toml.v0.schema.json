@@ -43,6 +43,10 @@
         "timeout": {
           "$ref": "#/$defs/Timeout",
           "description": "How long it may run before it is stopped and counted as failed."
+        },
+        "when": {
+          "$ref": "#/$defs/CheckWhen",
+          "description": "When it runs."
         }
       },
       "required": [
@@ -50,6 +54,21 @@
         "run"
       ],
       "type": "object"
+    },
+    "CheckWhen": {
+      "description": "When a check runs.",
+      "oneOf": [
+        {
+          "const": "step",
+          "description": "Before each step commit, and again before the pull request is opened or updated.",
+          "type": "string"
+        },
+        {
+          "const": "pull_request",
+          "description": "Only before the pull request is opened or updated: a check too slow to run at every step,\nsuch as a whole test suite.",
+          "type": "string"
+        }
+      ]
     },
     "Evidence": {
       "additionalProperties": false,
@@ -77,6 +96,24 @@
     "PicturesCommand": {
       "additionalProperties": false,
       "description": "The command that takes pictures of the commit checked out where it runs. It writes PNG, JPEG or\nWebP images and the picture manifest `pictures.json` into the directory\n`$STEPRAIL_EVIDENCE_DIR` names. The step tools run it outside any sandbox: at the checkout's root\nfor each step commit, and in a temporary worktree of the base commit after its setup commands.\nA failure is shown on the step report and never fails the step.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
+    "PullRequestCommand": {
+      "additionalProperties": false,
+      "description": "The command that opens the issue branch's pull request, or updates it when one is open. The\nstep tools run it at the checkout's root, outside any sandbox, once every check has passed and\nthe branch is pushed. It reads the pull request's title from `STEPRAIL_PULL_REQUEST_TITLE`, its\nMarkdown body from the file `STEPRAIL_PULL_REQUEST_BODY_FILE` names, and the issue key, the\nissue branch and the base branch it goes into from `STEPRAIL_ISSUE_KEY`,\n`STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints the pull request's `http` or\n`https` URL as the last line of its standard output.",
       "properties": {
         "run": {
           "$ref": "#/$defs/Run",
@@ -159,7 +196,7 @@
       "description": "Whose approval the work needs before the step tools commit it."
     },
     "checks": {
-      "description": "Commands whose exit status says whether the work holds. The step tools run them in order\nbefore they commit a step, outside any sandbox, and commit only when every one exits zero.",
+      "description": "Commands whose exit status says whether the work holds. The step tools run them in order,\noutside any sandbox, as each one's `when` says, and go on only when every one exits zero.",
       "items": {
         "$ref": "#/$defs/Check"
       },
@@ -168,6 +205,17 @@
     "evidence": {
       "$ref": "#/$defs/Evidence",
       "description": "Commands that record what a commit looks like for people to see."
+    },
+    "pull_request": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PullRequestCommand"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Opens or updates the issue branch's pull request when the agent hands the work over for\nreview. Without it, the step tools open none and the branch waits on the remote."
     },
     "setup": {
       "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",
