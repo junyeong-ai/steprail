@@ -291,11 +291,45 @@ impl Multica {
         reply_to: Option<&CommentId>,
         content: &str,
     ) -> Result<(), MulticaError> {
+        self.post_comment(issue, reply_to, content, None)
+    }
+
+    /// Posts `content` on `issue` with `files` attached, each a path relative to `dir`, since the
+    /// CLI attaches only files inside the folder it runs in. A link in `content` to one of those
+    /// paths, such as `![before](./before/1.png)`, shows the uploaded file in its place.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not post it.
+    pub fn comment_attaching(
+        &self,
+        issue: &IssueId,
+        reply_to: Option<&CommentId>,
+        content: &str,
+        dir: &Path,
+        files: &[String],
+    ) -> Result<(), MulticaError> {
+        self.post_comment(issue, reply_to, content, Some((dir, files)))
+    }
+
+    fn post_comment(
+        &self,
+        issue: &IssueId,
+        reply_to: Option<&CommentId>,
+        content: &str,
+        attached: Option<(&Path, &[String])>,
+    ) -> Result<(), MulticaError> {
         let mut args = vec!["issue", "comment", "add", issue.as_ref(), "--content-stdin"];
         if let Some(parent) = reply_to {
             args.extend(["--parent", parent.as_ref()]);
         }
-        self.call(&args, None, Some(content)).map(drop)
+        let dir = attached.map(|(dir, files)| {
+            for file in files {
+                args.extend(["--attachment", file.as_str()]);
+            }
+            dir
+        });
+        self.call(&args, dir, Some(content)).map(drop)
     }
 
     /// Runs the CLI with `args`. What a call that succeeds writes to stderr is returned, not
