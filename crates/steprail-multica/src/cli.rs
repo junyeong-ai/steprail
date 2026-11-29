@@ -5,7 +5,8 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use serde::Deserialize;
 
-use crate::run::{CommentId, IssueId, IssueKey, ProjectId, RunContext, RunId};
+use crate::ids::{CommentId, IssueId, IssueKey, ProjectId, RunId};
+use crate::run::RunContext;
 
 /// The `multica` CLI, signed in as its environment says. In a run it reads the run token, the
 /// workspace and the server the daemon gave the run, so what it writes is recorded as the run's

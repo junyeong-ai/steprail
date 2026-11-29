@@ -4,11 +4,11 @@
 //! Steprail follows.
 
 mod cli;
+mod ids;
 mod run;
 
 pub use cli::{
     ActorType, Comment, Issue, Multica, MulticaError, ProjectResource, Repository, RunIssue,
 };
-pub use run::{
-    AgentId, CommentId, IssueId, IssueKey, MissingVariable, ProjectId, RunContext, RunId,
-};
+pub use ids::{AgentId, CommentId, IssueId, IssueKey, ProjectId, RunId};
+pub use run::{MissingVariable, RunContext};
