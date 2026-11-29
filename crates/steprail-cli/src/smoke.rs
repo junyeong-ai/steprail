@@ -414,14 +414,14 @@ fn judge(
         Ok(revisions) if revisions.len() == 1 => revisions,
         Ok(revisions) => {
             checked.push(Checked {
-                what: "a run's comment keeps its HTML comments",
+                what: "a run's comment keeps its plan revision marker",
                 failure: Some(format!("found {} plan revisions, not one", revisions.len())),
             });
             return checked;
         }
         Err(error) => {
             checked.push(Checked {
-                what: "a run's comment keeps its HTML comments",
+                what: "a run's comment keeps its plan revision marker",
                 failure: Some(error.to_string()),
             });
             return checked;
@@ -430,7 +430,7 @@ fn judge(
     let comment = &revisions[0].comment;
     checked.extend([
         Checked {
-            what: "a run's comment keeps its HTML comments and is recorded as its agent",
+            what: "a run's comment keeps its plan revision marker and is recorded as its agent",
             failure: match &comment.author {
                 Actor::Agent(by) if by == agent => None,
                 other => Some(format!("saw {other:?}, not the agent {agent}")),

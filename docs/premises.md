@@ -62,7 +62,7 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 | 플러그인 저장소의 범위 | 코드 | 설치 단위, 그리고 워크스페이스나 사용자 단위다. 이슈 단위는 없다 |
 | 패널이 부를 수 있는 것 | 코드 | 브리지는 `/context`, `/issues/{id}`, `/issues/{id}/comments`, `/storage/...`, `/hooks/{key}`만 허용한다(`surface-bridge.ts`의 `ALLOWED_PATHS`). 타임라인과 첨부의 바이트를 주는 길은 없다. 패널이 읽는 댓글에는 첨부, `revision`, `updated_at`이 없다 |
 | 플러그인의 설치 | 코드 | 매니페스트를 루트나 한 단계 아래 폴더에 둔 zip이다(2MiB까지, 파일마다 1MiB). 진입점은 클래식 스크립트 하나다. 사람인 owner나 admin이 설정 화면에서 올린다. 올리는 CLI 명령은 없다 |
-| 댓글의 HTML 주석 | 코드 | 서버는 댓글을 그대로 저장한다. 웹은 sanitize 스키마에서 주석을 허용하지 않아 `<!-- -->`를 보이지 않는다. Multica 자신도 댓글에 `<!-- multica:channel-media:<id> -->` 표지를 둔다. 사람이 웹 편집기로 고친 댓글에 주석이 남는지는 확인하지 않았다 |
+| 댓글의 HTML 주석 | 코드 | 서버는 댓글을 그대로 저장한다. 웹은 sanitize 스키마에서 주석을 허용하지 않아 `<!-- -->`를 보이지 않는다. Multica 자신도 댓글에 `<!-- multica:channel-media:<id> -->` 표지를 둔다. 사람이 웹 편집기로 고치면 주석은 지워진다(9절) |
 
 확인하지 않은 것: 패널이 플랜의 차이를 보일 수 있는지. 사진은 패널이 첨부의 바이트를 받을 길이 없어, `net:`으로 선언한 바깥 호스트가 주지
 않는 한 보일 수 없다(코드).
@@ -272,6 +272,7 @@ Multica에는 같은 사람으로 로그인했다.
 | status의 키 | 코드 | 기본은 `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`다. owner와 admin이 범주(unstarted, started, done, closed)를 정해 custom status를 더한다. `multica issue-status list --output json`이 `key`와 `category`를 준다. 다만 응답의 `category`는 안쪽의 범주 이름이 아니라, 그 status와 생명 주기가 같은 내장 status의 키다(`WireCategory`). 내장 status는 자기 키를, custom status는 범주에 따라 `todo`, `in_progress`, `done`, `cancelled`를 받는다. 로컬 v0.13.0에서 실행으로도 그랬다. `multica issue status <이슈> <키>`가 바꾸고, `--no-start`는 실행을 시작하지 않는다 |
 | 댓글을 고칠 때 | 코드 | `multica issue comment update <댓글> --expected-revision N`. 내용이 바뀔 때만 `revision`이 오르고 `updated_at`이 바뀐다. 반응과 첨부는 `revision`만 올리고, 스레드 해결은 둘 다 바꾼다. 고친 기록은 남지 않고, 타임라인에도 항목이 없다 |
 | 댓글을 고칠 수 있는 사람 | 코드 | 작성자, 그리고 워크스페이스의 owner와 admin이다. 실행 토큰은 그 에이전트가 쓴 댓글을 고칠 수 있고, 런타임 소유자가 owner나 admin이면 member의 댓글도 고칠 수 있다 |
+| 웹 편집기로 고친 댓글 | 실행 | 로컬 v0.13.0에서 사람이 웹 편집기로 댓글을 고쳐 저장하자 HTML 주석, `[//]: # (…)`, 링크 참조 정의가 지워졌다. span 태그는 글자만 남았고 빈 줄이 더해졌다. 코드 블록은 info string과 내용이 그대로 남았다. 웹 메뉴의 Edit은 댓글을 쓴 사람에게만 보였고, owner에게도 에이전트가 쓴 댓글에는 Delete만 있었다 |
 | 로그인한 신원 | 코드 | `multica user profile get --output json`의 `id`가 user id다. 실행 토큰으로 부르면 런타임 소유자의 id가 나오고, 에이전트라는 표시는 없다. 에이전트의 id는 `MULTICA_AGENT_ID`에만 있다 |
 | 댓글로 시작된 실행의 댓글 | 코드 | 그 실행이 같은 이슈에 쓰는 댓글은 시작 댓글 아래여야 하고, 아니면 409로 거부된다 |
 | `claude` 계열 명령이 끝나는 조건 | 코드 | stdout에 `{"type":"result","is_error":false,…}` 줄을 쓰고 종료 코드 0으로 끝나야 완료다. 프롬프트는 stdin의 JSON 한 줄로 온다. 버전 확인은 `<명령> --version`이고 10초 안에 답해야 한다. 고정 인자는 CLI로 정하지 못하므로, 실행에서 따로 할 일은 따로 이름을 가진 실행 파일이 맡는다 |

@@ -1317,7 +1317,7 @@ esac
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            posted.contains(" related=APP-7:depends_on,APP-8:conflicts_with -->"),
+            posted.contains(" related=APP-7:depends_on,APP-8:conflicts_with\n```\n"),
             "{posted}"
         );
 

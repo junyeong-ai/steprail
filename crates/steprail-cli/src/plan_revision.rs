@@ -1,7 +1,9 @@
 //! Plan revisions: each version of the plan an issue's work follows, as the comment `post_plan`
 //! writes on the issue, and how the step tools read them back from the issue's timeline. The
-//! comment carries the plan between two HTML comments, which Multica keeps and does not show, so a
-//! step tools of another Steprail commit finds it again.
+//! comment carries the plan under its heading and above a `steprail` code block that marks the
+//! revision. Multica's web editor keeps a code block when a person edits the comment, where it drops
+//! HTML comments, so an edited revision is still found, and its approval lapses rather than passing
+//! to the revision before it.
 
 use std::fmt::Write as _;
 
@@ -10,14 +12,14 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
 
-/// The version of the markers' form this Steprail writes and reads.
+/// The version of the marker's form this Steprail writes and reads.
 const VERSION: u32 = 0;
-/// How the line before a plan starts.
-const START: &str = "<!-- steprail:plan-revision ";
-/// The line after a plan.
-const END: &str = "<!-- steprail:plan-end -->";
-/// How every marker the step tools write starts. A plan holding it could end itself early.
-const RESERVED: &str = "<!-- steprail:";
+/// The line after a plan that opens its marker block. A plan holding it could end itself early.
+const OPENING: &str = "```steprail";
+/// How the marker, the one line inside the block, starts.
+const MARKER: &str = "plan-revision ";
+/// The line that closes the marker block.
+const CLOSING: &str = "```";
 
 /// The digest of an issue's description when a plan revision was posted: the requirements the plan
 /// answers. An approval lapses when the description no longer matches it.
@@ -84,7 +86,7 @@ impl Related {
     }
 }
 
-/// A relation as a plan revision's start marker records it: the other issue by its key alone.
+/// A relation as a plan revision's marker records it: the other issue by its key alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedRelation {
     pub(crate) key: IssueKey,
@@ -108,7 +110,7 @@ pub(crate) struct PlanRevision {
     pub(crate) number: u32,
     /// The requirements it answers.
     pub(crate) requirements: Requirements,
-    /// The other issues it names, as its start marker records them.
+    /// The other issues it names, as its marker records them.
     pub(crate) related: Vec<NamedRelation>,
     /// The plan, in Markdown.
     pub(crate) plan: String,
@@ -126,7 +128,7 @@ pub(crate) enum PlanError {
     )]
     BlankNote,
     #[error(
-        "the plan holds `{RESERVED}`, which the step tools use to mark where a plan revision starts and ends"
+        "the plan holds `{OPENING}`, which opens the code block the step tools mark a plan revision with"
     )]
     Reserved,
     #[error(
@@ -175,7 +177,7 @@ pub(crate) fn dropped_relations<'a>(
 
 impl PlanRevision {
     /// Whether posting `plan` with `related` would only repeat this revision. The notes are not
-    /// compared, since the start marker does not keep them.
+    /// compared, since the marker does not keep them.
     pub(crate) fn repeated_by(&self, plan: &str, related: &[Related]) -> bool {
         self.plan == plan
             && new_relations(related, Some(self)).next().is_none()
@@ -188,7 +190,7 @@ pub(crate) fn plan_text(plan: &str) -> Result<&str, PlanError> {
     let plan = plan.trim();
     if plan.is_empty() {
         Err(PlanError::Blank)
-    } else if plan.contains(RESERVED) {
+    } else if plan.contains(OPENING) {
         Err(PlanError::Reserved)
     } else {
         Ok(plan)
@@ -218,8 +220,14 @@ pub(crate) fn next_number(revisions: &[PlanRevision]) -> u32 {
         + 1
 }
 
-/// The comment holding `draft`: its plan between the markers, the issues it relates to, what
-/// changed from `previous`, and how it is approved when it needs approval.
+/// The first line of a plan revision's comment. The inbox shows a comment's first line, so it names
+/// the revision rather than holding the marker.
+fn heading(number: u32) -> String {
+    format!("### 플랜 리비전 {number}")
+}
+
+/// The comment holding `draft`: its plan and marker block, the issues it relates to, what changed
+/// from `previous`, and how it is approved when it needs approval.
 pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> String {
     let Draft {
         number,
@@ -239,7 +247,10 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
             .collect();
         let _ = write!(marker, " related={}", pairs.join(","));
     }
-    let mut text = format!("### 플랜 리비전 {number}\n\n{START}{marker} -->\n\n{plan}\n\n{END}\n");
+    let mut text = format!(
+        "{}\n\n{plan}\n\n{OPENING}\n{MARKER}{marker}\n{CLOSING}\n",
+        heading(*number)
+    );
     if !related.is_empty() {
         text.push_str("\n#### 관련 작업\n\n");
         for related in *related {
@@ -301,55 +312,50 @@ fn fence(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-/// The plan revision `comment` holds, or `None` when it holds none.
+/// The plan revision `comment` holds, or `None` when it holds none. Its plan is what stands above
+/// the marker block, less the heading `render` puts first.
 fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
     let lines: Vec<&str> = comment.content.lines().collect();
-    let mut starts = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| line.starts_with(START));
-    let (start, marker) = starts.next()?;
+    let mut blocks = lines.windows(2).enumerate().filter_map(|(opening, pair)| {
+        (pair[0] == OPENING)
+            .then(|| pair[1].strip_prefix(MARKER))
+            .flatten()
+            .map(|fields| (opening, fields))
+    });
+    let (opening, fields) = blocks.next()?;
     let malformed = |reason: &str| PlanError::Malformed {
         comment: comment.id.clone(),
         reason: reason.to_owned(),
     };
-    if starts.next().is_some() {
-        return Some(Err(malformed("it holds more than one start marker")));
+    if blocks.next().is_some() {
+        return Some(Err(malformed("it holds more than one marker block")));
     }
-    let Some(fields) = marker
-        .strip_prefix(START)
-        .and_then(|rest| rest.strip_suffix(" -->"))
-    else {
-        return Some(Err(malformed("its start marker is not closed")));
-    };
-    Some(fields_of(fields, comment).and_then(
+    if lines.get(opening + 2) != Some(&CLOSING) {
+        return Some(Err(malformed("its marker block is not closed")));
+    }
+    Some(fields_of(fields, comment).map(
         |Fields {
              number,
              requirements,
              related,
          }| {
-            let end = lines
-                .iter()
-                .skip(start + 1)
-                .position(|line| *line == END)
-                .ok_or_else(|| malformed("it has no end marker"))?;
-            let plan = lines[start + 1..start + 1 + end]
-                .join("\n")
-                .trim()
-                .to_owned();
-            Ok(PlanRevision {
+            let above = &lines[..opening];
+            let plan = match above.split_first() {
+                Some((first, rest)) if *first == heading(number) => rest,
+                _ => above,
+            };
+            PlanRevision {
                 number,
                 requirements,
                 related,
-                plan,
+                plan: plan.join("\n").trim().to_owned(),
                 comment: comment.clone(),
-            })
+            }
         },
     ))
 }
 
-/// What a start marker names, judged by its version first, so a newer marker is reported as
-/// newer. A relation this Steprail does not know is left out, so a later one may add kinds.
+/// What a marker names, judged by its version first, so a newer marker is reported as newer. A relation this Steprail does not know is left out, so a later one may add kinds.
 fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
     let malformed = |reason: String| PlanError::Malformed {
         comment: comment.id.clone(),
@@ -361,7 +367,7 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
             .find_map(|field| field.strip_prefix(key)?.strip_prefix('='))
     };
     let value =
-        |key: &str| field(key).ok_or_else(|| malformed(format!("its start marker has no `{key}`")));
+        |key: &str| field(key).ok_or_else(|| malformed(format!("its marker has no `{key}`")));
     let version: u32 = value("version")?
         .parse()
         .map_err(|_| malformed("its `version` is not a number".to_owned()))?;
@@ -410,7 +416,7 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
     })
 }
 
-/// What a start marker names.
+/// What a marker names.
 struct Fields {
     number: u32,
     requirements: Requirements,
@@ -541,9 +547,10 @@ mod tests {
     fn a_deleted_revision_is_withdrawn_and_a_broken_one_is_refused() {
         let requirements = Requirements::of("");
         let posted = render(&draft(1, &requirements, PLAN, &[], None), None);
+        let digest = &requirements.0;
         let later_kind = posted.replace(
-            " -->\n\n1.",
-            " related=APP-7:depends_on,APP-8:replaces -->\n\n1.",
+            digest,
+            &format!("{digest} related=APP-7:depends_on,APP-8:replaces"),
         );
         assert_eq!(
             revisions(&[comment("c1", &later_kind, false)]).unwrap()[0].related,
@@ -553,10 +560,13 @@ mod tests {
         assert_eq!(revisions(&[comment("c1", &posted, true)]).unwrap(), []);
 
         for (broken, reason) in [
-            (posted.replace(END, ""), "it has no end marker"),
+            (
+                posted.replace(&format!("{digest}\n{CLOSING}\n"), digest),
+                "its marker block is not closed",
+            ),
             (
                 format!("{posted}{posted}"),
-                "it holds more than one start marker",
+                "it holds more than one marker block",
             ),
             (
                 posted.replace("requirements=", "requirements=x"),
@@ -581,6 +591,25 @@ mod tests {
     }
 
     #[test]
+    fn a_revision_a_person_edited_in_the_web_editor_is_still_read() {
+        let requirements = Requirements::of("");
+        let posted = render(&draft(3, &requirements, PLAN, &[], None), None);
+        let edited = posted
+            .replace("### 플랜 리비전 3\n\n", "### 플랜 리비전 3\n\n\n\n")
+            .replace("sign-in route.", "sign-in route, then the sign-out route.");
+        let [revision] =
+            <[_; 1]>::try_from(revisions(&[comment("c1", &edited, false)]).unwrap()).unwrap();
+        assert_eq!(revision.number, 3);
+        assert!(
+            revision
+                .plan
+                .starts_with("1. Add the sign-in route, then the sign-out route.\n"),
+            "{}",
+            revision.plan
+        );
+    }
+
+    #[test]
     fn a_note_is_folded_onto_one_line_and_refused_when_blank() {
         assert_eq!(
             note_text(" needs\n the  token ").unwrap(),
@@ -593,7 +622,7 @@ mod tests {
     fn a_plan_is_refused_when_blank_or_holding_a_marker() {
         assert!(matches!(plan_text(" \n "), Err(PlanError::Blank)));
         assert!(matches!(
-            plan_text(&format!("step\n{END}\nmore")),
+            plan_text(&format!("step\n{OPENING}\nmore")),
             Err(PlanError::Reserved)
         ));
         assert_eq!(plan_text("\n step \n").unwrap(), "step");

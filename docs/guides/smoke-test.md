@@ -43,7 +43,7 @@ steprail-smoke --project <프로젝트 id> --agent <에이전트 id>
 - member가 이슈를 backlog에서 옮기면 맡은 에이전트의 실행이 시작되고 완료된다.
 - member의 status 변경이 그 사람의 user id와 이름으로 기록된다.
 - 실행의 status 변경이 그 에이전트로 기록된다.
-- 실행이 쓴 댓글이 그 에이전트로 기록되고, 댓글의 HTML 주석이 그대로 남는다.
+- 실행이 쓴 댓글이 그 에이전트로 기록되고, 플랜 리비전의 표지가 그대로 남는다.
 - 고친 댓글의 `updated_at`이 `created_at`보다 늦다.
 - member가 backlog에서 옮긴 것이 실행의 플랜을 승인하고, 그 member 자신의 로컬 세션에서는 승인이 아니다.
 - 쉼표로 이은 여러 status로 거른 이슈 목록이 그 status의 이슈만 담는다.
