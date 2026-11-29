@@ -9,7 +9,7 @@ use std::process::{Command, ExitCode};
 use serde_json::{Map, Value, json};
 use steprail_multica::{Multica, RunContext, RunIssue};
 
-use super::{Prepared, Refusal};
+use super::{AGENT_CLI_SETTINGS, AgentCliSetting, Prepared, Refusal};
 use crate::hidden;
 
 /// The agent CLI, found on the daemon's `PATH`. The wrapper's own name differs, so it never finds
@@ -245,17 +245,25 @@ fn unreadable(flag: &'static str, reason: String) -> Refusal {
 /// The settings that put the session's commands in Claude Code's sandbox. Commands write only in
 /// the start folder, the workdir, the temporary folder and the writable paths, never in a git
 /// directory (the checkout's own, wherever it is, and any named `.git`), a hidden identity or the
-/// checkout's own Claude settings, and cannot be retried outside the sandbox. They read none of the
+/// checkout's agent CLI settings, and cannot be retried outside the sandbox. They read none of the
 /// hidden identities. The file tools write only in the start folder and the workdir, and not in a
-/// git directory or the Claude settings, whose hooks run outside the sandbox in the next session.
+/// git directory or the agent CLI settings, which a next session may run outside the sandbox.
 /// Commands may reach services on localhost, such as the daemon `multica repo checkout` asks or a
 /// test database. A machine where the sandbox cannot start runs no session.
 fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
     let start = utf8("the start folder", prepared.start())?;
-    let claude_settings = [
-        format!("{start}/.claude/settings.json"),
-        format!("{start}/.claude/settings.local.json"),
-    ];
+    let agent_cli_settings: Vec<(String, String)> = AGENT_CLI_SETTINGS
+        .iter()
+        .map(|setting| match setting {
+            AgentCliSetting::File(path) => {
+                (format!("{start}/{path}"), format!("Edit(/{start}/{path})"))
+            }
+            AgentCliSetting::Directory(path) => (
+                format!("{start}/{path}"),
+                format!("Edit(/{start}/{path}/**)"),
+            ),
+        })
+        .collect();
     let git_dirs = prepared
         .checkout
         .iter()
@@ -267,12 +275,12 @@ fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
         .into_iter()
         .chain(hidden())
         .map(str::to_owned)
-        .chain(claude_settings.iter().cloned())
+        .chain(agent_cli_settings.iter().map(|(path, _)| path.clone()))
         .chain(git_dirs.iter().cloned())
         .collect();
     let mut deny: Vec<Value> = ["Edit(**/.git/**)".to_owned()]
         .into_iter()
-        .chain(claude_settings.iter().map(|path| format!("Edit(/{path})")))
+        .chain(agent_cli_settings.iter().map(|(_, rule)| rule.clone()))
         .chain(git_dirs.iter().map(|dir| format!("Edit(/{dir}/**)")))
         .chain(
             hidden::DIRECTORIES
@@ -605,6 +613,7 @@ esac
         }
         let start = prepared.start().to_str().unwrap();
         assert!(deny_write.contains(&json!(format!("{start}/.claude/settings.json"))));
+        assert!(deny_write.contains(&json!(format!("{start}/.codex"))));
         assert!(deny_write.contains(&json!(format!("{start}/.git"))));
         let deny = settings["permissions"]["deny"].as_array().unwrap();
         for rule in ["Edit(**/.git/**)", "Read(~/.multica/**)", "Skill(pdf)"] {
@@ -614,6 +623,7 @@ esac
             "Edit(/{start}/.claude/settings.local.json)"
         ))));
         assert!(deny.contains(&json!(format!("Edit(/{start}/.git/**)"))));
+        assert!(deny.contains(&json!(format!("Edit(/{start}/.codex/**)"))));
         let mcp: Value =
             serde_json::from_str(given[5].strip_prefix("--mcp-config=").unwrap()).unwrap();
         assert_eq!(

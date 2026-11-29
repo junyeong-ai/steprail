@@ -22,6 +22,23 @@ use crate::timeout::Failed;
 /// The binary beside the wrapper that serves the step tools.
 const STEP_TOOLS: &str = "steprail";
 
+/// What an agent CLI's next session in a checkout reads to run commands outside its sandbox, as
+/// paths from the checkout's root: Claude Code's project settings, whose hooks run there, and
+/// Codex's project folder, which it may read. The issue branch carries a change to them from one
+/// runtime's run to another's, so every wrapper keeps every agent CLI's from its agent.
+pub(crate) const AGENT_CLI_SETTINGS: &[AgentCliSetting] = &[
+    AgentCliSetting::File(".claude/settings.json"),
+    AgentCliSetting::File(".claude/settings.local.json"),
+    AgentCliSetting::Directory(".codex"),
+];
+
+/// A path of [`AGENT_CLI_SETTINGS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentCliSetting {
+    File(&'static str),
+    Directory(&'static str),
+}
+
 /// The file in the workdir that keeps what the last run's setup commands printed. Their output may
 /// hold secrets, and the daemon posts the end of a failed run's stderr on its issue.
 const SETUP_LOG: &str = "steprail-setup.log";
