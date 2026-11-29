@@ -81,6 +81,63 @@ pub struct Issue {
     pub status: StatusKey,
     /// The project it belongs to, if any.
     pub project: Option<ProjectId>,
+    /// How urgent it is.
+    pub priority: Priority,
+    /// Who it is assigned to, if anyone.
+    pub assignee: Option<Assignee>,
+    /// The issue it is a sub-issue of, if any.
+    pub parent: Option<IssueId>,
+    /// Its stage among its parent's sub-issues. A later stage waits for every earlier one to finish.
+    pub stage: Option<u32>,
+    /// The issues it waits on, finished or not.
+    pub blockers: Vec<Blocker>,
+    /// When something last happened on it, when Multica says.
+    pub last_activity_at: Option<jiff::Timestamp>,
+}
+
+/// How urgent an issue is, most urgent first.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// `urgent`.
+    Urgent,
+    /// `high`.
+    High,
+    /// `medium`.
+    Medium,
+    /// `low`.
+    Low,
+    /// `none`: not set.
+    None,
+    /// A priority this Steprail does not know, by its name.
+    Other(String),
+}
+
+/// Who an issue is assigned to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Assignee {
+    /// A person.
+    Member(UserId),
+    /// A Multica agent.
+    Agent(AgentId),
+    /// A squad, whose leader agent takes the work.
+    Squad,
+    /// A kind this Steprail does not know, by its name.
+    Other(String),
+}
+
+/// An issue another one waits on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocker {
+    /// Its id.
+    pub issue: IssueId,
+    /// Its key.
+    pub key: IssueKey,
+    /// Its title.
+    pub title: String,
+    /// Whether it is finished or dropped, so it no longer holds the other back.
+    pub closed: bool,
+    /// Whether it was set by hand (`--blocked-by`) or comes from an earlier stage.
+    pub by_stage: bool,
 }
 
 /// Who did something Multica records, as its `actor_type` and `actor_id` (or `author_type` and
@@ -205,6 +262,22 @@ impl FromIterator<(StatusKey, StatusCategory)> for StatusCatalog {
 }
 
 impl StatusCatalog {
+    /// The statuses of work that is not finished or dropped: those whose category is unstarted or
+    /// started.
+    #[must_use]
+    pub fn unfinished(&self) -> Vec<StatusKey> {
+        self.categories
+            .iter()
+            .filter(|(_, category)| {
+                matches!(
+                    category,
+                    StatusCategory::Unstarted | StatusCategory::Started
+                )
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     /// The category of `key`, or `None` for a status the catalog does not hold.
     #[must_use]
     pub fn category(&self, key: &StatusKey) -> Option<&StatusCategory> {
@@ -285,6 +358,9 @@ pub enum MulticaError {
 /// How many of an agent's latest runs one listing asks for, the most the CLI allows. A running run
 /// is among them.
 const LISTED_RUNS: &str = "200";
+
+/// How many issues one page of `multica issue list` holds, the most the CLI allows.
+const LISTED_ISSUES: &str = "100";
 
 fn agent_tasks(agent: &AgentId) -> [&str; 7] {
     [
@@ -375,6 +451,67 @@ impl Multica {
         }
         let stdout = self.call(&args, None, Some(issue.description))?.stdout;
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The issues of `project` in one of `statuses`, in Multica's board order. No status lists
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn project_issues(
+        &self,
+        project: &ProjectId,
+        statuses: &[StatusKey],
+    ) -> Result<Vec<Issue>, MulticaError> {
+        if statuses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let statuses: Vec<&str> = statuses.iter().map(AsRef::as_ref).collect();
+        let statuses = statuses.join(",");
+        let mut issues = Vec::new();
+        loop {
+            let offset = issues.len().to_string();
+            let args = [
+                "issue",
+                "list",
+                "--project",
+                project.as_ref(),
+                "--status",
+                statuses.as_str(),
+                "--output",
+                "json",
+                "--limit",
+                LISTED_ISSUES,
+                "--offset",
+                offset.as_str(),
+            ];
+            let stdout = self.call(&args, None, None)?.stdout;
+            let (page, more) =
+                parse_issue_page(&stdout).map_err(|error| error.into_multica(&args))?;
+            let read = page.len();
+            issues.extend(page);
+            if !more || read == 0 {
+                return Ok(issues);
+            }
+        }
+    }
+
+    /// Makes `issue` wait on `blocker`, by its key: Multica starts no run of `issue` until
+    /// `blocker` is finished or dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not, such as a wait that would make a cycle.
+    pub fn add_blocker(&self, issue: &IssueId, blocker: &IssueKey) -> Result<(), MulticaError> {
+        let args = [
+            "issue",
+            "update",
+            issue.as_ref(),
+            "--blocked-by",
+            blocker.as_ref(),
+        ];
+        self.call(&args, None, None).map(drop)
     }
 
     /// The comments of the `threads` most recently active threads on `issue`, each thread whole
@@ -732,16 +869,91 @@ struct ListedIssue {
     description: Option<String>,
     status: String,
     project_id: Option<String>,
+    #[serde(default)]
+    priority: String,
+    assignee_type: Option<String>,
+    assignee_id: Option<String>,
+    parent_issue_id: Option<String>,
+    stage: Option<u32>,
+    #[serde(default)]
+    blocked_by: Vec<ListedBlocker>,
+    last_activity_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ListedBlocker {
+    id: String,
+    identifier: String,
+    #[serde(default)]
+    title: String,
+    closed: bool,
+    #[serde(default)]
+    via: String,
+}
+
+#[derive(Deserialize)]
+struct ListedIssuePage {
+    issues: Vec<ListedIssue>,
+    #[serde(default)]
+    has_more: bool,
 }
 
 fn parse_issue(text: &str) -> Result<Issue, ParseError> {
-    let issue: ListedIssue = json(text)?;
+    issue_from(json(text)?)
+}
+
+fn parse_issue_page(text: &str) -> Result<(Vec<Issue>, bool), ParseError> {
+    let page: ListedIssuePage = json(text)?;
+    let issues = page
+        .issues
+        .into_iter()
+        .map(issue_from)
+        .collect::<Result<_, _>>()?;
+    Ok((issues, page.has_more))
+}
+
+fn issue_from(issue: ListedIssue) -> Result<Issue, ParseError> {
     let (Some(id), Some(key)) = (present(Some(issue.id)), present(Some(issue.identifier))) else {
         return Err(ParseError(
             "the issue has a blank `id` or `identifier`".to_owned(),
         ));
     };
+    let assignee = match (present(issue.assignee_type), present(issue.assignee_id)) {
+        (Some(kind), Some(assignee)) => Some(match kind.as_str() {
+            "member" => Assignee::Member(UserId(assignee)),
+            "agent" => Assignee::Agent(AgentId(assignee)),
+            "squad" => Assignee::Squad,
+            _ => Assignee::Other(kind),
+        }),
+        _ => None,
+    };
+    let last_activity_at = present(issue.last_activity_at)
+        .map(|at| timestamp(&at, || format!("issue {key} `last_activity_at`")))
+        .transpose()?;
     Ok(Issue {
+        priority: match issue.priority.as_str() {
+            "urgent" => Priority::Urgent,
+            "high" => Priority::High,
+            "medium" => Priority::Medium,
+            "low" => Priority::Low,
+            "none" | "" => Priority::None,
+            other => Priority::Other(other.to_owned()),
+        },
+        assignee,
+        parent: present(issue.parent_issue_id).map(IssueId),
+        stage: issue.stage,
+        blockers: issue
+            .blocked_by
+            .into_iter()
+            .map(|blocker| Blocker {
+                issue: IssueId(blocker.id),
+                key: IssueKey(blocker.identifier),
+                title: blocker.title,
+                closed: blocker.closed,
+                by_stage: blocker.via == "stage",
+            })
+            .collect(),
+        last_activity_at,
         id: IssueId(id),
         key: IssueKey(key),
         title: issue.title,
@@ -1075,6 +1287,12 @@ mod tests {
                 description: "Steps".to_owned(),
                 status: StatusKey::todo(),
                 project: Some(ProjectId("project-3".to_owned())),
+                priority: Priority::None,
+                assignee: None,
+                parent: None,
+                stage: None,
+                blockers: Vec::new(),
+                last_activity_at: None,
             })
         );
         let bare = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": null}"#;
@@ -1102,6 +1320,50 @@ mod tests {
 
     fn status(key: &str) -> StatusKey {
         StatusKey(key.to_owned())
+    }
+
+    #[test]
+    fn a_page_of_issues_keeps_their_place_in_the_plan_of_work() {
+        let page = r#"{"issues": [
+            {"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "status_category": "started",
+             "priority": "high", "assignee_type": "agent", "assignee_id": "agent-1", "parent_issue_id": "issue-1", "stage": 2,
+             "blocked_by": [{"id": "issue-7", "identifier": "APP-10", "title": "Accounts", "status": "done", "via": "stage", "closed": true},
+                            {"id": "issue-8", "identifier": "APP-11", "title": "Tokens", "status": "todo", "via": "manual", "closed": false}],
+             "last_activity_at": "2026-11-29T10:00:00Z"},
+            {"id": "issue-10", "identifier": "APP-13", "title": "Docs", "status": "todo", "priority": "someday",
+             "assignee_type": "squad", "assignee_id": "squad-1", "blocked_by": []}
+        ], "total": 120, "has_more": true}"#;
+        let (issues, more) = parse_issue_page(page).unwrap();
+        assert!(more);
+        let first = &issues[0];
+        assert_eq!(
+            (
+                &first.priority,
+                &first.assignee,
+                first.parent.as_ref(),
+                first.stage
+            ),
+            (
+                &Priority::High,
+                &Some(Assignee::Agent(AgentId("agent-1".to_owned()))),
+                Some(&IssueId("issue-1".to_owned())),
+                Some(2)
+            )
+        );
+        let blockers: Vec<(&str, bool, bool)> = first
+            .blockers
+            .iter()
+            .map(|blocker| (blocker.key.as_ref(), blocker.closed, blocker.by_stage))
+            .collect();
+        assert_eq!(blockers, [("APP-10", true, true), ("APP-11", false, false)]);
+        assert_eq!(
+            (&issues[1].priority, &issues[1].assignee),
+            (
+                &Priority::Other("someday".to_owned()),
+                &Some(Assignee::Squad)
+            )
+        );
+        assert!(Priority::Urgent < Priority::Low && Priority::Low < Priority::None);
     }
 
     #[test]

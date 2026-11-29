@@ -225,6 +225,12 @@ mod tests {
             description: description.to_owned(),
             status: StatusKey::from(status),
             project: None,
+            priority: steprail_multica::Priority::None,
+            assignee: None,
+            parent: None,
+            stage: None,
+            blockers: Vec::new(),
+            last_activity_at: None,
         }
     }
 

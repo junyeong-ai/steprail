@@ -395,6 +395,12 @@ mod tests {
             description: DESCRIPTION.to_owned(),
             status: StatusKey::todo(),
             project: None,
+            priority: steprail_multica::Priority::None,
+            assignee: None,
+            parent: None,
+            stage: None,
+            blockers: Vec::new(),
+            last_activity_at: None,
         };
         judge(
             timeline,
