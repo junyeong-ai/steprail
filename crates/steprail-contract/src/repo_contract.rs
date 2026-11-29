@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::values::{Run, Timeout, WritablePath};
+use crate::values::{Name, Run, Timeout, WritablePath};
 
 /// What a repository declares for Steprail to follow, in `steprail.toml` at its root.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -22,6 +22,23 @@ pub struct RepoContract {
     /// it, since they run outside the sandbox.
     #[serde(default)]
     pub writable: Vec<Writable>,
+    /// Commands whose exit status says whether the work holds. The step tools run them in order
+    /// before they commit a step, outside any sandbox, and commit only when every one exits zero.
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+/// A check.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    /// The name a step report shows.
+    pub name: Name,
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
 }
 
 /// A command that prepares a fresh checkout.
@@ -120,10 +137,15 @@ impl RepoContract {
     }
 
     fn problems(&self) -> Vec<String> {
-        duplicates(
+        let mut problems = duplicates(
             "writable",
             self.writable.iter().map(|writable| writable.path.as_ref()),
-        )
+        );
+        problems.extend(duplicates(
+            "checks",
+            self.checks.iter().map(|check| check.name.as_ref()),
+        ));
+        problems
     }
 }
 

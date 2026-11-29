@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "Check": {
+      "additionalProperties": false,
+      "description": "A check.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "The name a step report shows."
+        },
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "name",
+        "run"
+      ],
+      "type": "object"
+    },
+    "Name": {
+      "description": "Lowercase letters and digits joined by single hyphens.",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+    },
     "Run": {
       "description": "A command line, run with `sh -c` at the checkout's root.",
       "minLength": 1,
@@ -62,6 +90,13 @@
   "additionalProperties": false,
   "description": "What a repository declares for Steprail to follow, in `steprail.toml` at its root.",
   "properties": {
+    "checks": {
+      "description": "Commands whose exit status says whether the work holds. The step tools run them in order\nbefore they commit a step, outside any sandbox, and commit only when every one exits zero.",
+      "items": {
+        "$ref": "#/$defs/Check"
+      },
+      "type": "array"
+    },
     "setup": {
       "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",
       "items": {

@@ -63,6 +63,9 @@
   `member`이고 최신 플랜 리비전보다 나중인 변경이 없으면, 그 리비전의 단계를 커밋하지 않는다. 로컬 세션에서는 그 세션을 연 사람 자신의
   변경을 치지 않는다.
 - 플러그인의 이슈 패널은 플랜 리비전 사이의 차이, 사진 비교, 승인 상태를 보인다. 보이기만 한다.
+- 단계 보고에 플러그인이 읽는 기계의 부분을 더하고, 그 형식을 버전을 매긴 계약으로 낸다. 플러그인은 사람마다 다른 Steprail 커밋이 쓴 보고를
+  읽는다([steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](../decisions/steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)).
+  Multica가 댓글의 HTML 주석을 보존하는지 확인하고 그 자리를 고른다.
 - 정할 것:
   - 플랜 리비전을 이슈의 어디에 어떤 형식으로 둘지.
   - 어느 status 변경을 승인으로 볼지와 `by`가 무엇을 가리킬지.

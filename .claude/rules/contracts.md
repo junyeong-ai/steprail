@@ -6,8 +6,8 @@ paths:
 
 # Contracts
 
-The formats Steprail versions because something built apart from it reads or writes them: today the
-repository contract `steprail.toml`. `steprail-contract` owns them, and harness tools read the schemas
+The formats Steprail versions because something built apart from it reads or writes them: the
+repository contract `steprail.toml` and the commit trailers. `steprail-contract` owns them, and harness tools read the schemas
 under `contracts/`
 (`docs/decisions/steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md`).
 

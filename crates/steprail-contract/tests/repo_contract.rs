@@ -17,6 +17,15 @@ path = "~/Library/pnpm/store/"
 
 [[writable]]
 path = "/opt/cache"
+
+[[checks]]
+name = "unit-tests"
+run = "cargo test"
+timeout = "30m"
+
+[[checks]]
+name = "lint"
+run = "cargo clippy -- -D warnings"
 "#;
 
 #[test]
@@ -45,9 +54,20 @@ fn a_contract_reads_with_its_defaults() {
         .map(|writable| writable.path.as_ref())
         .collect();
     assert_eq!(writable, ["~/Library/pnpm/store", "/opt/cache"]);
+    let checks: Vec<(&str, u64)> = contract
+        .checks
+        .iter()
+        .map(|check| {
+            (
+                check.name.as_ref(),
+                check.timeout.duration().as_secs().unsigned_abs(),
+            )
+        })
+        .collect();
+    assert_eq!(checks, [("unit-tests", 1800), ("lint", 600)]);
 
     let bare = RepoContract::parse("version = 0").unwrap();
-    assert!(bare.setup.is_empty() && bare.writable.is_empty());
+    assert!(bare.setup.is_empty() && bare.writable.is_empty() && bare.checks.is_empty());
 }
 
 #[test]
@@ -71,6 +91,8 @@ fn the_version_is_judged_before_the_keys_a_newer_one_may_add() {
 fn a_bad_value_is_refused_where_it_is() {
     for (text, expected) in [
         (FULL.replace("cargo fetch", " "), "`run` is blank"),
+        (FULL.replace("unit-tests", "Unit_Tests"), "is not a name"),
+        (FULL.replace("\"lint\"", "\"lint-\""), "is not a name"),
         (FULL.replace("20m", "20"), "is not a duration with units"),
         (FULL.replace("20m", "0s"), "is not positive"),
         (format!("{FULL}retries = 2\n"), "unknown field `retries`"),
@@ -99,6 +121,9 @@ fn every_rule_across_fields_is_reported_at_once() {
         writable("~/.cargo/registry/"),
         "[[writable]]\npath = \"~/.cargo/registry\"\n[[writable]]\npath = \"/tmp/a\"\n[[writable]]\npath = \"/tmp/a\"\n"
     );
+    let text = format!(
+        "{text}[[checks]]\nname = \"lint\"\nrun = \"a\"\n[[checks]]\nname = \"lint\"\nrun = \"b\"\n"
+    );
     let Err(ContractError::Invalid(problems)) = RepoContract::parse(&text) else {
         panic!("duplicates were accepted");
     };
@@ -107,6 +132,7 @@ fn every_rule_across_fields_is_reported_at_once() {
         [
             "`writable` lists `/tmp/a` more than once",
             "`writable` lists `~/.cargo/registry` more than once",
+            "`checks` lists `lint` more than once",
         ]
     );
 }

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use steprail_contract::RepoContract;
+use steprail_contract::{RepoContract, StepTrailers};
 
 const DIR: &str = "contracts";
 
@@ -16,10 +16,19 @@ struct Contract {
 }
 
 fn contracts() -> Vec<Contract> {
-    vec![Contract {
-        path: format!("{DIR}/steprail-toml.v{}.schema.json", RepoContract::VERSION),
-        render: || pretty(serde_json::to_value(RepoContract::schema())),
-    }]
+    vec![
+        Contract {
+            path: format!("{DIR}/steprail-toml.v{}.schema.json", RepoContract::VERSION),
+            render: || pretty(serde_json::to_value(RepoContract::schema())),
+        },
+        Contract {
+            path: format!(
+                "{DIR}/steprail-trailers.v{}.schema.json",
+                StepTrailers::VERSION
+            ),
+            render: || pretty(serde_json::to_value(StepTrailers::schema())),
+        },
+    ]
 }
 
 fn pretty(value: Result<serde_json::Value, serde_json::Error>) -> Result<String, String> {

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The git trailers the step tools add to every commit they make, so git keeps which Multica issue\na commit belongs to, and which Multica run made it when one did. Git places and parses them\n(`git commit --trailer`, `git log --format=%(trailers:key=…)`), so a reader looks a trailer up\nby its key and never by its place in the message.",
+  "properties": {
+    "Steprail-Issue": {
+      "description": "The id of the Multica issue the commit belongs to. The id, not the key people read, since\nthe id never changes.",
+      "format": "uuid",
+      "type": "string"
+    },
+    "Steprail-Run": {
+      "description": "The id of the Multica run that made the commit. A commit a person's local session made has\nnone.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "Steprail-Issue"
+  ],
+  "title": "Steprail commit trailers",
+  "type": "object"
+}
