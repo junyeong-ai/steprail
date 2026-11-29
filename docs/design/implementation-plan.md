@@ -35,30 +35,8 @@
 
 ### 2. Claude 래퍼
 
-`steprail-multica`와 `steprail-claude`를 만든다. 이 마일스톤이 끝나면, Steprail 런타임의 에이전트에게 맡긴 이슈가 샌드박스 안의 Claude
-Code로 돈다.
-
-- `MULTICA_TASK_ID`가 없으면, 즉 데몬의 버전 확인이나 모델 확인이면 받은 인자 그대로 `claude`를 `exec`한다. 래퍼는 어느 경우에도 stdout에
-  쓰지 않는다.
-- 실행이면 다음 순서로 한다. CLI로 이슈의 프로젝트에서 저장소를 정하고, `multica repo checkout`으로 checkout한다. 기준 커밋을 정하고 그
-  커밋의 `steprail.toml`을 읽는다. 준비 명령을 샌드박스 밖에서 돌린다. 샌드박스 설정을 만들고 `claude`를 `exec`한다.
-- 데몬이 넘긴 `--settings`와 `--mcp-config`는 Steprail의 것과 한 파일로 합친다. 그 밖의 인자는 모르는 것이라도 그대로 넘긴다.
-  `--permission-mode bypassPermissions --permission-prompts none --setting-sources project`를 붙인다.
-- 샌드박스 설정은 결정 기록 둘이 정한 대로 만든다
-  ([agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
-  [agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](../decisions/agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md)).
-  `.git`이 디렉터리인 checkout과 파일인 checkout을 모두 막는다.
-- 정할 것:
-  - 기준 커밋을 무엇으로 정할지. 실행 브랜치와 기준 브랜치의 merge-base가 후보다.
-  - `steprail.toml`이 없는 저장소를 어떻게 다룰지. 선언된 명령이 없는 계약으로 돌리되 그 사실을 이슈에 알리는 쪽이 후보다.
-  - 준비 명령이 실패했을 때 무엇을 남길지.
-- `docs/guides/`에 데몬 기계에 설치하고 런타임 프로필을 등록하는 안내를 쓴다.
-- 실제 Multica에서 확인할 것:
-  - 실행 안에서 `~/.ssh`와 `~/.multica` 읽기, 작업 폴더 밖 쓰기, git 디렉터리 쓰기가 거부되는지. 테스트 실행 같은 일반 작업은 되는지.
-  - 실행 기록과 결과 댓글이 래퍼 없이 돌린 실행과 같은지.
-  - `~/.multica`를 가려도 에이전트의 `multica` CLI가 실행 토큰과 작업별 설정으로 도는지.
-  - `multica repo checkout`이 실제로 만드는 checkout의 모양.
-  - 데몬의 settings 정책이 켜졌을 때 합친 `--settings`가 적용되는지.
+이 마일스톤이 끝나면, Steprail 런타임의 에이전트에게 맡긴 이슈가 샌드박스 안의 Claude Code로 돈다. 설계는
+[claude-wrapper.md](claude-wrapper.md)다.
 
 ### 3. 단계 도구
 

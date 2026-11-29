@@ -1,0 +1,97 @@
+# Claude 래퍼
+
+상태: 설계, 2026-11-29. 구현 계획의 2번 마일스톤이다. 근거는
+[steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md),
+[agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
+[agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](../decisions/agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md)다.
+
+이 마일스톤이 끝나면, 커스텀 런타임 프로필 `steprail-claude`에 묶인 에이전트에게 맡긴 이슈가 샌드박스 안의 Claude Code로 돈다. 단계
+도구는 3번 마일스톤에서 더한다.
+
+## 데몬이 래퍼를 부르는 모양
+
+Multica 저장소의 커밋 `ad746a6`에서 읽었다.
+
+- 인자는 `<래퍼> <fixed_args> <프로토콜 인자> <사용자 인자>` 순서로 온다. 프로토콜 인자는 `-p --output-format stream-json
+  --input-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions --disallowedTools AskUserQuestion`이고,
+  경우에 따라 `--model`, `--effort`, `--max-turns`, `--resume`이 붙는다(`buildClaudeArgs`).
+- 에이전트에 관리되는 MCP 설정이 있으면 `--strict-mcp-config`와 `--mcp-config <임시 파일>`이 붙는다. 없으면 둘 다 없고, Claude는 소유자의
+  로컬 MCP 서버를 물려받는다.
+- 비활성 스킬 정책이 있으면 마지막에 `--settings <파일>`이 붙는다. 그 파일에는 `skillOverrides`와 `permissions.deny`의 `Skill(...)` 규칙이
+  든다(`prepareClaudeSkillSettings`).
+- 프롬프트는 stdin의 stream-json으로 들어오고, 데몬은 stdout의 stream-json을 읽는다.
+
+## 장면
+
+| 장면 | 래퍼가 하는 일 |
+| --- | --- |
+| 데몬의 버전 확인이나 모델 확인(`MULTICA_TASK_ID`가 없다) | 받은 인자 그대로 `claude`를 `exec`한다 |
+| 저장소가 하나인 프로젝트의 이슈 | checkout, 기준 커밋의 계약, 준비 명령, 샌드박스, `exec` |
+| 같은 이슈의 다음 실행 | `multica repo checkout`이 남겨 둔 checkout을 쓰고, 계약은 기준 커밋에서 다시 읽고, 준비 명령을 다시 돌린다 |
+| 채팅 실행, 또는 저장소가 없는 프로젝트의 이슈 | checkout 없이, 선언 없는 계약으로 샌드박스 안에서 돈다 |
+| 저장소가 둘 이상인 프로젝트 | 거절한다. 어느 저장소의 계약을 따를지 정할 수 없다 |
+| `local_directory` 자원이 있는 프로젝트 | 거절한다. 사람의 작업 폴더에서 그 자리로 도는 실행은 v0에서 다루지 않는다 |
+| 기준 커밋에 `steprail.toml`이 없다 | 선언 없는 계약으로 돌고, 그 사실을 stderr에 남긴다 |
+| `steprail.toml`이 잘못됐거나 더 새 버전이다 | 거절한다. 쓰기 경로나 준비 명령을 조용히 빼면 실행의 결과가 달라진다 |
+| 준비 명령이 실패하거나 시간을 넘긴다 | 거절한다. 어느 명령이 어떻게 끝났는지 남긴다 |
+| 샌드박스를 띄울 수 없는 기계 | `failIfUnavailable`에 따라 Claude가 시작을 거절한다 |
+| 쓰기 경로가 가려 둔 신원을 품는다(`~/.config`와 `~/.config/gcloud`) | 가려 둔 경로를 `denyWrite`에도 넣는다 |
+
+거절은 이슈에 댓글로 이유를 남기고 0이 아닌 상태로 끝낸다. 댓글로 시작된 실행은 그 댓글의 스레드 아래에 답한다. Multica가 위에 놓인
+댓글을 거부하기 때문이다. 이슈에 남기는 글은 사람이 읽는 제품 문구이므로 한국어 합니다체로 쓴다.
+
+## 순서
+
+1. `MULTICA_TASK_ID`가 없으면 `claude`를 그대로 `exec`한다. 있으면 integration contract인 다섯 변수를 읽는다. 하나라도 없으면 stderr에
+   남기고 끝낸다. 토큰이 없으면 이슈에 쓸 수도 없다.
+2. `multica agent tasks <MULTICA_AGENT_ID> --output json`에서 이 실행을 찾아 이슈와 프로젝트를 안다. `multica project resource list`로
+   프로젝트의 `github_repo` 자원을 읽는다.
+3. 저장소가 하나면 작업 폴더에서 `multica repo checkout <url>`을 돌리고, stdout으로 받은 경로를 checkout으로 삼는다.
+4. 기준 커밋을 정한다. 실행 브랜치와, checkout이 갈라져 나온 기본 브랜치의 merge-base다. 기본 브랜치를 읽을 수 없으면 거절한다. 계약을
+   어디서 읽을지 모르기 때문이다.
+5. `git show <기준 커밋>:steprail.toml`을 읽는다.
+6. 준비 명령을 checkout의 루트에서 `sh -c`로, 샌드박스 밖에서 차례로 돌린다. 출력은 stderr로 보낸다. 시간을 넘기면 프로세스 묶음째 끝낸다.
+7. 인자를 다시 짜서 `claude`를 `exec`한다.
+
+## 정한 것
+
+- **래퍼는 자기 stdout에 쓰지 않는다.** stdout은 데몬과 Claude 사이의 stream-json이다. 래퍼의 말은 stderr로 간다.
+- **진짜 `claude`는 데몬의 PATH에서 찾는다.** 래퍼의 이름이 `steprail-claude`라서 자기 자신과 겹치지 않는다.
+- **설정은 인라인 JSON으로 넘긴다.** Claude Code는 `--settings`에 파일 대신 JSON 문자열을 받는다(2.1.332의 도움말). 파일로 두면 샌드박스가
+  쓸 수 있는 임시 폴더에 두거나 실행이 끝난 뒤에 지워야 한다. 인라인이면 에이전트가 고칠 파일이 없고 남는 파일도 없다.
+- **데몬의 `--settings`는 Steprail의 설정과 하나로 합친다.** 객체는 재귀로 합치고, 배열은 합집합으로, 스칼라는 Steprail의 값으로 둔다. 그래서
+  데몬의 스킬 거부 규칙과 Steprail의 샌드박스가 함께 적용된다. Claude가 `--settings`를 여러 번 받을 때 합치는지는 확인하지 않았으므로 그에
+  기대지 않는다.
+- **늘 `--strict-mcp-config`를 붙인다.** 소유자의 로컬 MCP 서버는 샌드박스 밖에서 소유자의 신원으로 돈다. 에이전트가 그 신원으로 다른
+  시스템에 작용하지 못하게 한다는 결정을 따른 것이다. 에이전트에게 필요한 MCP 서버는 Multica의 에이전트 MCP 설정에 둔다. 데몬의
+  `--mcp-config`는 그대로 넘기고, 3번 마일스톤에서 단계 도구를 그 옆에 더한다.
+- **`--setting-sources project --permission-prompts none`을 붙인다.** 소유자의 사용자 설정(허용 목록, 훅)이 실행에 섞이지 않는다.
+- **샌드박스 설정**은 이전 도구에서 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 4절).
+  - `sandbox`: `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite`(쓰기 경로),
+    `filesystem.denyWrite`(`**/.git`과 가려 둔 경로), `network.allowLocalBinding`, `credentials.files`와 `credentials.envVars`의 거부.
+  - `permissions`: `blockWritesOutsideWorkingDirectories`, 거부 규칙 `Edit(**/.git/**)`와 가려 둔 경로의 `Read(...)`.
+  - `network.allowLocalBinding`이 있어야 샌드박스 안의 `multica repo checkout`처럼 데몬의 localhost 포트를 쓰는 명령이 돈다.
+- **가려 둔 신원**은 이전 도구의 목록(셸, 클라우드, 클러스터, 컨테이너 레지스트리, 비밀 저장소, 두 에이전트 CLI의 로그인과 키)에
+  `~/.multica`를 더한 것이다.
+
+## 실제 Multica에서 확인할 것
+
+- 실행 안에서 `~/.ssh`와 `~/.multica` 읽기, 작업 폴더 밖 쓰기, git 디렉터리 쓰기가 거부되고, 테스트 실행 같은 일반 작업은 되는지.
+- `~/.config`처럼 가려 둔 경로를 품는 쓰기 경로를 열어도, 그 안의 가려 둔 경로 쓰기는 거부되는지.
+- 실행 기록과 결과 댓글이 래퍼 없이 돌린 실행과 같은지.
+- 샌드박스 안에서 에이전트의 `multica` CLI가 실행 토큰과 작업별 설정으로 도는지. `~/.multica`를 가렸기 때문이다.
+- `multica repo checkout`이 만드는 checkout의 모양, 그리고 그 checkout에서 기본 브랜치를 읽는 방법.
+- `multica agent tasks`의 응답에 `issue_id`, `trigger_comment_id`, `trigger_thread_id`가 채워지는지.
+- 데몬의 settings 정책이 켜졌을 때 합친 `--settings`가 적용되는지.
+- 거절한 실행이 Multica에 어떻게 보이는지.
+
+## 계약에서 바뀌는 것
+
+없다. 래퍼가 읽는 `[[setup]]`과 `[[writable]]`은 v0에 이미 있다.
+
+## 커밋 순서
+
+1. 이 설계 기록.
+2. `steprail-multica`: 실행의 문맥과 CLI 호출.
+3. `steprail-cli`의 래퍼: 샌드박스 설정, 인자 다시 짜기, checkout과 계약, 준비 명령, `exec`.
+4. 실제 Multica에서 확인한 것을 `premises.md`에 적고, `docs/guides/`에 설치 안내를 쓴다.
