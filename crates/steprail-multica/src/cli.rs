@@ -1121,6 +1121,10 @@ struct ListedStatus {
     category: String,
 }
 
+/// The statuses `issue-status list` prints. Multica sends each one's category as the built-in
+/// status whose lifecycle it shares (its `WireCategory`): a built-in status's own key, and for a
+/// custom one `todo`, `in_progress`, `done` or `cancelled`. The lifecycle names it keeps inside
+/// (`unstarted`, `started`, `done`, `closed`) do not reach the CLI.
 fn parse_status_catalog(text: &str) -> Result<StatusCatalog, ParseError> {
     let statuses: Vec<ListedStatus> = json(text)?;
     let mut categories = BTreeMap::new();
@@ -1129,10 +1133,10 @@ fn parse_status_catalog(text: &str) -> Result<StatusCatalog, ParseError> {
             return Err(ParseError("a status has a blank `key`".to_owned()));
         };
         let category = match status.category.as_str() {
-            "unstarted" => StatusCategory::Unstarted,
-            "started" => StatusCategory::Started,
+            "backlog" | "todo" => StatusCategory::Unstarted,
+            "in_progress" | "in_review" | "blocked" => StatusCategory::Started,
             "done" => StatusCategory::Done,
-            "closed" => StatusCategory::Closed,
+            "cancelled" => StatusCategory::Closed,
             other => StatusCategory::Other(other.to_owned()),
         };
         if categories
@@ -1338,7 +1342,7 @@ mod tests {
     #[test]
     fn a_page_of_issues_keeps_their_place_in_the_plan_of_work() {
         let page = r#"{"issues": [
-            {"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "status_category": "started",
+            {"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "status_category": "in_progress",
              "priority": "high", "assignee_type": "agent", "assignee_id": "agent-1", "parent_issue_id": "issue-1", "stage": 2,
              "blocked_by": [{"id": "issue-7", "identifier": "APP-10", "title": "Accounts", "status": "done", "via": "stage", "closed": true},
                             {"id": "issue-8", "identifier": "APP-11", "title": "Tokens", "status": "todo", "via": "manual", "closed": false}],
@@ -1517,13 +1521,16 @@ mod tests {
     fn only_leaving_backlog_for_a_status_that_is_not_finished_starts_work() {
         let catalog = parse_status_catalog(
             r#"[
-                {"id": "s1", "key": "backlog", "name": "", "category": "unstarted", "is_system": true},
-                {"id": "s2", "key": "todo", "name": "", "category": "unstarted", "is_system": true},
-                {"id": "s3", "key": "in_progress", "name": "", "category": "started", "is_system": true},
-                {"id": "s4", "key": "done", "name": "", "category": "done", "is_system": true},
-                {"id": "s5", "key": "cancelled", "name": "", "category": "closed", "is_system": true},
-                {"id": "s6", "key": "spec_review", "name": "Spec review", "category": "started", "is_system": false},
-                {"id": "s7", "key": "wont_do", "name": "Won't do", "category": "closed", "is_system": false, "archived_at": "2026-11-01T00:00:00Z"}
+                {"id": "s1", "key": "backlog", "name": "", "category": "backlog", "is_system": true},
+                {"id": "s2", "key": "todo", "name": "", "category": "todo", "is_system": true},
+                {"id": "s3", "key": "in_progress", "name": "", "category": "in_progress", "is_system": true},
+                {"id": "s4", "key": "in_review", "name": "", "category": "in_review", "is_system": true},
+                {"id": "s5", "key": "blocked", "name": "", "category": "blocked", "is_system": true},
+                {"id": "s6", "key": "done", "name": "", "category": "done", "is_system": true},
+                {"id": "s7", "key": "cancelled", "name": "", "category": "cancelled", "is_system": true},
+                {"id": "s8", "key": "spec_review", "name": "Spec review", "category": "in_progress", "is_system": false},
+                {"id": "s9", "key": "wont_do", "name": "Won't do", "category": "cancelled", "is_system": false, "archived_at": "2026-11-01T00:00:00Z"},
+                {"id": "s10", "key": "triage", "name": "Triage", "category": "a_later_category", "is_system": false}
             ]"#,
         )
         .unwrap();
@@ -1533,9 +1540,22 @@ mod tests {
             to: status(to),
             at: jiff::Timestamp::UNIX_EPOCH,
         };
+        assert_eq!(
+            catalog.unfinished(),
+            [
+                "backlog",
+                "blocked",
+                "in_progress",
+                "in_review",
+                "spec_review",
+                "todo"
+            ]
+            .map(status)
+        );
         for (from, to) in [
             ("backlog", "todo"),
             ("backlog", "in_progress"),
+            ("backlog", "blocked"),
             ("backlog", "spec_review"),
         ] {
             assert!(
@@ -1549,6 +1569,7 @@ mod tests {
             ("backlog", "done"),
             ("backlog", "cancelled"),
             ("backlog", "wont_do"),
+            ("backlog", "triage"),
             ("backlog", "not_in_the_catalog"),
         ] {
             assert!(
@@ -1562,7 +1583,7 @@ mod tests {
     fn a_catalog_listing_a_status_twice_is_refused() {
         assert_eq!(
             parse_status_catalog(
-                r#"[{"key": "todo", "category": "unstarted"}, {"key": "todo", "category": "started"}]"#
+                r#"[{"key": "todo", "category": "todo"}, {"key": "todo", "category": "in_progress"}]"#
             ),
             Err(ParseError("the status `todo` is listed twice".to_owned()))
         );

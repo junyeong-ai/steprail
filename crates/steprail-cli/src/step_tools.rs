@@ -1036,7 +1036,7 @@ case "$1 $2" in
   "issue list") cat "$(dirname "$0")/issues.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
   "user profile") printf '%s' '{"id": "kim", "name": "Kim"}' ;;
-  "issue-status list") printf '%s' '[{"key": "backlog", "category": "unstarted"}, {"key": "todo", "category": "unstarted"}]' ;;
+  "issue-status list") printf '%s' '[{"key": "backlog", "category": "backlog"}, {"key": "todo", "category": "todo"}]' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
