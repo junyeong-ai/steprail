@@ -94,6 +94,11 @@ id!(
     IssueId
 );
 id!(
+    /// An issue's key, such as `APP-12`: what people read and type, and what Multica calls its
+    /// `identifier`.
+    IssueKey
+);
+id!(
     /// A comment's id.
     CommentId
 );

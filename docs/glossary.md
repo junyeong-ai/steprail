@@ -15,6 +15,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 |---|---|---|---|---|
 | Multica | Multica | `multica` | The platform Steprail runs on. It owns issues, agents, runs, sign-in, notifications and the screens the team shares. | |
 | 이슈 | issue | `issue` | Multica's unit of work: what people write, assign to an agent and move through statuses. | |
+| 이슈 키 | issue key | `IssueKey` | What people read and type for an issue, such as `APP-12`: Multica's `identifier`. A local session's branch is named for it. | |
 | 에이전트 | agent | `agent` | A Multica agent: what an issue is assigned to, with the runtime it runs on. Not the agent CLI. | |
 | 에이전트 CLI | agent CLI | `AgentCli` | The coding agent command line a run starts: Claude Code or Codex, as the runtime profile's protocol family (`claude`, `codex`) names it. | |
 | 멤버 | member | `member` | A person in a Multica workspace, and the `actor_type` Multica records for what a person does. The other actor types are `agent` and `system`. | |

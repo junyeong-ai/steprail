@@ -1,13 +1,15 @@
 use std::io::Write;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use serde::Deserialize;
 
-use crate::run::{CommentId, IssueId, ProjectId, RunContext, RunId};
+use crate::run::{CommentId, IssueId, IssueKey, ProjectId, RunContext, RunId};
 
-/// The daemon's `multica` CLI. It reads the run token, the workspace and the server from the
-/// environment the daemon gave the run, so what it writes is recorded as the run's agent.
+/// The `multica` CLI, signed in as its environment says. In a run it reads the run token, the
+/// workspace and the server the daemon gave the run, so what it writes is recorded as the run's
+/// agent; in a local session it uses the person's own sign-in.
 #[derive(Debug, Clone)]
 pub struct Multica {
     program: PathBuf,
@@ -21,6 +23,51 @@ pub struct RunIssue {
     /// The comment that started the run. A reply of the run goes under it, since Multica refuses
     /// a top-level comment from a run a comment started.
     pub trigger_comment: Option<CommentId>,
+}
+
+/// An issue, as much of it as Steprail reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    /// Its id, which never changes.
+    pub id: IssueId,
+    /// Its key.
+    pub key: IssueKey,
+    /// Its title.
+    pub title: String,
+    /// Its description, in Markdown. Empty when it has none.
+    pub description: String,
+    /// The status it is in.
+    pub status: String,
+    /// The project it belongs to, if any.
+    pub project: Option<ProjectId>,
+}
+
+/// Who did something Multica records, as its `actor_type` or `author_type` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActorType {
+    /// A person.
+    Member,
+    /// A Multica agent, through a run token.
+    Agent,
+    /// Multica itself, such as an automation.
+    System,
+    /// A kind this Steprail does not know, by its name.
+    Other(String),
+}
+
+/// A comment on an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comment {
+    /// Its id.
+    pub id: CommentId,
+    /// Who wrote it.
+    pub author: ActorType,
+    /// The comment it replies to, if it is a reply.
+    pub parent: Option<CommentId>,
+    /// What it says, in Markdown.
+    pub content: String,
+    /// When it was written.
+    pub created_at: jiff::Timestamp,
 }
 
 /// Something a project lists.
@@ -85,8 +132,8 @@ pub enum MulticaError {
 const LISTED_RUNS: &str = "200";
 
 impl Multica {
-    /// The CLI the daemon gives runs: `MULTICA_CLI_PATH`, which the daemon's brief tells agents to
-    /// call, or `multica` on the `PATH` the daemon prepends its own directory to.
+    /// `MULTICA_CLI_PATH` when it is set, as the daemon sets it for a run, or else `multica` on the
+    /// `PATH`.
     #[must_use]
     pub fn from_env() -> Self {
         let program = std::env::var_os("MULTICA_CLI_PATH")
@@ -114,15 +161,68 @@ impl Multica {
         parse_run_issue(&stdout, &run.run).map_err(|error| error.into_multica(&args))
     }
 
-    /// The project an issue belongs to, if any.
+    /// The issue `reference` names: its key, such as `APP-12`, or its id.
     ///
     /// # Errors
     ///
     /// Returns why the CLI gave no usable answer.
-    pub fn issue_project(&self, issue: &IssueId) -> Result<Option<ProjectId>, MulticaError> {
-        let args = ["issue", "get", issue.as_ref(), "--output", "json"];
+    pub fn issue(&self, reference: &str) -> Result<Issue, MulticaError> {
+        let args = ["issue", "get", reference, "--output", "json"];
         let stdout = self.call(&args, None, None)?;
-        parse_issue_project(&stdout).map_err(|error| error.into_multica(&args))
+        parse_issue(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Creates an issue in `project`, given by its id or a prefix of it, as
+    /// `multica issue create --project` takes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not create it.
+    pub fn create_issue(
+        &self,
+        title: &str,
+        description: &str,
+        project: &str,
+    ) -> Result<Issue, MulticaError> {
+        let args = [
+            "issue",
+            "create",
+            "--title",
+            title,
+            "--description-stdin",
+            "--project",
+            project,
+            "--output",
+            "json",
+        ];
+        let stdout = self.call(&args, None, Some(description))?;
+        parse_issue(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The comments of the `threads` most recently active threads on `issue`, each thread whole
+    /// except that Multica folds a resolved one to its first and last comments.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn recent_comments(
+        &self,
+        issue: &IssueId,
+        threads: NonZeroU32,
+    ) -> Result<Vec<Comment>, MulticaError> {
+        let threads = threads.to_string();
+        let args = [
+            "issue",
+            "comment",
+            "list",
+            issue.as_ref(),
+            "--output",
+            "json",
+            "--recent",
+            threads.as_str(),
+        ];
+        let stdout = self.call(&args, None, None)?;
+        parse_comments(&stdout).map_err(|error| error.into_multica(&args))
     }
 
     /// What a project lists, in its order.
@@ -169,8 +269,7 @@ impl Multica {
         }
     }
 
-    /// Posts `content` on `issue` as the run's agent, under `reply_to` when the run must answer
-    /// there.
+    /// Posts `content` on `issue`, under `reply_to` when it answers that comment.
     ///
     /// # Errors
     ///
@@ -290,13 +389,72 @@ fn parse_run_issue(text: &str, run: &RunId) -> Result<Option<RunIssue>, RunIssue
 }
 
 #[derive(Deserialize)]
-struct IssueProject {
+struct ListedIssue {
+    id: String,
+    identifier: String,
+    title: String,
+    description: Option<String>,
+    status: String,
     project_id: Option<String>,
 }
 
-fn parse_issue_project(text: &str) -> Result<Option<ProjectId>, ParseError> {
-    let issue: IssueProject = json(text)?;
-    Ok(present(issue.project_id).map(ProjectId))
+fn parse_issue(text: &str) -> Result<Issue, ParseError> {
+    let issue: ListedIssue = json(text)?;
+    let (Some(id), Some(key)) = (present(Some(issue.id)), present(Some(issue.identifier))) else {
+        return Err(ParseError(
+            "the issue has a blank `id` or `identifier`".to_owned(),
+        ));
+    };
+    Ok(Issue {
+        id: IssueId(id),
+        key: IssueKey(key),
+        title: issue.title,
+        description: issue.description.unwrap_or_default(),
+        status: issue.status,
+        project: present(issue.project_id).map(ProjectId),
+    })
+}
+
+impl ActorType {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "member" => Self::Member,
+            "agent" => Self::Agent,
+            "system" => Self::System,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ListedComment {
+    id: String,
+    author_type: String,
+    parent_id: Option<String>,
+    content: String,
+    created_at: String,
+}
+
+fn parse_comments(text: &str) -> Result<Vec<Comment>, ParseError> {
+    let comments: Vec<ListedComment> = json(text)?;
+    comments
+        .into_iter()
+        .map(|comment| {
+            let created_at = comment.created_at.parse().map_err(|error| {
+                ParseError(format!(
+                    "comment {} has `created_at` {:?}, which is not a time: {error}",
+                    comment.id, comment.created_at
+                ))
+            })?;
+            Ok(Comment {
+                id: CommentId(comment.id),
+                author: ActorType::from_name(&comment.author_type),
+                parent: present(comment.parent_id).map(CommentId),
+                content: comment.content,
+                created_at,
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -377,16 +535,81 @@ mod tests {
     }
 
     #[test]
-    fn an_issue_may_have_no_project() {
+    fn an_issue_reads_with_or_without_a_project() {
+        let issue = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "description": "Steps", "status": "todo", "project_id": "project-3", "priority": "none"}"#;
         assert_eq!(
-            parse_issue_project(r#"{"id": "issue-9", "project_id": "project-3", "title": "x"}"#),
-            Ok(Some(ProjectId("project-3".to_owned())))
+            parse_issue(issue),
+            Ok(Issue {
+                id: IssueId("issue-9".to_owned()),
+                key: IssueKey("APP-12".to_owned()),
+                title: "Sign-in".to_owned(),
+                description: "Steps".to_owned(),
+                status: "todo".to_owned(),
+                project: Some(ProjectId("project-3".to_owned())),
+            })
         );
+        let bare = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": null}"#;
+        let parsed = parse_issue(bare).unwrap();
+        assert_eq!((parsed.description.as_str(), parsed.project), ("", None));
+        for blank in [
+            r#"{"id": " ", "identifier": "APP-12", "title": "x", "status": "todo"}"#,
+            r#"{"id": "issue-9", "identifier": "", "title": "x", "status": "todo"}"#,
+        ] {
+            assert_eq!(
+                parse_issue(blank),
+                Err(ParseError(
+                    "the issue has a blank `id` or `identifier`".to_owned()
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn comments_keep_who_wrote_them_and_what_they_reply_to() {
+        let listing = r#"[
+            {"id": "c1", "issue_id": "issue-9", "author_type": "member", "author_id": "m1", "content": "Please add tests", "type": "comment", "parent_id": null, "created_at": "2026-11-29T10:00:00+09:00"},
+            {"id": "c2", "issue_id": "issue-9", "author_type": "agent", "author_id": "a1", "content": "Done", "parent_id": "c1", "created_at": "2026-11-29T11:00:00Z"},
+            {"id": "c3", "issue_id": "issue-9", "author_type": "bot", "author_id": "b1", "content": "?", "created_at": "2026-11-29T12:00:00Z"}
+        ]"#;
+        let comments = parse_comments(listing).unwrap();
+        let read: Vec<(&ActorType, Option<&str>, String)> = comments
+            .iter()
+            .map(|comment| {
+                (
+                    &comment.author,
+                    comment.parent.as_ref().map(AsRef::as_ref),
+                    comment.created_at.to_string(),
+                )
+            })
+            .collect();
         assert_eq!(
-            parse_issue_project(r#"{"id": "issue-9", "project_id": null}"#),
-            Ok(None)
+            read,
+            [
+                (&ActorType::Member, None, "2026-11-29T01:00:00Z".to_owned()),
+                (
+                    &ActorType::Agent,
+                    Some("c1"),
+                    "2026-11-29T11:00:00Z".to_owned()
+                ),
+                (
+                    &ActorType::Other("bot".to_owned()),
+                    None,
+                    "2026-11-29T12:00:00Z".to_owned()
+                ),
+            ]
         );
-        assert_eq!(parse_issue_project(r#"{"id": "issue-9"}"#), Ok(None));
+    }
+
+    #[test]
+    fn a_comment_without_a_time_is_refused() {
+        let error = parse_comments(
+            r#"[{"id": "c1", "author_type": "member", "content": "x", "created_at": ""}]"#,
+        )
+        .unwrap_err();
+        assert!(
+            error.0.starts_with("comment c1 has `created_at` \"\""),
+            "{error:?}"
+        );
     }
 
     #[test]

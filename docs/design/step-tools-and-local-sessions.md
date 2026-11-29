@@ -84,6 +84,6 @@
 
 1. 이 설계 기록.
 2. `steprail-contract`: `[[checks]]`와 트레일러.
-3. `steprail-multica`: 이슈 만들기, 이슈와 댓글 읽기, 프로젝트 목록.
+3. `steprail-multica`: 이슈 만들기, 이슈와 최근 댓글 읽기.
 4. `steprail-cli`: `steprail mcp`와 세 도구.
 5. 확인한 것을 `premises.md`에 적고, `docs/guides/`에 로컬 세션을 여는 안내를 쓴다.
