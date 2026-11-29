@@ -2,6 +2,8 @@ use std::fmt::Write as _;
 use std::io;
 use std::num::NonZeroU32;
 
+use schemars::JsonSchema;
+use serde::Deserialize;
 use steprail_contract::{Approver, PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
     Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
@@ -15,7 +17,7 @@ use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
-use crate::plan_revision::{self, PlanError, PlanRevision, Requirements};
+use crate::plan_revision::{self, Draft, PlanError, PlanRevision, Related, Relation, Requirements};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::{self, GatherError, Plans};
 
@@ -73,7 +75,7 @@ pub(crate) enum StepError {
     )]
     BranchNotMade { key: IssueKey, source: GitError },
     #[error(
-        "the plan is the same as plan revision {number}; post a plan revision when the plan changes"
+        "the plan and the issues it relates to are those of plan revision {number}; post a plan revision when the plan or a relation changes"
     )]
     PlanUnchanged { number: u32 },
     #[error("{key} cannot commit a step yet: {reason}.{}", if *in_run { RUN_WAITS } else { "" })]
@@ -82,6 +84,10 @@ pub(crate) enum StepError {
         reason: Unapproved,
         in_run: bool,
     },
+    #[error("a plan cannot relate its issue {key} to itself")]
+    RelatedToItself { key: IssueKey },
+    #[error("the plan names {key} twice; name each related issue once, with one relation")]
+    RelatedTwice { key: IssueKey },
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error("cannot gather the work in flight: {0}")]
@@ -102,6 +108,20 @@ struct Linked {
     run: Option<RunId>,
     /// The comment a run must answer under, when a comment started it.
     reply_to: Option<CommentId>,
+}
+
+/// Another issue a plan relates to, as the agent names it.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct Relating {
+    /// The other issue's key, such as `APP-7`.
+    pub(crate) issue: String,
+    /// `depends_on` when this work can go on only after that issue is finished: the step tools
+    /// make this issue wait on it. `conflicts_with` when the two plans or their changes may not
+    /// fit together: the step tools tell that issue.
+    pub(crate) relation: Relation,
+    /// Why, for the people reading both issues: what this plan needs from it, or where the two
+    /// meet.
+    pub(crate) note: String,
 }
 
 /// The issue's plan revisions as `open_issue` shows them.
@@ -226,11 +246,13 @@ impl StepTools {
         ))
     }
 
-    /// Posts `plan` as the issue's next plan revision, with what changed from the latest one, and
-    /// moves the issue to backlog when the repository's contract wants plan revisions approved.
-    pub(crate) fn post_plan(&self, plan: &str) -> Result<String, StepError> {
+    /// Posts `plan` as the issue's next plan revision, with what changed from the latest one and
+    /// the issues it relates to, records the relations that are new in Multica, and moves the
+    /// issue to backlog when the repository's contract wants plan revisions approved.
+    pub(crate) fn post_plan(&self, plan: &str, relating: &[Relating]) -> Result<String, StepError> {
         let plan = plan_revision::plan_text(plan)?;
         let linked = self.linked()?;
+        let related = self.resolve(&linked.issue, relating)?;
         let base = Base::read(&self.git)?;
         let approved_by = base
             .contract
@@ -238,13 +260,13 @@ impl StepTools {
             .and_then(|contract| contract.approval.plan);
         let revisions = plan_revision::revisions(&self.multica.timeline(&linked.issue.id)?)?;
         let previous = revisions.last();
-        if let Some(previous) = previous.filter(|previous| previous.plan == plan) {
+        if let Some(previous) = previous.filter(|previous| previous.repeated_by(plan, &related)) {
             return Err(StepError::PlanUnchanged {
                 number: previous.number,
             });
         }
         let number = plan_revision::next_number(&revisions);
-        let note = approved_by.map(|_| match &self.run {
+        let approval = approved_by.map(|_| match &self.run {
             Some(_) => {
                 "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인되고, 이슈를 맡은 에이전트가 이 플랜으로 일을 잇습니다."
             }
@@ -253,49 +275,125 @@ impl StepTools {
             }
         });
         let content = plan_revision::render(
-            number,
-            &Requirements::of(&linked.issue.description),
-            plan,
+            &Draft {
+                number,
+                requirements: &Requirements::of(&linked.issue.description),
+                plan,
+                related: &related,
+                approval,
+            },
             previous,
-            note,
         );
         self.multica
             .comment(&linked.issue.id, linked.reply_to.as_ref(), &content)?;
-        let key = &linked.issue.key;
-        let mut told = format!("Posted plan revision {number} on {key}.");
-        if approved_by.is_none() {
-            told.push_str(
-                " This repository needs no approval of its plans; post the plan again whenever it changes.",
-            );
-            return Ok(told);
+        let mut told = format!("Posted plan revision {number} on {}.", linked.issue.key);
+        told.push_str(&self.record_relations(&linked.issue, number, &related, previous));
+        told.push_str(&match approved_by {
+            None => " This repository needs no approval of its plans; post the plan again whenever it changes.".to_owned(),
+            Some(_) => self.park(&linked.issue),
+        });
+        Ok(told)
+    }
+
+    /// The issues `relating` names, read from Multica, refused when one is the issue itself or
+    /// named twice.
+    fn resolve(&self, issue: &Issue, relating: &[Relating]) -> Result<Vec<Related>, StepError> {
+        let mut related: Vec<Related> = Vec::new();
+        for relating in relating {
+            let other = self.multica.issue(relating.issue.trim())?;
+            if other.id == issue.id {
+                return Err(StepError::RelatedToItself { key: other.key });
+            }
+            if related.iter().any(|named| named.issue == other.id) {
+                return Err(StepError::RelatedTwice { key: other.key });
+            }
+            related.push(Related {
+                note: plan_revision::note_text(&relating.note)?,
+                issue: other.id,
+                key: other.key,
+                relation: relating.relation,
+            });
         }
-        let parked = if linked.issue.status.is_backlog() {
+        Ok(related)
+    }
+
+    /// Records in Multica the relations plan revision `number` names that the revision before it
+    /// did not: a dependency as a blocker of `issue`, a conflict as a comment on the other issue.
+    /// What could not be recorded is told, not refused, since the revision is already posted. A
+    /// dropped dependency's blocker stays, since a person may have made the same one by hand.
+    fn record_relations(
+        &self,
+        issue: &Issue,
+        number: u32,
+        related: &[Related],
+        previous: Option<&PlanRevision>,
+    ) -> String {
+        let this = &issue.key;
+        let mut told = String::new();
+        for related in plan_revision::new_relations(related, previous) {
+            let other = &related.key;
+            let _ = match related.relation {
+                Relation::DependsOn => match self.multica.add_blocker(&issue.id, other) {
+                    Ok(()) => write!(
+                        told,
+                        " Made {this} wait on {other}: Multica starts no run of {this} while {other} is unfinished."
+                    ),
+                    Err(error) => write!(told, " Could not make {this} wait on {other}: {error}"),
+                },
+                Relation::ConflictsWith => {
+                    let content = format!(
+                        "[{this}](mention://issue/{})의 플랜 리비전 {number}에, 이 이슈와 충돌할 수 있다는 내용이 있습니다.\n\n> {}\n",
+                        issue.id, related.note
+                    );
+                    match self.multica.comment(&related.issue, None, &content) {
+                        Ok(_) => write!(
+                            told,
+                            " Told {other} on its issue that this plan may conflict with it."
+                        ),
+                        Err(error) => write!(told, " Could not tell {other} on its issue: {error}"),
+                    }
+                }
+            };
+        }
+        for dropped in previous
+            .into_iter()
+            .flat_map(|previous| plan_revision::dropped_relations(related, previous))
+            .filter(|dropped| dropped.relation == Relation::DependsOn)
+        {
+            let other = &dropped.key;
+            let _ = write!(
+                told,
+                " This revision no longer depends on {other}, but Multica keeps any blocker made for it; `multica issue update {this} --remove-blocked-by {other}` removes it."
+            );
+        }
+        told
+    }
+
+    /// Moves `issue` to backlog, where it awaits approval of its latest plan revision, and says
+    /// what happens next.
+    fn park(&self, issue: &Issue) -> String {
+        let parked = if issue.status.is_backlog() {
             Ok(())
         } else {
             self.multica
-                .set_status(&linked.issue.id, &StatusKey::backlog(), RunStart::Allowed)
+                .set_status(&issue.id, &StatusKey::backlog(), RunStart::Allowed)
         };
         match parked {
-            Ok(()) => {
-                told.push_str(" The issue is in backlog, awaiting approval of this revision. ");
-                told.push_str(match &self.run {
+            Ok(()) => format!(
+                " The issue is in backlog, awaiting approval of this revision. {}",
+                match &self.run {
                     Some(_) => {
                         "End this run now: no step commits until a member moves the issue out of backlog, and that move starts a new run that continues on this branch."
                     }
                     None => {
                         "No step commits until a member other than you moves it out of backlog; tell the person, so a teammate can review the plan on the issue."
                     }
-                });
-            }
-            Err(error) => {
-                let _ = write!(
-                    told,
-                    " It needs approval, but could not be moved to backlog: {error}
-Until it is there, no move can approve the plan: a member must move it to backlog and then out of it."
-                );
-            }
+                }
+            ),
+            Err(error) => format!(
+                " It needs approval, but could not be moved to backlog: {error}\nUntil it is there, no move can approve the plan: a member must move it to backlog and then out of it."
+            ),
         }
-        Ok(told)
     }
 
     /// Ends a step: runs the checks, commits with the trailers, pushes and reports on the issue.
@@ -807,11 +905,21 @@ mod tests {
 
     use super::*;
 
-    /// A `multica` that answers `issue get` with one issue and keeps the comment it is given.
+    /// A `multica` that answers `issue get` with APP-12, or with APP-7 or APP-8 when asked for
+    /// one, keeps the comment it is given, apart for another issue's, and refuses a blocker other
+    /// than APP-7.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 case "$1 $2" in
-  "issue get") printf '%s' '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}' ;;
+  "issue get")
+    case "$3" in
+      APP-7|APP-8) printf '{"id": "issue-%s", "identifier": "%s", "title": "Form", "description": null, "status": "todo", "project_id": "project-3"}' "${3#APP-}" "$3" ;;
+      *) printf '%s' '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}' ;;
+    esac ;;
+  "issue update")
+    printf '%s\n' "$@" >> "$(dirname "$0")/update-args"
+    [ "$5" = APP-7 ] || { echo "a blocker would make a cycle" >&2; exit 1; } ;;
   "issue comment")
+    [ "$4" = issue-9 ] || { cat > "$(dirname "$0")/comment-$4.md"; printf '%s' '{"id": "comment-2", "revision": 1}'; exit 0; }
     cat > "$(dirname "$0")/comment.md"
     printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
     find . -type f | sort > "$(dirname "$0")/comment-files"
@@ -889,7 +997,7 @@ esac
             root.path(),
             "version = 0\n[approval]\nplan = \"another_member\"\n",
         );
-        let told = tools.post_plan("1. Add the form.").unwrap();
+        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
         assert!(
             told.starts_with("Posted plan revision 1 on APP-12. The issue is in backlog"),
             "{told}"
@@ -911,7 +1019,7 @@ esac
         }]);
         fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
         assert!(matches!(
-            tools.post_plan(" 1. Add the form. \n"),
+            tools.post_plan(" 1. Add the form. \n", &[]),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
     }
@@ -923,7 +1031,7 @@ esac
             root.path(),
             "version = 0\n[approval]\nplan = \"another_member\"\n",
         );
-        tools.post_plan("1. Add the form.").unwrap();
+        tools.post_plan("1. Add the form.", &[]).unwrap();
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         let entry = |kind: &str, id: &str, by: &str, minute: u32| {
             let mut entry = serde_json::json!({
@@ -1056,7 +1164,7 @@ esac
     fn a_plan_without_approval_leaves_the_issue_where_it_is() {
         let root = tempfile::tempdir().unwrap();
         let (_, tools) = checkout(root.path(), "version = 0\n");
-        let told = tools.post_plan("1. Add the form.").unwrap();
+        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
         assert!(told.contains("needs no approval"), "{told}");
         assert!(
             !fs::read_to_string(root.path().join("comment.md"))
@@ -1064,6 +1172,105 @@ esac
                 .contains("승인")
         );
         assert!(!root.path().join("status-args").exists());
+    }
+
+    fn relating(issue: &str, relation: Relation, note: &str) -> Relating {
+        Relating {
+            issue: issue.to_owned(),
+            relation,
+            note: note.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_plan_records_each_relation_in_multica_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(root.path(), "version = 0\n");
+        let related = [
+            relating("APP-7", Relation::DependsOn, "Needs the form's schema."),
+            relating(
+                "APP-8",
+                Relation::ConflictsWith,
+                "Both change\nthe sign-in page.",
+            ),
+        ];
+        let told = tools.post_plan("1. Add the form.", &related).unwrap();
+        assert!(
+            told.contains("Made APP-12 wait on APP-7") && told.contains("Told APP-8"),
+            "{told}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("update-args")).unwrap(),
+            "issue\nupdate\nissue-9\n--blocked-by\nAPP-7\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("comment-issue-8.md")).unwrap(),
+            "[APP-12](mention://issue/issue-9)의 플랜 리비전 1에, 이 이슈와 충돌할 수 있다는 내용이 있습니다.\n\n> Both change the sign-in page.\n"
+        );
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            posted.contains(" related=APP-7:depends_on,APP-8:conflicts_with -->"),
+            "{posted}"
+        );
+
+        let timeline = serde_json::json!([{
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "kim",
+            "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
+            "content": posted,
+        }]);
+        fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
+        assert!(matches!(
+            tools.post_plan("1. Add the form.", &related),
+            Err(StepError::PlanUnchanged { number: 1 })
+        ));
+        fs::remove_file(root.path().join("update-args")).unwrap();
+        fs::remove_file(root.path().join("comment-issue-8.md")).unwrap();
+        let told = tools.post_plan("1. Add the form.", &related[1..]).unwrap();
+        assert!(
+            told.contains("no longer depends on APP-7")
+                && told.contains("`multica issue update APP-12 --remove-blocked-by APP-7`")
+                && !told.contains("Told"),
+            "{told}"
+        );
+        assert!(!root.path().join("update-args").exists());
+        assert!(!root.path().join("comment-issue-8.md").exists());
+    }
+
+    #[test]
+    fn a_relation_to_the_issue_itself_or_named_twice_is_refused_and_a_refused_blocker_is_told() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(root.path(), "version = 0\n");
+        assert!(matches!(
+            tools.post_plan(
+                "1. Add the form.",
+                &[relating("APP-12", Relation::DependsOn, "Itself.")]
+            ),
+            Err(StepError::RelatedToItself { .. })
+        ));
+        assert!(matches!(
+            tools.post_plan(
+                "1. Add the form.",
+                &[
+                    relating("APP-7", Relation::DependsOn, "Needs the schema."),
+                    relating(" APP-7 ", Relation::ConflictsWith, "Changes the schema."),
+                ]
+            ),
+            Err(StepError::RelatedTwice { .. })
+        ));
+        assert!(!root.path().join("comment.md").exists());
+
+        let told = tools
+            .post_plan(
+                "1. Add the form.",
+                &[relating("APP-8", Relation::DependsOn, "Needs the page.")],
+            )
+            .unwrap();
+        assert!(
+            told.starts_with("Posted plan revision 1 on APP-12.")
+                && told.contains("Could not make APP-12 wait on APP-8")
+                && told.contains("a blocker would make a cycle"),
+            "{told}"
+        );
     }
 
     #[test]

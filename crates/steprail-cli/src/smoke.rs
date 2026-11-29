@@ -15,7 +15,7 @@ use steprail_multica::{
 };
 
 use crate::approval::{self, Unapproved, Writer};
-use crate::plan_revision::{self, Requirements};
+use crate::plan_revision::{self, Draft, Requirements};
 
 /// How long the check waits for the probe's run to end.
 const WAIT: Duration = Duration::from_secs(600);
@@ -116,10 +116,13 @@ fn act(multica: &Multica, run: &RunContext) -> Result<(), SmokeError> {
     let run_issue = multica.run_issue(run)?.ok_or(SmokeError::RunWithoutIssue)?;
     let issue = multica.issue(run_issue.issue.as_ref())?;
     let content = plan_revision::render(
-        1,
-        &Requirements::of(&issue.description),
-        PROBE_PLAN,
-        None,
+        &Draft {
+            number: 1,
+            requirements: &Requirements::of(&issue.description),
+            plan: PROBE_PLAN,
+            related: &[],
+            approval: None,
+        },
         None,
     );
     let posted = multica.comment(&issue.id, run_issue.trigger_comment.as_ref(), &content)?;
@@ -363,8 +366,16 @@ mod tests {
     /// The timeline of a check that held, with `parked_by` making the probe's move.
     fn timeline(parked_by: Actor) -> Vec<TimelineEntry> {
         let agent = Actor::Agent(AgentId::from("agent-1"));
-        let content =
-            plan_revision::render(1, &Requirements::of(DESCRIPTION), PROBE_PLAN, None, None);
+        let content = plan_revision::render(
+            &Draft {
+                number: 1,
+                requirements: &Requirements::of(DESCRIPTION),
+                plan: PROBE_PLAN,
+                related: &[],
+                approval: None,
+            },
+            None,
+        );
         vec![
             moved(member(), "backlog", "todo", 0),
             TimelineEntry::Comment(Comment {

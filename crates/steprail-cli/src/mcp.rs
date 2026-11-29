@@ -6,7 +6,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::step_tools::{StepError, StepTools};
+use crate::step_tools::{Relating, StepError, StepTools};
 
 /// What the agent CLI reads first: the order the step tools expect.
 const INSTRUCTIONS: &str = "\
@@ -16,7 +16,8 @@ record each step of the work there.
 create_issue once the requirements are clear. A session on a branch `steprail/<issue key>`, or in a \
 Multica run, is already linked; open_issue without a key reads its issue.
 2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project. \
-Post the plan with post_plan before the first step, and again whenever it changes. When the \
+Post the plan with post_plan before the first step, and again whenever it changes, naming the issues \
+it depends on or conflicts with. When the \
 repository requires approval of its plans, no step commits until a member approves the latest \
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
 run.
@@ -55,6 +56,10 @@ struct PostPlan {
     /// The plan for the issue's work, in Markdown: the steps it takes, in order, and how each is
     /// checked.
     plan: String,
+    /// The other issues this plan depends on or conflicts with, as `list_work_in_flight` and
+    /// your reading of their plans show them. Leave it empty when none.
+    #[serde(default)]
+    related: Vec<Relating>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -102,12 +107,16 @@ impl Server {
     }
 
     /// Posts the plan as the issue's next plan revision, a comment that shows what changed from the
-    /// revision before. When the repository requires approval of its plans, it also moves the issue
-    /// to backlog: a member approves the revision by moving the issue out of backlog, and until
-    /// then `finish_step` commits nothing.
+    /// revision before and the issues it relates to. A relation the revision before did not name is
+    /// recorded in Multica: this issue is made to wait on an issue it depends on, so no run of it
+    /// starts until that one is finished, and an issue it conflicts with is told in a comment. When
+    /// the repository requires approval of its plans, it also moves the issue to backlog: a member
+    /// approves the revision by moving the issue out of backlog, and until then `finish_step`
+    /// commits nothing.
     #[tool]
     async fn post_plan(&self, Parameters(input): Parameters<PostPlan>) -> Result<String, String> {
-        self.call(move |tools| tools.post_plan(&input.plan)).await
+        self.call(move |tools| tools.post_plan(&input.plan, &input.related))
+            .await
     }
 
     /// Ends a step. Runs the checks the repository declares in `steprail.toml` at the base commit;

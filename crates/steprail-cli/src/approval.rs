@@ -194,10 +194,13 @@ mod tests {
         changes: Vec<TimelineEntry>,
     ) -> (Vec<TimelineEntry>, Vec<PlanRevision>) {
         let content = plan_revision::render(
-            1,
-            &Requirements::of(DESCRIPTION),
-            "1. Add the form.",
-            None,
+            &plan_revision::Draft {
+                number: 1,
+                requirements: &Requirements::of(DESCRIPTION),
+                plan: "1. Add the form.",
+                related: &[],
+                approval: None,
+            },
             None,
         );
         let mut entries = vec![

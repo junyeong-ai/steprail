@@ -5,8 +5,10 @@
 
 use std::fmt::Write as _;
 
+use schemars::JsonSchema;
+use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
-use steprail_multica::{Comment, CommentId, TimelineEntry};
+use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
 
 /// The version of the markers' form this Steprail writes and reads.
 const VERSION: u32 = 0;
@@ -33,6 +35,72 @@ impl Requirements {
     }
 }
 
+/// How a plan relates to another issue's work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Relation {
+    /// This work can go on only after that issue is finished.
+    DependsOn,
+    /// The two plans or their changes may not fit together.
+    ConflictsWith,
+}
+
+impl Relation {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::DependsOn => "depends_on",
+            Self::ConflictsWith => "conflicts_with",
+        }
+    }
+
+    /// How a plan revision names it to people.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::DependsOn => "기대는 이슈",
+            Self::ConflictsWith => "충돌할 수 있는 이슈",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        [Self::DependsOn, Self::ConflictsWith]
+            .into_iter()
+            .find(|relation| relation.name() == name)
+    }
+}
+
+/// Another issue a plan names, with why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Related {
+    pub(crate) issue: IssueId,
+    pub(crate) key: IssueKey,
+    pub(crate) relation: Relation,
+    /// Why, on one line.
+    pub(crate) note: String,
+}
+
+impl Related {
+    fn is(&self, named: &NamedRelation) -> bool {
+        self.key == named.key && self.relation == named.relation
+    }
+}
+
+/// A relation as a plan revision's start marker records it: the other issue by its key alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedRelation {
+    pub(crate) key: IssueKey,
+    pub(crate) relation: Relation,
+}
+
+/// A plan revision about to be posted.
+pub(crate) struct Draft<'a> {
+    pub(crate) number: u32,
+    pub(crate) requirements: &'a Requirements,
+    pub(crate) plan: &'a str,
+    pub(crate) related: &'a [Related],
+    /// How it is approved, when it needs approval.
+    pub(crate) approval: Option<&'a str>,
+}
+
 /// A plan revision read from its comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlanRevision {
@@ -40,6 +108,8 @@ pub(crate) struct PlanRevision {
     pub(crate) number: u32,
     /// The requirements it answers.
     pub(crate) requirements: Requirements,
+    /// The other issues it names, as its start marker records them.
+    pub(crate) related: Vec<NamedRelation>,
     /// The plan, in Markdown.
     pub(crate) plan: String,
     /// The comment that holds it.
@@ -52,6 +122,10 @@ pub(crate) enum PlanError {
     #[error("the plan is blank")]
     Blank,
     #[error(
+        "a related issue's note is blank; say what this plan needs from that issue, or where the two meet"
+    )]
+    BlankNote,
+    #[error(
         "the plan holds `{RESERVED}`, which the step tools use to mark where a plan revision starts and ends"
     )]
     Reserved,
@@ -63,6 +137,50 @@ pub(crate) enum PlanError {
         "comment {comment} holds a plan revision of version {version}, which a newer Steprail wrote; this one reads version {VERSION}. Install the Steprail that reads it"
     )]
     Newer { comment: CommentId, version: u32 },
+}
+
+/// A note on a related issue as it is posted: on one line, so it never starts a line a marker
+/// could be read from, and refused when it is blank.
+pub(crate) fn note_text(note: &str) -> Result<String, PlanError> {
+    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    if note.is_empty() {
+        Err(PlanError::BlankNote)
+    } else {
+        Ok(note)
+    }
+}
+
+/// The relations of `related` that `previous` does not name, which are what a new revision
+/// records in Multica.
+pub(crate) fn new_relations<'a>(
+    related: &'a [Related],
+    previous: Option<&'a PlanRevision>,
+) -> impl Iterator<Item = &'a Related> {
+    let named = previous.map_or(&[][..], |previous| &previous.related);
+    related
+        .iter()
+        .filter(move |related| !named.iter().any(|named| related.is(named)))
+}
+
+/// The relations `previous` names that `related` no longer does.
+pub(crate) fn dropped_relations<'a>(
+    related: &'a [Related],
+    previous: &'a PlanRevision,
+) -> impl Iterator<Item = &'a NamedRelation> {
+    previous
+        .related
+        .iter()
+        .filter(move |named| !related.iter().any(|related| related.is(named)))
+}
+
+impl PlanRevision {
+    /// Whether posting `plan` with `related` would only repeat this revision. The notes are not
+    /// compared, since the start marker does not keep them.
+    pub(crate) fn repeated_by(&self, plan: &str, related: &[Related]) -> bool {
+        self.plan == plan
+            && new_relations(related, Some(self)).next().is_none()
+            && dropped_relations(related, self).next().is_none()
+    }
 }
 
 /// The plan as it is posted: trimmed, and refused when it is blank or holds a marker.
@@ -100,36 +218,77 @@ pub(crate) fn next_number(revisions: &[PlanRevision]) -> u32 {
         + 1
 }
 
-/// The comment holding plan revision `number` of `plan`, with what changed from `previous` and,
-/// when the plan needs approval, `note` saying how it is approved.
-pub(crate) fn render(
-    number: u32,
-    requirements: &Requirements,
-    plan: &str,
-    previous: Option<&PlanRevision>,
-    note: Option<&str>,
-) -> String {
-    let mut text = format!(
-        "### 플랜 리비전 {number}\n\n{START}version={VERSION} number={number} requirements={} -->\n\n{plan}\n\n{END}\n",
+/// The comment holding `draft`: its plan between the markers, the issues it relates to, what
+/// changed from `previous`, and how it is approved when it needs approval.
+pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> String {
+    let Draft {
+        number,
+        requirements,
+        plan,
+        related,
+        approval,
+    } = draft;
+    let mut marker = format!(
+        "version={VERSION} number={number} requirements={}",
         requirements.0
     );
+    if !related.is_empty() {
+        let pairs: Vec<String> = related
+            .iter()
+            .map(|related| format!("{}:{}", related.key, related.relation.name()))
+            .collect();
+        let _ = write!(marker, " related={}", pairs.join(","));
+    }
+    let mut text = format!("### 플랜 리비전 {number}\n\n{START}{marker} -->\n\n{plan}\n\n{END}\n");
+    if !related.is_empty() {
+        text.push_str("\n#### 관련 작업\n\n");
+        for related in *related {
+            let _ = writeln!(
+                text,
+                "- {} [{}](mention://issue/{}): {}",
+                related.relation.label(),
+                related.key,
+                related.issue,
+                related.note
+            );
+        }
+    }
     if let Some(previous) = previous {
+        write_changes(&mut text, plan, related, previous);
+    }
+    if let Some(approval) = approval {
+        let _ = write!(text, "\n{approval}\n");
+    }
+    text
+}
+
+/// What changed from `previous`: the plan's lines as a diff, and the relations added and dropped.
+fn write_changes(text: &mut String, plan: &str, related: &[Related], previous: &PlanRevision) {
+    let _ = writeln!(text, "\n#### 리비전 {}에서 바뀐 것", previous.number);
+    if previous.plan != plan {
         let diff =
             similar::TextDiff::from_lines(format!("{}\n", previous.plan), format!("{plan}\n"))
                 .unified_diff()
                 .context_radius(3)
                 .to_string();
         let fence = fence(&diff);
-        let _ = write!(
-            text,
-            "\n#### 리비전 {}에서 바뀐 것\n\n{fence}diff\n{diff}{fence}\n",
-            previous.number
-        );
+        let _ = write!(text, "\n{fence}diff\n{diff}{fence}\n");
     }
-    if let Some(note) = note {
-        let _ = write!(text, "\n{note}\n");
+    let added: Vec<String> = new_relations(related, Some(previous))
+        .map(|related| format!("{} {}", related.relation.label(), related.key))
+        .collect();
+    let dropped: Vec<String> = dropped_relations(related, previous)
+        .map(|named| format!("{} {}", named.relation.label(), named.key))
+        .collect();
+    if !added.is_empty() || !dropped.is_empty() {
+        text.push('\n');
     }
-    text
+    if !added.is_empty() {
+        let _ = writeln!(text, "- 관련 작업에 더한 것: {}", added.join(", "));
+    }
+    if !dropped.is_empty() {
+        let _ = writeln!(text, "- 관련 작업에서 뺀 것: {}", dropped.join(", "));
+    }
 }
 
 /// A code fence longer than any run of backticks in `text`, so nothing inside closes it.
@@ -163,8 +322,12 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
     else {
         return Some(Err(malformed("its start marker is not closed")));
     };
-    Some(
-        fields_of(fields, comment).and_then(|(number, requirements)| {
+    Some(fields_of(fields, comment).and_then(
+        |Fields {
+             number,
+             requirements,
+             related,
+         }| {
             let end = lines
                 .iter()
                 .skip(start + 1)
@@ -177,26 +340,28 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
             Ok(PlanRevision {
                 number,
                 requirements,
+                related,
                 plan,
                 comment: comment.clone(),
             })
-        }),
-    )
+        },
+    ))
 }
 
-/// The number and requirements a start marker names, judged by its version first, so a newer
-/// marker is reported as newer.
-fn fields_of(fields: &str, comment: &Comment) -> Result<(u32, Requirements), PlanError> {
+/// What a start marker names, judged by its version first, so a newer marker is reported as
+/// newer. A relation this Steprail does not know is left out, so a later one may add kinds.
+fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
     let malformed = |reason: String| PlanError::Malformed {
         comment: comment.id.clone(),
         reason,
     };
-    let value = |key: &str| {
+    let field = |key: &str| {
         fields
             .split_whitespace()
             .find_map(|field| field.strip_prefix(key)?.strip_prefix('='))
-            .ok_or_else(|| malformed(format!("its start marker has no `{key}`")))
     };
+    let value =
+        |key: &str| field(key).ok_or_else(|| malformed(format!("its start marker has no `{key}`")));
     let version: u32 = value("version")?
         .parse()
         .map_err(|_| malformed("its `version` is not a number".to_owned()))?;
@@ -221,7 +386,35 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<(u32, Requirements), Pla
             "its `requirements` is not a SHA-256 digest".to_owned(),
         ));
     }
-    Ok((number, Requirements(requirements.to_owned())))
+    let mut related = Vec::new();
+    for pair in field("related")
+        .into_iter()
+        .flat_map(|pairs| pairs.split(','))
+    {
+        let Some((key, relation)) = pair.split_once(':').filter(|(key, _)| !key.is_empty()) else {
+            return Err(malformed(format!(
+                "its `related` holds {pair:?}, not `<key>:<relation>`"
+            )));
+        };
+        if let Some(relation) = Relation::from_name(relation) {
+            related.push(NamedRelation {
+                key: IssueKey::from(key),
+                relation,
+            });
+        }
+    }
+    Ok(Fields {
+        number,
+        requirements: Requirements(requirements.to_owned()),
+        related,
+    })
+}
+
+/// What a start marker names.
+struct Fields {
+    number: u32,
+    requirements: Requirements,
+    related: Vec<NamedRelation>,
 }
 
 #[cfg(test)]
@@ -245,22 +438,65 @@ mod tests {
 
     const PLAN: &str = "1. Add the sign-in route.\n2. Test it:\n\n```sh\ncargo test\n```";
 
+    fn draft<'a>(
+        number: u32,
+        requirements: &'a Requirements,
+        plan: &'a str,
+        related: &'a [Related],
+        approval: Option<&'a str>,
+    ) -> Draft<'a> {
+        Draft {
+            number,
+            requirements,
+            plan,
+            related,
+            approval,
+        }
+    }
+
+    fn named(key: &str, relation: Relation) -> NamedRelation {
+        NamedRelation {
+            key: IssueKey::from(key),
+            relation,
+        }
+    }
+
+    fn related(key: &str, relation: Relation) -> Related {
+        Related {
+            issue: IssueId::from(format!("id-of-{key}").as_str()),
+            key: IssueKey::from(key),
+            relation,
+            note: format!("{key} and this plan meet in the form"),
+        }
+    }
+
     #[test]
     fn a_rendered_revision_reads_back_with_what_changed_from_the_one_before() {
         let requirements = Requirements::of("Sign in with Google.");
-        let first = render(1, &requirements, PLAN, None, None);
+        let depends = [related("APP-7", Relation::DependsOn)];
+        let first = render(&draft(1, &requirements, PLAN, &depends, None), None);
+        assert!(
+            first.contains("\n#### 관련 작업\n\n- 기대는 이슈 [APP-7](mention://issue/id-of-APP-7): APP-7 and this plan meet in the form\n"),
+            "{first}"
+        );
         let [first] =
             <[_; 1]>::try_from(revisions(&[comment("c1", &first, false)]).unwrap()).unwrap();
         assert_eq!((first.number, first.plan.as_str()), (1, PLAN));
         assert_eq!(first.requirements, requirements);
+        assert_eq!(first.related, [named("APP-7", Relation::DependsOn)]);
+        let both = [
+            related("APP-7", Relation::DependsOn),
+            related("APP-9", Relation::ConflictsWith),
+        ];
+        let new: Vec<&str> = new_relations(&both, Some(&first))
+            .map(|related| related.key.as_ref())
+            .collect();
+        assert_eq!(new, ["APP-9"]);
 
         let changed = PLAN.replace("cargo test", "cargo nextest run");
         let second = render(
-            2,
-            &requirements,
-            &changed,
+            &draft(2, &requirements, &changed, &[], Some("승인이 필요합니다.")),
             Some(&first),
-            Some("승인이 필요합니다."),
         );
         assert!(second.starts_with("### 플랜 리비전 2\n"), "{second}");
         assert!(
@@ -271,9 +507,24 @@ mod tests {
             second.contains("-cargo test\n+cargo nextest run\n"),
             "{second}"
         );
+        assert!(
+            second.contains("\n- 관련 작업에서 뺀 것: 기대는 이슈 APP-7\n"),
+            "{second}"
+        );
+        let related_only = render(&draft(2, &requirements, PLAN, &both, None), Some(&first));
+        assert!(
+            related_only.ends_with(
+                "#### 리비전 1에서 바뀐 것\n\n- 관련 작업에 더한 것: 충돌할 수 있는 이슈 APP-9\n"
+            ),
+            "{related_only}"
+        );
         assert!(second.ends_with("\n승인이 필요합니다.\n"), "{second}");
         let read = revisions(&[
-            comment("c1", &render(1, &requirements, PLAN, None, None), false),
+            comment(
+                "c1",
+                &render(&draft(1, &requirements, PLAN, &[], None), None),
+                false,
+            ),
             comment("c2", "Looks good", false),
             comment("c3", &second, false),
         ])
@@ -289,7 +540,16 @@ mod tests {
     #[test]
     fn a_deleted_revision_is_withdrawn_and_a_broken_one_is_refused() {
         let requirements = Requirements::of("");
-        let posted = render(1, &requirements, PLAN, None, None);
+        let posted = render(&draft(1, &requirements, PLAN, &[], None), None);
+        let later_kind = posted.replace(
+            " -->\n\n1.",
+            " related=APP-7:depends_on,APP-8:replaces -->\n\n1.",
+        );
+        assert_eq!(
+            revisions(&[comment("c1", &later_kind, false)]).unwrap()[0].related,
+            [named("APP-7", Relation::DependsOn)],
+            "a relation a later Steprail adds is left out"
+        );
         assert_eq!(revisions(&[comment("c1", &posted, true)]).unwrap(), []);
 
         for (broken, reason) in [
@@ -318,6 +578,15 @@ mod tests {
             revisions(&[comment("c1", &newer, false)]),
             Err(PlanError::Newer { version: 1, .. })
         ));
+    }
+
+    #[test]
+    fn a_note_is_folded_onto_one_line_and_refused_when_blank() {
+        assert_eq!(
+            note_text(" needs\n the  token ").unwrap(),
+            "needs the token"
+        );
+        assert!(matches!(note_text("\n"), Err(PlanError::BlankNote)));
     }
 
     #[test]
