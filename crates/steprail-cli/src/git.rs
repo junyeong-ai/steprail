@@ -43,6 +43,17 @@ pub(crate) struct LoggedCommit {
     pub(crate) issues: Vec<String>,
 }
 
+/// How a local branch stands to the remote's branch of the same name, as last fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The local branch holds every commit the remote's does.
+    UpToDate,
+    /// The remote's holds commits the local branch lacks, and the local branch holds none it lacks.
+    Behind,
+    /// Each holds commits the other lacks.
+    Diverged,
+}
+
 /// Why a `git` call gave no answer the step tools can use.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GitError {
@@ -267,13 +278,60 @@ impl Git {
         self.success(&["switch", "--create", branch]).map(drop)
     }
 
-    /// Fetches the remote's `branch` and moves to a local branch that tracks it.
-    pub(crate) fn switch_remote(&self, branch: &str) -> Result<(), GitError> {
-        let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
-        self.success(&["fetch", REMOTE, &refspec])?;
+    /// Creates `branch` at HEAD, or moves it there if it exists, and moves to it.
+    pub(crate) fn switch_restart(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["switch", "--force-create", branch])
+            .map(drop)
+    }
+
+    /// Fetches the remote's `branch` into its remote-tracking ref.
+    pub(crate) fn fetch_branch(&self, branch: &str) -> Result<(), GitError> {
+        let refspec = format!("+refs/heads/{branch}:{}", remote_ref(branch));
+        self.success(&["fetch", "--quiet", REMOTE, &refspec])
+            .map(drop)
+    }
+
+    /// Creates a local `branch` that tracks the remote's, as last fetched, and moves to it.
+    pub(crate) fn switch_tracking(&self, branch: &str) -> Result<(), GitError> {
         let upstream = format!("{REMOTE}/{branch}");
         self.success(&["switch", "--create", branch, "--track", &upstream])
             .map(drop)
+    }
+
+    /// How the local `branch` stands to the remote's, as last fetched.
+    pub(crate) fn standing(&self, branch: &str) -> Result<Standing, GitError> {
+        let local = format!("refs/heads/{branch}");
+        let remote = remote_ref(branch);
+        if self.is_ancestor(&remote, &local)? {
+            Ok(Standing::UpToDate)
+        } else if self.is_ancestor(&local, &remote)? {
+            Ok(Standing::Behind)
+        } else {
+            Ok(Standing::Diverged)
+        }
+    }
+
+    /// Moves the current branch forward to the remote's `branch`, as last fetched, carrying
+    /// uncommitted changes; git refuses when they would be overwritten.
+    pub(crate) fn fast_forward(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["merge", "--quiet", "--ff-only", &remote_ref(branch)])
+            .map(drop)
+    }
+
+    /// Whether the local `branch` holds commits the remote's default branch lacks.
+    pub(crate) fn has_own_commits(&self, branch: &str) -> Result<bool, GitError> {
+        let local = format!("refs/heads/{branch}");
+        Ok(!self.is_ancestor(&local, REMOTE_HEAD)?)
+    }
+
+    fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, GitError> {
+        let args = ["merge-base", "--is-ancestor", ancestor, descendant];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failed(&args, &output)),
+        }
     }
 
     fn call(&self, args: &[&str], input: Option<&str>) -> Result<Output, GitError> {
@@ -288,6 +346,11 @@ impl Git {
             Err(failed(args, &output))
         }
     }
+}
+
+/// Where a fetch of the remote's `branch` is kept.
+fn remote_ref(branch: &str) -> String {
+    format!("refs/remotes/{REMOTE}/{branch}")
 }
 
 /// Runs `git` in `dir`. Its stdin is `input` or nothing, and its output is captured: the step tools

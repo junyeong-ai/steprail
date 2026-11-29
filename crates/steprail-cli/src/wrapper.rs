@@ -15,6 +15,7 @@ use steprail_multica::{IssueId, Multica, MulticaError, ProjectResource, Reposito
 
 use crate::base_commit::{Base, BaseError};
 use crate::git::{Git, GitError};
+use crate::issue_branch::{self, BranchError};
 use crate::setup::{self, SetupError};
 use crate::timeout::Failed;
 
@@ -111,6 +112,8 @@ pub(crate) enum Refusal {
     Multica(#[from] MulticaError),
     #[error("checkout을 읽지 못했습니다.\n\n```\n{0}\n```")]
     Git(#[from] GitError),
+    #[error("checkout을 이슈의 브랜치로 옮기지 못했습니다.\n\n```\n{0}\n```")]
+    Branch(#[from] BranchError),
 }
 
 /// Prepares the run of `issue` for its agent CLI, in `workdir`. A run without an issue, such as a
@@ -122,18 +125,28 @@ pub(crate) fn prepare(
 ) -> Result<Prepared, Refusal> {
     let repository = match issue {
         None => None,
-        Some(issue) => match multica.issue(issue.as_ref())?.project {
-            None => None,
-            Some(project) => only_repository(multica.project_resources(&project)?)?,
-        },
+        Some(issue) => {
+            let issue = multica.issue(issue.as_ref())?;
+            match &issue.project {
+                None => None,
+                Some(project) => only_repository(multica.project_resources(project)?)?
+                    .map(|repository| (issue.key, repository)),
+            }
+        }
     };
-    let Some(repository) = repository else {
+    let Some((key, repository)) = repository else {
         return Ok(Prepared {
             workdir,
             checkout: None,
         });
     };
     let git = Git::discover(&multica.checkout(&workdir, &repository)?)?;
+    let followed = issue_branch::follow(&git, &key, issue_branch::Checkout::Run)?;
+    eprintln!(
+        "steprail: the run works on `{}`, {}",
+        issue_branch::name(&key),
+        followed.how()
+    );
     let base = Base::read(&git)?;
     match &base.contract {
         None => eprintln!(

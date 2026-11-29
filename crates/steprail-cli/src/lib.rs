@@ -6,6 +6,7 @@ mod base_commit;
 mod checks;
 mod git;
 mod hidden;
+mod issue_branch;
 mod mcp;
 mod output;
 mod pictures;

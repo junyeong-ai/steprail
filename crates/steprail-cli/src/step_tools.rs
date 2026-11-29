@@ -11,12 +11,9 @@ use tempfile::TempDir;
 use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
+use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::step_report::{self, Pictures, StepReport};
-
-/// What a local session's branch is named: this prefix and the issue's key. The name is what links
-/// the session to its issue, so the link survives a restart and another machine.
-const LOCAL_BRANCH_PREFIX: &str = "steprail/";
 
 /// How many of an issue's most recently active comment threads `open_issue` shows.
 const RECENT_THREADS: NonZeroU32 = NonZeroU32::new(10).expect("ten is not zero");
@@ -69,6 +66,8 @@ pub(crate) enum StepError {
     )]
     BranchNotMade { key: IssueKey, source: GitError },
     #[error(transparent)]
+    Branch(#[from] BranchError),
+    #[error(transparent)]
     Base(#[from] BaseError),
     #[error(transparent)]
     Git(#[from] GitError),
@@ -82,14 +81,6 @@ struct Linked {
     run: Option<RunId>,
     /// The comment a run must answer under, when a comment started it.
     reply_to: Option<CommentId>,
-}
-
-/// How `open_issue` got the session onto the issue's branch.
-enum Moved {
-    Stayed,
-    Switched,
-    TrackedRemote,
-    Created { from: Option<String> },
 }
 
 impl StepTools {
@@ -109,7 +100,7 @@ impl StepTools {
         }
         let from = self.git.current_branch()?;
         let issue = self.multica.create_issue(title, description, project)?;
-        let branch = local_branch(&issue.key);
+        let branch = issue_branch::name(&issue.key);
         self.git
             .switch_new(&branch)
             .map_err(|source| StepError::BranchNotMade {
@@ -117,17 +108,17 @@ impl StepTools {
                 source,
             })?;
         Ok(format!(
-            "Created {key} ({id}) and linked this session to it on the new branch `{branch}`, {from}. \
+            "Created {key} ({id}) and linked this session to it on the branch `{branch}`, {how}. \
              Uncommitted changes came along. End each step with finish_step.",
             key = issue.key,
             id = issue.id,
-            from = created_from(from.as_deref()),
+            how = Followed::Created { from }.how(),
         ))
     }
 
     /// Reads an issue with its recent comments and links the session to it.
     pub(crate) fn open_issue(&self, key: Option<&str>) -> Result<String, StepError> {
-        let (issue, moved) = match (&self.run, key) {
+        let (issue, followed) = match (&self.run, key) {
             (Some(_), key) => {
                 let linked = self.linked()?;
                 if let Some(key) = key {
@@ -139,18 +130,18 @@ impl StepTools {
                         });
                     }
                 }
-                (linked.issue, Moved::Stayed)
+                (linked.issue, Followed::Stayed)
             }
-            (None, None) => (self.linked()?.issue, Moved::Stayed),
+            (None, None) => (self.linked()?.issue, Followed::Stayed),
             (None, Some(key)) => {
                 let issue = self.multica.issue(key)?;
-                let moved = self.move_to(&local_branch(&issue.key))?;
-                (issue, moved)
+                let followed = issue_branch::follow(&self.git, &issue.key, Checkout::Person)?;
+                (issue, followed)
             }
         };
         let comments = self.multica.recent_comments(&issue.id, RECENT_THREADS)?;
         let branch = self.git.current_branch()?;
-        Ok(describe(&issue, branch.as_deref(), &moved, &comments))
+        Ok(describe(&issue, branch.as_deref(), &followed, &comments))
     }
 
     /// Ends a step: runs the checks, commits with the trailers, pushes and reports on the issue.
@@ -278,33 +269,13 @@ impl StepTools {
         let branch = self.git.current_branch()?;
         let key = branch
             .as_deref()
-            .and_then(|branch| branch.strip_prefix(LOCAL_BRANCH_PREFIX))
-            .filter(|key| !key.is_empty())
+            .and_then(issue_branch::key_of)
             .ok_or(StepError::NotLinked)?;
         Ok(Linked {
             issue: self.multica.issue(key)?,
             run: None,
             reply_to: None,
         })
-    }
-
-    /// Moves to `branch`: the local one if there is one, else the remote's, else a new one from
-    /// HEAD.
-    fn move_to(&self, branch: &str) -> Result<Moved, StepError> {
-        let current = self.git.current_branch()?;
-        if current.as_deref() == Some(branch) {
-            return Ok(Moved::Stayed);
-        }
-        if self.git.has_local_branch(branch)? {
-            self.git.switch(branch)?;
-            return Ok(Moved::Switched);
-        }
-        if self.git.has_remote_branch(branch)? {
-            self.git.switch_remote(branch)?;
-            return Ok(Moved::TrackedRemote);
-        }
-        self.git.switch_new(branch)?;
-        Ok(Moved::Created { from: current })
     }
 
     /// The commits since the linked issue's last step commit, or since the base commit, that carry
@@ -401,19 +372,13 @@ fn tell_finished(
     told
 }
 
-fn local_branch(key: &IssueKey) -> String {
-    format!("{LOCAL_BRANCH_PREFIX}{key}")
-}
-
-fn created_from(branch: Option<&str>) -> String {
-    branch.map_or_else(
-        || "started from the detached HEAD".to_owned(),
-        |branch| format!("started from `{branch}`"),
-    )
-}
-
 /// An issue as the agent reads it from `open_issue`.
-fn describe(issue: &Issue, branch: Option<&str>, moved: &Moved, comments: &[Comment]) -> String {
+fn describe(
+    issue: &Issue,
+    branch: Option<&str>,
+    followed: &Followed,
+    comments: &[Comment],
+) -> String {
     let mut text = format!(
         "{key}: {title}\nStatus: {status}\nId: {id}\n",
         key = issue.key,
@@ -425,16 +390,7 @@ fn describe(issue: &Issue, branch: Option<&str>, moved: &Moved, comments: &[Comm
         || "a detached HEAD".to_owned(),
         |branch| format!("`{branch}`"),
     );
-    let _ = writeln!(
-        text,
-        "Branch: {branch}, {}",
-        match moved {
-            Moved::Stayed => "where the session already was".to_owned(),
-            Moved::Switched => "the existing local branch".to_owned(),
-            Moved::TrackedRemote => "fetched from the remote, where someone pushed it".to_owned(),
-            Moved::Created { from } => format!("created now, {}", created_from(from.as_deref())),
-        }
-    );
+    let _ = writeln!(text, "Branch: {branch}, {}", followed.how());
     let description = issue.description.trim();
     let _ = write!(
         text,

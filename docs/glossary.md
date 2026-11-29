@@ -50,6 +50,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 검사 | check | `Check`, `[[checks]]` | A command from the repository contract whose exit status says whether the work holds. The step tools run it outside the sandbox, after each step or before the run ends, as its `when` says. | |
 | 공개 계약 | public contract | `contract` | A format Steprail versions because something built apart from it reads or writes it: harness tools read the repository contract's schema and the trailers' form. | |
 | 트레일러 | trailers | `StepTrailers`, `Steprail-<Concept>` | The git trailers the step tools add to every commit they make, so git keeps which issue and plan the commit was made for. Their form is a public contract. | |
+| 이슈 브랜치 | issue branch | `issue_branch` | The branch `steprail/<issue key>` an issue's step commits go on, in a local session and in a Multica run alike, so that each continues what the other pushed. | |
 | 단계 커밋 | step commit | `step_commit` | The commit the step tools make for a step once its checks pass, carrying the trailers. | |
 | 밖의 커밋 | outside commit | `outside_commits` | A commit on a branch since its issue's last step commit that the step tools did not make, known by having no trailers. Nothing refuses it; the next step report lists it. | |
 | 단계 보고 | step report | `StepReport` | What the step tools post on the issue once a step is committed: the step, its checks, its commit, whether it was pushed, the outside commits before it, and the picture comparison when the repository contract declares a pictures command. | |
