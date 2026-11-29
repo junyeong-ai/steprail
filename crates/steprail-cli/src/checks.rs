@@ -1,13 +1,13 @@
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use steprail_contract::{Check, Name, Timeout};
+use steprail_contract::{Check, Name};
 
 use crate::output;
-use crate::timeout::{Finished, run_within};
+use crate::timeout::{Failed, run_bounded};
 
 /// A check that exited zero.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,28 +29,20 @@ pub(crate) enum Checked {
 pub(crate) struct Failure {
     pub(crate) passed: Vec<Passed>,
     pub(crate) name: Name,
-    pub(crate) ended: Ended,
+    pub(crate) failed: Failed,
     pub(crate) took: Duration,
     /// The end of what it wrote to stdout and stderr, together.
     pub(crate) output: String,
     pub(crate) not_run: Vec<Name>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ended {
-    Exited(ExitStatus),
-    TimedOut(Timeout),
-}
-
 /// Runs `checks` in order with `sh -c` at `root`, each within its timeout.
 pub(crate) fn run(root: &Path, checks: &[Check]) -> io::Result<Checked> {
     let mut passed = Vec::new();
     for (index, check) in checks.iter().enumerate() {
-        let limit =
-            Duration::try_from(check.timeout.duration()).expect("a timeout is a positive duration");
         let mut log = tempfile::tempfile()?;
         let started = Instant::now();
-        let finished = run_within(
+        let ran = run_bounded(
             Command::new("sh")
                 .arg("-c")
                 .arg(check.run.as_ref())
@@ -58,19 +50,15 @@ pub(crate) fn run(root: &Path, checks: &[Check]) -> io::Result<Checked> {
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log.try_clone()?),
-            limit,
+            check.timeout,
         )?;
         let took = started.elapsed();
-        let ended = match finished {
-            Finished::Exited(status) if status.success() => {
-                passed.push(Passed {
-                    name: check.name.clone(),
-                    took,
-                });
-                continue;
-            }
-            Finished::Exited(status) => Ended::Exited(status),
-            Finished::TimedOut => Ended::TimedOut(check.timeout),
+        let Err(failed) = ran else {
+            passed.push(Passed {
+                name: check.name.clone(),
+                took,
+            });
+            continue;
         };
         log.seek(SeekFrom::Start(0))?;
         let mut written = Vec::new();
@@ -78,7 +66,7 @@ pub(crate) fn run(root: &Path, checks: &[Check]) -> io::Result<Checked> {
         return Ok(Checked::Failed(Failure {
             passed,
             name: check.name.clone(),
-            ended,
+            failed,
             took,
             output: output::tail(&written),
             not_run: checks[index + 1..]
@@ -101,15 +89,7 @@ pub(crate) fn list(passed: &[Passed]) -> String {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = self.name.as_ref();
-        match self.ended {
-            Ended::Exited(status) => write!(f, "check `{name}` failed ({status})")?,
-            Ended::TimedOut(timeout) => write!(
-                f,
-                "check `{name}` ran past its timeout of {:#} and was stopped",
-                timeout.duration()
-            )?,
-        }
+        write!(f, "check `{}` {}", self.name.as_ref(), self.failed)?;
         writeln!(
             f,
             " after {:.1}s, so nothing was committed.",
@@ -157,7 +137,7 @@ mod tests {
         };
         assert_eq!(failure.name.as_ref(), "test");
         assert_eq!(failure.passed.len(), 1);
-        assert!(matches!(failure.ended, Ended::Exited(status) if status.code() == Some(101)));
+        assert!(matches!(failure.failed, Failed::Exited(status) if status.code() == Some(101)));
         assert_eq!(failure.output, "compiling\nassertion failed\n");
         assert_eq!(failure.not_run.len(), 1);
         assert!(!dir.path().join("ran").exists());
@@ -184,7 +164,7 @@ mod tests {
         let Checked::Failed(failure) = run(dir.path(), &checks).unwrap() else {
             panic!("the slow check passed");
         };
-        assert!(matches!(failure.ended, Ended::TimedOut(_)));
+        assert!(matches!(failure.failed, Failed::TimedOut(_)));
         assert!(
             failure
                 .to_string()
