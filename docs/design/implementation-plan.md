@@ -26,19 +26,11 @@
 
 ## 마일스톤
 
-### 3. 단계 도구와 로컬 세션
-
-사람이 일하는 자리는 로컬 세션이므로
-([people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)),
-데몬 없이 쓰는 이 흐름을 먼저 만든다. 이 마일스톤이 끝나면, 사람이 자기 checkout의 루트에서 연 Claude Code 세션이 이슈를 만들거나 이어받는다.
-그리고 단계마다 검사를 지난 커밋이 트레일러를 달고 push되고, 이슈에 단계 보고가 남는다. 설계는
-[step-tools-and-local-sessions.md](step-tools-and-local-sessions.md)다.
-
 ### 2. Claude 래퍼
 
-3번 다음에 만든다. 사람 없이 맡긴 이슈가 샌드박스 안의 Claude Code로 돌고, 에이전트는 checkout의 루트에서 시작해 로컬 세션과 같은 하네스를
-쓴다. 설계는 [claude-wrapper.md](claude-wrapper.md)다. 래퍼가 단계 도구를 등록하므로, 3번의 확인 가운데 실행 토큰에 기대는 것은 여기서 한다.
-에이전트가 도구로 단계를 끝내는지, 직접 커밋하려 하면 막히는지, 단계 보고가 에이전트의 이름으로 보이는지, 실행 토큰이 실행이 끝난 뒤에도
+사람 없이 맡긴 이슈가 샌드박스 안의 Claude Code로 돌고, 에이전트는 checkout의 루트에서 시작해 로컬 세션과 같은 하네스를
+쓴다. 설계는 [claude-wrapper.md](claude-wrapper.md)다. 래퍼가 단계 도구를 등록하므로, 단계 도구가 실행 토큰으로 하는 일도 여기서
+확인한다. 에이전트가 도구로 단계를 끝내는지, 직접 커밋하려 하면 막히는지, 단계 보고가 에이전트의 이름으로 보이는지, 실행 토큰이 실행이 끝난 뒤에도
 유효한지가 그것이다.
 
 ### 4. 사진

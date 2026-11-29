@@ -139,3 +139,24 @@ Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permission
 확인하지 않은 것: Multica가 Codex를 돌리는 방식. 개념 증명의 에이전트가 보고한 바로는, Multica는 Codex를 `app-server`로 돌리며 sandbox와
 approval 인자를 주지 않고, 실행마다 쓰는 `CODEX_HOME/config.toml`의 관리 블록이 macOS에서 `danger-full-access`다. 또 데몬은
 `approval_policy`가 `never`가 아니면 권한 상승 요청을 스스로 승인한다고 했다.
+
+## 6. 로컬 세션의 단계 도구
+
+2026-11-29, Claude Code 2.1.332(`--model haiku`)로 세션마다 한 번 확인했다. 세션은 `-p --permission-mode bypassPermissions`로 띄웠다.
+`multica` CLI는 개념 증명 서버에 member의 `mul_` 토큰으로 로그인해 있었다. 시험 저장소는 홈 폴더 아래의 bare 원격과 그것을 clone한 checkout
+둘이다. checkout의 루트에는 검사 하나를 둔 `steprail.toml`과, `steprail mcp`를 등록한 `.mcp.json`이 있었다. 두 checkout은 git 신원이 달랐고,
+Multica에는 같은 사람으로 로그인했다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 저장소가 등록한 단계 도구 | 실행 | `.claude/settings.local.json`의 `enabledMcpjsonServers`로 승인해 둔 세션에 `steprail` 서버가 `source: project`로 붙었다. 세 도구는 처음부터 실리지 않았고, 에이전트가 ToolSearch로 불러 썼다 |
+| 이슈 만들기 | 실행 | `create_issue`가 프로젝트에 이슈를 만들었고, 이슈의 `creator_type`은 `member`였다. 세션은 `main`에서 만든 브랜치 `steprail/<이슈 키>`로 옮겼다 |
+| 검사의 실패 | 실행 | `TODO`를 남긴 채 부른 `finish_step`은 커밋하지 않고 검사의 출력을 돌려주었다. 에이전트는 그 출력대로 고친 뒤 다시 불렀다 |
+| 단계 커밋과 push | 실행 | 커밋의 작성자는 그 checkout의 git 신원이었고, 메시지 끝에 `Steprail-Issue: <이슈 id>`가 붙었다. 브랜치는 원격에 push되었다 |
+| 단계 보고 | 실행 | 이슈에 댓글로 남았고, `author_type`은 `member`, `author_id`는 CLI에 로그인한 사람이었다 |
+| 다른 checkout에서 이어받기 | 실행 | 새로 clone한 checkout에서 `open_issue`에 키를 주자, 원격의 `steprail/<이슈 키>`를 받아 그 브랜치로 옮겼다. 앞 단계의 보고가 최근 댓글로 함께 왔다 |
+| 밖의 커밋 | 실행 | 에이전트가 사람의 요청으로 `git commit`을 직접 실행한 커밋이, 다음 단계 보고에 단계 도구 밖에서 만든 커밋으로 올라갔다 |
+| 이어진 세션 | 실행 | 키 없이 부른 `open_issue`가 브랜치 이름으로 이슈를 찾아, 두 단계 보고를 최근 댓글로 돌려주었다 |
+
+확인하지 않은 것: Multica 웹 화면에 단계 보고가 보이는 모양(댓글은 CLI로 읽었다), 다른 member로 로그인한 기계, `.mcp.json`의 서버를 사람이
+승인하는 화면(설정으로 미리 승인했다), 저장소의 훅이 커밋을 거부하는 장면, push가 실패하는 장면, Linux.

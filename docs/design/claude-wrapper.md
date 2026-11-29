@@ -7,7 +7,7 @@
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)다.
 
 래퍼는 사람 없이 맡긴 Multica 실행을 위한 길이다. 이 마일스톤이 끝나면, 커스텀 런타임 프로필 `steprail-claude`에 묶인 에이전트에게 맡긴
-이슈가 샌드박스 안의 Claude Code로 돈다. 저장소의 하네스는 로컬 세션과 똑같이 적용된다. 단계 도구는 3번 마일스톤에서 먼저 만든다.
+이슈가 샌드박스 안의 Claude Code로 돈다. 저장소의 하네스는 로컬 세션과 똑같이 적용된다. 단계 도구는 3번 마일스톤이 만든 `steprail mcp`다.
 
 ## 데몬이 래퍼를 부르는 모양
 
@@ -73,7 +73,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
   기대지 않는다.
 - **늘 `--strict-mcp-config`를 붙인다.** 소유자의 로컬 MCP 서버는 샌드박스 밖에서 소유자의 신원으로 돈다. 에이전트가 그 신원으로 다른
   시스템에 작용하지 못하게 한다는 결정을 따른 것이다. 에이전트에게 필요한 MCP 서버는 Multica의 에이전트 MCP 설정에 둔다. 데몬의
-  `--mcp-config`는 그대로 넘기고, 3번 마일스톤에서 단계 도구를 그 옆에 더한다.
+  `--mcp-config`는 그대로 넘기고, 단계 도구 `steprail mcp`를 그 옆에 더한다.
 - **`--setting-sources project --permission-prompts none`을 붙인다.** 소유자의 사용자 설정(허용 목록, 훅)이 실행에 섞이지 않는다.
 - **샌드박스 설정**은 이전 도구에서 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 5절).
   - `sandbox`: `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite`(쓰기 경로),

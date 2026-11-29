@@ -1,11 +1,11 @@
 # 단계 도구와 로컬 세션
 
-상태: 설계, 2026-11-29. 구현 계획의 3번 마일스톤이다. 근거는
+상태: 구현, 2026-11-29. 3번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md),
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
 [steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](../decisions/steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)다.
 
-이 마일스톤이 끝나면, 사람이 자기 checkout의 루트에서 연 Claude Code 세션이 Multica 이슈를 만들거나 이어받는다. 단계마다 검사를 지난 커밋이
+이 마일스톤으로, 사람이 자기 checkout의 루트에서 연 Claude Code 세션이 Multica 이슈를 만들거나 이어받는다. 단계마다 검사를 지난 커밋이
 트레일러를 달고 push되고, 이슈에 단계 보고가 남는다. 다른 PC에서는 그 이슈에서 지켜본다. 플랜 리비전과 승인은 5번, PR은 6번에서 더한다.
 
 ## 세션이 단계 도구를 얻는 길
@@ -78,16 +78,6 @@
 - 저장소 계약에 `[[checks]]`를 더한다. 필드는 `name`, `run`, `timeout`이다. 실행이 끝날 때만 도는 검사(`when`)는 그것을 읽는 6번에서 더한다.
 - 트레일러의 형식을 공개 계약으로 낸다(`contracts/steprail-trailers.v0.schema.json`).
 
-## 확인할 것
+## 확인한 것
 
-- 로컬 세션에서 `.mcp.json`의 단계 도구를 승인한 뒤, 이슈를 만들고 이어받는지.
-- 단계 커밋과 push가 되는지. 단계 보고와 그 사람의 이름이 다른 PC의 Multica 화면에 보이는지.
-- 트레일러 없는 커밋이 단계 보고에 드러나는지.
-
-## 커밋 순서
-
-1. 이 설계 기록.
-2. `steprail-contract`: `[[checks]]`와 트레일러.
-3. `steprail-multica`: 이슈 만들기, 이슈와 최근 댓글 읽기.
-4. `steprail-cli`: `steprail mcp`와 세 도구.
-5. 확인한 것을 `premises.md`에 적고, `docs/guides/`에 로컬 세션을 여는 안내를 쓴다.
+실제 Multica와 Claude Code에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 6절에 있다.

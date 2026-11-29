@@ -19,7 +19,7 @@ what comes next is `docs/design/implementation-plan.md`.
 crates/<name>/    Rust crates, one responsibility each, named steprail-<part>
 contracts/        rendered contract schemas, committed
 xtask/            repository checks (cargo xtask)
-docs/             architecture, glossary, decision records, design records and premise checks
+docs/             architecture, glossary, decision records, design records, premise checks and guides
 .claude/rules/    conventions, each loaded when a file it names is read
 .githooks/        git hooks (mise run setup points git at them)
 ```
