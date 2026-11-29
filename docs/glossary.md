@@ -51,7 +51,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 트레일러 | trailers | `StepTrailers`, `Steprail-<Concept>` | The git trailers the step tools add to every commit they make, so git keeps which issue and plan the commit was made for. Their form is a public contract. | |
 | 단계 커밋 | step commit | `step_commit` | The commit the step tools make for a step once its checks pass, carrying the trailers. | |
 | 밖의 커밋 | outside commit | `outside_commits` | A commit on a branch since its issue's last step commit that the step tools did not make, known by having no trailers. Nothing refuses it; the next step report lists it. | |
-| 단계 보고 | step report | `StepReport` | What the step tools post on the issue once a step is committed: the step, its checks, its commit, whether it was pushed, and the outside commits before it. | |
+| 단계 보고 | step report | `StepReport` | What the step tools post on the issue once a step is committed: the step, its checks, its commit, whether it was pushed, the outside commits before it, and the picture comparison when the repository contract declares a pictures command. | |
 | 증거 | evidence | `evidence` | What the step tools record of a commit for people to see, as the repository contract's evidence commands produce it. | |
 | 사진 | picture | `Picture` | One image of one place in one state, as the repository's evidence command lists it. | screenshot |
 | 사진 목록 | picture manifest | `PictureManifest` | The list an evidence command writes beside its images. A public contract. | |

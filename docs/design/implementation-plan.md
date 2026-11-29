@@ -12,7 +12,7 @@
 지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 앞으로 더할 것은 다음과 같다.
 
 - Codex 래퍼 `steprail-codex`는 `steprail-claude`처럼 `steprail-cli`의 바이너리로 더한다.
-- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 앞으로 예상하는 것은 사진의 해시를 구할 `sha2`다.
+- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`).
 
 ## 검증 방식
 
