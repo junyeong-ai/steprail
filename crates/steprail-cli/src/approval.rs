@@ -148,7 +148,7 @@ impl fmt::Display for Unapproved {
             ),
             Self::Edited { number, by } => write!(
                 f,
-                "plan revision {number} was approved by {by}, but its comment changed after that; post the plan again with post_plan for a new approval"
+                "plan revision {number} was approved by {by}, but its comment changed after that; a member must move the issue to backlog and then out of it to approve the plan as it now reads, or post a different plan with post_plan"
             ),
             Self::RequirementsChanged { number } => write!(
                 f,
