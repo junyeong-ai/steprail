@@ -289,6 +289,18 @@ impl Git {
         }
     }
 
+    /// Whether the last fetch saw `branch` on the remote.
+    pub(crate) fn has_fetched_branch(&self, branch: &str) -> Result<bool, GitError> {
+        let reference = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
+        let args = ["rev-parse", "--verify", "--quiet", &reference];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failed(&args, &output)),
+        }
+    }
+
     /// Moves HEAD to the local `branch`, carrying uncommitted changes as `git switch` does.
     pub(crate) fn switch(&self, branch: &str) -> Result<(), GitError> {
         self.success(&["switch", branch]).map(drop)

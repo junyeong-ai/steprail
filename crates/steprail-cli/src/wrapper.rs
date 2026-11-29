@@ -74,6 +74,10 @@ pub(crate) enum Refusal {
         "이 프로젝트에는 로컬 폴더 자원이 있습니다. Steprail의 래퍼는 사람의 작업 폴더에서 그 자리로 도는 실행을 맡지 않습니다."
     )]
     LocalDirectory,
+    #[error(
+        "이 프로젝트는 저장소의 `{pinned}` 브랜치에서 일을 시작하도록 고정했습니다. Steprail은 원격의 기본 브랜치 `{default}`를 기준으로 기준 커밋, 저장소 계약, 겹침, 풀 리퀘스트의 대상을 정하므로 이 실행을 맡지 않습니다. 프로젝트의 저장소 자원에서 고정한 ref를 지우면 맡습니다."
+    )]
+    PinnedBranch { pinned: String, default: String },
     #[error("기준 커밋이나 그 커밋의 저장소 계약을 읽지 못했습니다.\n\n```\n{0}\n```")]
     Base(#[from] BaseError),
     #[error(
@@ -141,6 +145,7 @@ pub(crate) fn prepare(
         });
     };
     let git = Git::discover(&multica.checkout(&workdir, &repository)?)?;
+    refuse_pinned_branch(&git, &repository)?;
     let followed = issue_branch::follow(&git, &key, issue_branch::Checkout::Run)?;
     eprintln!(
         "steprail: the run works on `{}`, {}",
@@ -163,6 +168,32 @@ pub(crate) fn prepare(
             base,
         }),
     })
+}
+
+/// Refuses a repository the project pins to a branch other than the remote's default. The ref is
+/// read as the daemon reads it, a branch of the remote first, so a tag or a commit it pins is only
+/// where the checkout starts, on the default branch's line.
+fn refuse_pinned_branch(git: &Git, repository: &Repository) -> Result<(), Refusal> {
+    let Some(pinned) = repository
+        .pinned_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|pinned| !pinned.is_empty())
+    else {
+        return Ok(());
+    };
+    if !git.has_fetched_branch(pinned)? {
+        return Ok(());
+    }
+    let default = git.default_branch()?;
+    if pinned == default {
+        Ok(())
+    } else {
+        Err(Refusal::PinnedBranch {
+            pinned: pinned.to_owned(),
+            default,
+        })
+    }
 }
 
 /// The one repository a project lists, or `None` when it lists none.
@@ -238,6 +269,68 @@ pub(crate) fn exec(mut command: Command) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
+    #[test]
+    fn a_run_pinned_to_a_branch_other_than_the_default_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        git(
+            root,
+            &["init", "--quiet", "--initial-branch=main", "origin"],
+        );
+        let origin = root.join("origin");
+        git(
+            &origin,
+            &[
+                "-c",
+                "user.name=Someone",
+                "-c",
+                "user.email=someone@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message",
+                "start",
+            ],
+        );
+        git(&origin, &["branch", "release"]);
+        git(&origin, &["tag", "v1"]);
+        git(
+            root,
+            &["clone", "--quiet", origin.to_str().unwrap(), "work"],
+        );
+        let work = Git::discover(&root.join("work")).unwrap();
+        let pinned = |pinned: Option<&str>| {
+            refuse_pinned_branch(
+                &work,
+                &Repository {
+                    url: "https://example.com/app.git".to_owned(),
+                    pinned_ref: pinned.map(str::to_owned),
+                },
+            )
+        };
+        for starts_on_the_default_line in [None, Some(" "), Some("main"), Some("v1")] {
+            assert!(
+                pinned(starts_on_the_default_line).is_ok(),
+                "{starts_on_the_default_line:?}"
+            );
+        }
+        assert!(matches!(
+            pinned(Some("release")),
+            Err(Refusal::PinnedBranch { pinned, default }) if pinned == "release" && default == "main"
+        ));
+    }
 
     fn repository(url: &str) -> ProjectResource {
         ProjectResource::Repository(Repository {
