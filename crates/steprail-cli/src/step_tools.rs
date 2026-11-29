@@ -2,11 +2,12 @@ use std::fmt::Write as _;
 use std::io;
 use std::num::NonZeroU32;
 
-use steprail_contract::{ContractError, RepoContract, StepTrailers};
+use steprail_contract::{RepoContract, StepTrailers};
 use steprail_multica::{
     ActorType, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId,
 };
 
+use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::step_report::{self, StepReport};
@@ -51,15 +52,6 @@ pub(crate) enum StepError {
     Title,
     #[error("HEAD is detached, so there is no branch to commit the step on")]
     Detached,
-    #[error(
-        "`refs/remotes/origin/HEAD` is not set, so the base commit is unknown; run `git remote set-head origin --auto`"
-    )]
-    NoRemoteHead,
-    #[error("`{file}` at the base commit {base} cannot be read: {source}", file = RepoContract::FILE)]
-    Contract {
-        base: CommitSha,
-        source: ContractError,
-    },
     #[error("no file changed since the last commit, so there is no step to commit")]
     NothingChanged,
     #[error("{0}")]
@@ -74,6 +66,8 @@ pub(crate) enum StepError {
         "created {key}, but could not move to its branch: {source}\ncall open_issue with {key} once that is fixed"
     )]
     BranchNotMade { key: IssueKey, source: GitError },
+    #[error(transparent)]
+    Base(#[from] BaseError),
     #[error(transparent)]
     Git(#[from] GitError),
     #[error(transparent)]
@@ -165,8 +159,10 @@ impl StepTools {
         }
         let linked = self.linked()?;
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
-        let base = self.git.base_commit()?.ok_or(StepError::NoRemoteHead)?;
-        let contract = self.contract_at(&base)?;
+        let Base {
+            commit: base,
+            contract,
+        } = Base::read(&self.git)?;
         if !self.git.has_changes()? {
             return Err(StepError::NothingChanged);
         }
@@ -213,19 +209,6 @@ impl StepTools {
             &report.to_string(),
         );
         Ok(tell_finished(&report, &pushed, &posted, &linked.issue.key))
-    }
-
-    /// The repository contract at `base`, or `None` when `base` has no `steprail.toml`.
-    fn contract_at(&self, base: &CommitSha) -> Result<Option<RepoContract>, StepError> {
-        self.git
-            .file_at(base, RepoContract::FILE)?
-            .map(|text| {
-                RepoContract::parse(&text).map_err(|source| StepError::Contract {
-                    base: base.clone(),
-                    source,
-                })
-            })
-            .transpose()
     }
 
     /// The issue the session is linked to: the run's issue in a run, or the issue a local
@@ -567,7 +550,7 @@ esac
         fs::write(work.join("a.txt"), "a").unwrap();
         assert!(matches!(
             tools.finish_step("A", ""),
-            Err(StepError::Contract { .. })
+            Err(StepError::Base(BaseError::Contract { .. }))
         ));
         git(&work, &["switch", "--quiet", "--create", "elsewhere"]);
         assert!(matches!(

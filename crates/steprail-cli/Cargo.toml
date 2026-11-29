@@ -9,7 +9,7 @@ publish.workspace = true
 
 [[bin]]
 name = "steprail"
-path = "src/main.rs"
+path = "src/bin/steprail.rs"
 
 [dependencies]
 anyhow.workspace = true
