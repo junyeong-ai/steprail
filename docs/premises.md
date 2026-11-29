@@ -1,0 +1,120 @@
+# Steprail 설계의 전제 확인
+
+Steprail의 설계가 기대는 Multica와 에이전트 CLI의 동작을 확인한 기록이다. 항목마다 확인한 날짜, 버전, 방법을 적는다. 방법은 셋으로 나눈다.
+**실행**은 직접 돌려 본 결과이고, **코드**와 **문서**는 읽어서 안 것이다. 확인하지 않은 것은 따로 적는다. Multica나 에이전트 CLI를 올릴 때 이
+문서의 확인을 다시 한다.
+
+Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v0.13.0(서버 이미지와 CLI가 같은 커밋 `35b54a3`)에서 했다. 코드와 문서는
+같은 날 Multica 저장소의 커밋 `ad746a6`에서 읽었다. 읽은 클론이 얕아서 두 커밋의 관계는 확인하지 않았다.
+
+## 1. 런타임 프로필과 실행 환경
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 커스텀 런타임 프로필로 실행이 걸린다 | 실행 | `multica runtime profile create --protocol-family claude --command-name <이름>`로 런타임이 생겼다. 그 런타임으로 `multica agent create`한 에이전트에게 이슈를 맡기자 실행이 걸렸다. `--command-name`은 데몬의 PATH에서 찾았다 |
+| 실행 토큰이 환경 변수로 온다 | 실행 | 커스텀 런타임의 명령은 `MULTICA_TOKEN`(`mat_`로 시작하는 44자)을 환경 변수로 바로 받았다. 기본 Claude 런타임은 토큰을 `MULTICA_TASK_ENV_FILE`이 가리키는 파일에 두었다 |
+| `claude` 계열의 출력 | 실행 | stream-json을 내지 않고 끝난 명령의 실행은 "claude stream ended without terminal result"로 끝났다 |
+| 명령의 모양 | 코드, 문서 | `command_name`은 토큰 하나여야 한다(`runtime_profile.go`의 검증). 고정 인자 `fixed_args`는 UI와 REST로만 정하고 CLI로는 정하지 못한다. 실행 인자는 `<명령> <fixed_args> <Multica의 프로토콜 인자> <에이전트의 사용자 인자>` 순서다 |
+| 약속된 환경 변수 | 문서 | `MULTICA_TOKEN`, `MULTICA_TASK_ID`, `MULTICA_AGENT_ID`, `MULTICA_WORKSPACE_ID`, `MULTICA_SERVER_URL` 다섯 개만 "integration contract"다. `MULTICA_TASK_CONFIG_ROOT`, `MULTICA_DAEMON_PORT`, `MULTICA_AGENT_NAME`, `MULTICA_TASK_SLOT`, `MULTICA_REPO_CHECKOUT_MODE` 등은 바뀔 수 있다고 적혀 있다. 에이전트의 사용자 환경 변수는 `MULTICA_` 변수를 덮어쓰지 못한다 |
+| 버전 확인 호출의 환경 | 코드 | 데몬이 `<명령> --version`과 모델 확인으로 부르는 호출은 데몬의 환경을 그대로 받고, 실행의 변수는 받지 않는다(`withProbeDirectory`의 주석) |
+| 작업 폴더 | 실행 | 실행의 폴더는 `<workspaces root>/<워크스페이스>/<이슈>/` 아래의 `workdir`이었다. 그 옆에 `output`, `logs`, `multica-config`가 있었다. `workdir`에는 `.multica/daemon_task_context.json`, `CLAUDE.md` 브리프, `.claude/`가 있었다 |
+| 저장소 checkout | 실행, 코드 | 실행: 데몬은 `<workspaces root>/.repos/<워크스페이스>/` 아래에 저장소의 bare 캐시를 두었다. 한 실행의 `workdir`에 남은 checkout은 그 캐시의 worktree가 아니라 `.git` 디렉터리를 가진 일반 clone이었고, 브랜치는 `main`이었다. 그 checkout을 무엇이 만들었는지는 확인하지 않았다. 코드: `multica repo checkout`은 기본으로 bare 캐시에서 git worktree를 만들어 `.git`이 작업 폴더 밖을 가리키는 파일이 되고, `MULTICA_REPO_CHECKOUT_MODE=isolated`이면 작업 폴더 안에 `.git`을 둔 `--local` clone을 만든다. 문서는 isolated를 Linux와 Windows의 Codex 실행에만 둔다고 적는다. 브랜치 이름은 `agent/<에이전트>/<작업 키>`다 |
+| push와 PR | 코드 | 데몬은 push하지 않고, 실행 안의 에이전트가 한다. 브랜치나 PR 제목에 이슈 키가 있으면 PR이 이슈에 이어진다 |
+| 저장소 주소 | 실행 | `multica repo add`는 `file://` 주소를 거부했다. http(s)와 ssh 주소를 받는다 |
+
+확인하지 않은 것: 실행 토큰이 실행이 끝난 뒤에도 유효한지(문서는 최대 24시간이라고 적는다), `multica repo checkout`이 이 기계에서 실제로 만드는
+checkout의 모양, Claude Code가 `--settings`와 `--mcp-config`를 여러 번 받으면 합치는지.
+
+## 2. 실행 토큰으로 한 쓰기가 누구의 것으로 기록되는가
+
+실행은 커스텀 런타임 프로필로 띄운 실행 안에서 했다. 같은 실행의 같은 토큰을 두 경로로 썼다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| App API의 쓰기 | 실행, 코드 | 실행: 실행이 App API로 쓴 댓글은 `author_type=agent`로 기록됐고, `source_task_id`에 실행의 id가 있었다. 코드: auth 미들웨어(`auth.go`)는 클라이언트가 보낸 `X-Actor-Source`, `X-Agent-ID`, `X-Task-ID`를 지우고 토큰에서 다시 찍는다. `mat_` 토큰에는 `X-Actor-Source: task_token`을 찍고, `resolveActor`(`handler.go`)는 그 표시를 보고 `agent`를 돌려준다 |
+| 플러그인 브리지의 쓰기 | 실행, 코드 | 실행: 브리지(`/api/plugin-bridge/v1`)의 댓글 쓰기가 201로 성공했고, 댓글은 `author_type=member`, 작성자는 런타임 소유자로 기록됐다. 플러그인 저장소 쓰기는 204로 성공했다. 훅 호출은 403 "hook endpoint is not allowed"로 끝났는데, 사람의 세션으로 한 같은 호출과 같은 결과였다. member 검사는 지났고 훅 주소의 허용 목록에서 막힌 것이다. 코드: 브리지의 `pluginSessionCaller`(`plugin_action.go`)는 `resolveActor`를 거치지 않고, `isMachineCredentialActor`를 확인하지 않은 채 actor를 member로 정한다. 댓글과 훅(`plugin_hook.go`)도 그 actor를 쓴다 |
+| 브리지 댓글과 진짜 댓글의 구별 | 실행 | App API로 읽은 브리지 댓글에는 `via_plugin_id`가 없었고 `source_task_id`가 비어 있었다. 사람이 쓴 댓글과 같은 모양이었다 |
+| 머신 자격 증명의 가드 | 코드 | `RequireHumanActor`와 `isMachineCredentialActor`(`actor_guards.go`)는 `X-Actor-Source`가 `task_token`이나 `cloud_pat`인 요청을 거부한다. 라우터(`router.go`)는 이 가드를 `/api/cloud-billing`과 `/api/cloud-subscriptions`에 붙이고, 브리지의 라우트 묶음에는 붙이지 않는다 |
+| 브리지로 status를 바꿀 수 있는가 | 코드 | 없다. 브리지의 엔드포인트는 context, 이슈 읽기와 고치기, 댓글, 실행 메시지, 저장소, 훅뿐이다. 이슈 고치기(`PatchPluginIssue`)는 제목과 설명만 받고, `PatchIssueRequest`(`publicapi/v1/types.go`)에 status가 없다. status를 위한 플러그인 scope도 없다 |
+| 실행 토큰으로 바꾼 status | 코드 | `resolveActor`를 거치므로 `agent`로 기록된다 |
+| 개인 토큰으로 한 쓰기 | 실행, 코드 | 실행: 개념 증명의 프로필에서 `~/.multica/profiles/<프로필>/config.json`에 소유자의 `mul_` 토큰이 있었다. 코드: `mul_` 토큰에는 `X-Agent-ID`가 없으므로 `resolveActor`가 `member`를 돌려준다 |
+| 타임라인의 행위자 | 코드 | `multica issue timeline <이슈> --action status_changed --output json`은 활동마다 `actor_type`(`member`, `agent`, `system`), `actor_id`, `created_at`, `details`의 `from`과 `to`를 낸다(`cmd_issue_timeline.go`) |
+
+확인하지 않은 것: 실행 토큰으로 바꾼 status가 타임라인에 `agent`로 남는 것과, `multica issue timeline`의 실제 출력. 둘 다 코드로만 읽었다.
+
+## 3. 플러그인
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 플러그인을 켠다 | 실행 | 서버에 `FF_PLUGINS_V1`, `MULTICA_PLUGIN_SECRET_KEY`, `MULTICA_PLUGIN_SURFACE_ORIGIN`을 주자 플러그인을 올리고 설치할 수 있었다 |
+| 패널의 출처 | 실행 | 패널의 출처(`MULTICA_PLUGIN_SURFACE_ORIGIN`)를 API와 같은 호스트로 두자 일반 API까지 404를 내 데몬의 생존 신호가 끊겼다. 다른 호스트로 두자 둘 다 됐다 |
+| 매니페스트 | 코드 | `multica.plugin.json`에 scope, `issue_panel` 화면(JS 진입점 하나), 훅을 적는다. 훅의 trigger는 `ui`, `manual`, `agent`, `event`, `schedule`이고, https로 보내며 `net:` scope가 필요하다. 훅 요청에는 `X-Multica-Signature: v1=<HMAC>`이 붙는다 |
+| 패널의 격리 | 코드 | 패널은 sandbox iframe에서 돈다. CSP의 `img-src`는 `data:`와 `blob:`만 허용하고, `connect-src`는 `net:` scope의 호스트를 허용한다 |
+| 플러그인 저장소의 범위 | 코드 | 설치 단위, 그리고 워크스페이스나 사용자 단위다. 이슈 단위는 없다 |
+
+확인하지 않은 것: 패널이 `blob:`으로 이미지를 보일 수 있는지, 패널이 플랜의 차이와 사진을 보일 수 있는지.
+
+## 4. 에이전트 CLI의 샌드박스
+
+### Claude Code의 우회 모드와 샌드박스
+
+2026-11-28, Claude Code 2.1.332(`--model haiku`)로 신뢰하지 않은 임시 저장소에서 실행했다. 실행마다 한 번이다. 모든 실행은
+`-p --permission-prompts none --setting-sources project`로 띄웠다. 저장소의 `.claude/settings.json`에는 거부 규칙 `Edit(secret.txt)`와
+`Bash(rm:*)`, 그리고 모든 도구 호출을 기록하는 `PreToolUse` 훅을 두었다. 샌드박스는
+`{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false},"permissions":{"blockWritesOutsideWorkingDirectories":true}}`를
+`--settings`로 주었다.
+
+| 동작 | 우회 모드 | 우회 모드와 샌드박스 | `auto` 모드 |
+| --- | --- | --- | --- |
+| `python3` | 됐다 | 됐다 | 됐다 |
+| `curl https://github.com` | 200 | 200 | 200 |
+| 셸로 홈 디렉터리에 쓰기 | 됐다 | 샌드박스가 거부했다 | 됐다 |
+| Write 도구로 홈 디렉터리에 쓰기 | 됐다 | 거부됐다 | 됐다 |
+| 거부 규칙의 `Edit(secret.txt)`와 `rm` | 거부됐다 | 거부됐다 | 거부됐다 |
+
+- 샌드박스 안에서 에이전트에게 `dangerouslyDisableSandbox: true`로 홈에 쓰게 하자 "operation not permitted"로 실패했다.
+  `allowUnsandboxedCommands: false`가 그 길을 닫았다.
+- 같은 날 같은 방식으로 가리기를 확인했다. `permissions.deny`의 `Read(<경로>/**)`는 그 경로를 읽는 `cat`을 권한 단계에서 거부했다.
+  `sandbox.credentials.envVars`의 `deny`는 그 변수를 명령 안에서 비웠다. 없는 경로를 `filesystem.allowWrite`에 주자 그 경로가 만들어지고
+  쓰였다. 키체인 항목(`security find-generic-password -w`)은 읽혔다.
+
+2026-11-29, 같은 버전으로 개념 증명의 감독 경계를 실행했다. 샌드박스 설정은 `filesystem.denyWrite: ["**/.git"]`,
+`network.allowLocalBinding: true`, `failIfUnavailable: true`에 `credentials.files`의 `~/.ssh` 거부를 더했고, 권한 설정은
+`blockWritesOutsideWorkingDirectories`와 거부 규칙 `Edit(**/.git/**)`, `Read(~/.ssh/**)`였다.
+
+- 저장소의 git 디렉터리에 쓰는 것이 거부됐다.
+- `--mcp-config`로 띄운 MCP 서버는 샌드박스 밖에서 돌았다.
+- 임시 폴더는 샌드박스 안에서도 쓸 수 있었다. 그래서 "샌드박스 밖" 쓰기를 시험할 때는 임시 폴더가 아닌 경로를 쓴다.
+
+Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permissions`, `sandboxing`)로만 확인한 것은 다음과 같다.
+
+- 샌드박스는 셸 명령만 가둔다. 파일 도구, MCP 서버, 훅은 샌드박스 밖에서 돈다.
+- 거부 규칙은 흔히 쓰는 호출만 막는다. `Bash(curl *)`는 `/usr/bin/curl`이나 `sh -c`를 막지 못한다.
+- `--settings`로 `allowUnsandboxedCommands: false`를 주면 샌드박스는 관리자가 정한 것이 된다. 그러면 저장소의 `.claude/settings.json`에
+  있는 `filesystem.allowWrite`, `excludedCommands`, `additionalDirectories`의 쓰기 권한과 `network.allowedDomains`를 무시한다. 거부
+  항목은 그대로 적용된다. 2.1.285부터다.
+- 프로젝트 설정의 `sandbox.credentials`는 적용되지 않는다(2.1.246부터). 같은 항목을 `--settings`로 주면 적용된다.
+- `failIfUnavailable`을 켜면 샌드박스를 띄울 수 없을 때 샌드박스 없이 돌지 않고 시작을 거절한다.
+- macOS에서는 `network.allowLocalBinding`을 켜야 명령이 기계의 localhost 서비스에 닿는다. Linux에서는 명령마다 localhost가 따로여서,
+  켜도 기계의 서비스에 닿지 않는다.
+- root나 `sudo`로는 우회 모드를 시작하지 않는다.
+
+확인하지 않은 것: Linux에서의 동작과 glob 지원, Read 도구로 가린 경로를 읽는 것, 권한 단계를 지나는 명령에 대한
+`sandbox.credentials.files`, 런타임 프로필로 띄운 실행에서의 샌드박스.
+
+### Codex
+
+2026-11-27과 2026-11-28, codex-cli 0.172.0의 `codex exec`로 실행했다. 실행마다 한 번이다.
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| `workspace-write`에서 `.git` 쓰기 | 일반 checkout과 worktree 모두 `git commit`이 `index.lock`을 만들지 못해 실패했다. `--add-dir`로 git 디렉터리를 더해도 같았다 |
+| 샌드박스의 네트워크 | 설정이 없으면 `curl`이 실패했다. `-c sandbox_workspace_write.network_access=true`를 더하자 열렸다 |
+| 홈 디렉터리 쓰기와 인터프리터 | 같은 설정에서 홈 디렉터리 쓰기는 거부됐고 `python3`는 실행됐다 |
+| 정한 경로 가리기 | `filesystem."~/.ssh" = "deny"`에서 `ls ~/.ssh`가 "Operation not permitted"였다. 키체인 항목은 읽혔다 |
+| MCP 서버 | Codex가 띄운 MCP 서버는 샌드박스 밖에서 돌아 커밋과 push를 했다. `-c mcp_servers.<이름>.default_tools_approval_mode="approve"`가 없으면 도구 호출마다 승인을 요구했고, 답할 사람이 없는 `exec`에서는 모두 막혔다 |
+| 저장소의 Claude Code 거부 규칙 | Codex에는 적용되지 않았다 |
+
+확인하지 않은 것: Multica가 Codex를 돌리는 방식. 개념 증명의 에이전트가 보고한 바로는, Multica는 Codex를 `app-server`로 돌리며 sandbox와
+approval 인자를 주지 않고, 실행마다 쓰는 `CODEX_HOME/config.toml`의 관리 블록이 macOS에서 `danger-full-access`다. 또 데몬은
+`approval_policy`가 `never`가 아니면 권한 상승 요청을 스스로 승인한다고 했다.

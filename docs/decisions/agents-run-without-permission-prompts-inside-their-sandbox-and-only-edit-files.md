@@ -48,7 +48,8 @@ checkout이 신뢰된 경우에만 돌았다. Codex는 인터프리터를 실행
 - Codex의 `workspace-write`는 `.git`에 쓰지 못해 커밋이 실패했고, Codex가 띄운 MCP 서버는 샌드박스 밖에서 돌아 커밋과 push를 했다.
 
 2026-11-29의 개념 증명에서는 Claude Code로 감독 경계를 확인했다. 샌드박스 설정의 `denyWrite: ["**/.git"]`와 거부 규칙
-`Edit(**/.git/**)`가 git 디렉터리 쓰기를 막았고, `--mcp-config`로 띄운 MCP 서버는 샌드박스 밖에서 돌았다.
+`Edit(**/.git/**)`가 git 디렉터리 쓰기를 막았고, `--mcp-config`로 띄운 MCP 서버는 샌드박스 밖에서 돌았다. 두 날의 실행과 그 조건은
+[premises.md](../premises.md)의 4절에 있다.
 
 이전 도구에는 클러스터 파드에서 샌드박스 없이 돌리는 길도 있었다. Steprail은 Multica의 데몬이 도는 곳에서 돌고 자기 파드를 두지 않으므로,
 그 길은 옮기지 않았다.

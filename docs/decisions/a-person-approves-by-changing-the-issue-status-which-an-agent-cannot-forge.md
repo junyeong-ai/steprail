@@ -24,7 +24,10 @@ created: 2026-11-29
     않았다.
 - **status는 브리지로 바꿀 수 없다.** 브리지의 이슈 쓰기(`PatchPluginIssue`)는 제목과 설명만 받고(`PatchIssueRequest`에 status가 없다),
   status를 위한 플러그인 scope도 없다. App API에서 실행 토큰으로 바꾼 status는 `agent`로 기록된다. 이슈의 타임라인은 모든 활동에
-  `actor_type`을 내고, `multica issue timeline`이 그것을 읽는다.
+  `actor_type`을 내고, `multica issue timeline`이 그것을 읽는다. status에 관한 이 사실들은 코드를 읽어 안 것이고, 승인을 구현할 때
+  실행으로 확인한다.
+
+확인한 사실과 그 방법은 [premises.md](../premises.md)의 2절에 있다.
 
 그래서 승인을 남길 수 있는 자리는 member의 status 변경 하나로 좁혀졌다. 세션이 이 방식을 정했다. 메인테이너에게는 바깥으로 나가는 행동인
 업스트림 보고만 물었다. 두 답 모두 승인을 status 방식으로 설계한다는 전제를 달고 있었다.

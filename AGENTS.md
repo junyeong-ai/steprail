@@ -22,6 +22,7 @@ on which.
 | How Rust here is written | `.claude/rules/rust.md` |
 | How the rules, hooks and checks are kept | `.claude/rules/harness.md` |
 | Why something is built or decided this way | `docs/decisions/`, in Korean; how a record is written is `.claude/rules/decision-records.md` |
+| What was verified about Multica and the agent CLIs, and how | `docs/premises.md`, in Korean |
 
 Find the one place a fact lives before writing it again; point to it instead.
 
