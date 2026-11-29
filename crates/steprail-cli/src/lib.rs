@@ -1,6 +1,7 @@
 //! What the `steprail` binaries do: the step tools, the MCP server an agent CLI starts at the root
-//! of a checkout in a local session or a Multica run; and the wrappers, the commands custom runtime
-//! profiles name, which prepare a run and become its agent CLI in a sandbox.
+//! of a checkout in a local session or a Multica run; the wrappers, the commands custom runtime
+//! profiles name, which prepare a run and become its agent CLI in a sandbox; and the smoke test of
+//! a Multica deployment.
 
 mod approval;
 mod base_commit;
@@ -13,6 +14,7 @@ mod output;
 mod pictures;
 mod plan_revision;
 mod setup;
+mod smoke;
 mod step_report;
 mod step_tools;
 mod timeout;
@@ -71,4 +73,11 @@ pub async fn serve_step_tools() -> Result<(), ServeError> {
 /// only when it does not become Claude Code.
 pub fn claude_wrapper(args: Vec<OsString>) -> ExitCode {
     wrapper::claude::main(args)
+}
+
+/// Runs `steprail-smoke` with the arguments after its name: outside a run, the check of a Multica
+/// deployment, which exits with failure when anything Steprail relies on does not hold; in a run,
+/// the probe the daemon starts for the check's issue.
+pub fn smoke(args: Vec<OsString>) -> ExitCode {
+    smoke::main(args)
 }

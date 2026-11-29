@@ -27,6 +27,45 @@ pub struct RunIssue {
     pub trigger_comment: Option<CommentId>,
 }
 
+/// One of an agent's runs, as `multica agent tasks` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRun {
+    /// Its id.
+    pub id: RunId,
+    /// The issue it works on, or `None` for a run with no issue, such as a chat.
+    pub issue: Option<IssueId>,
+    /// Where it is.
+    pub state: RunState,
+}
+
+/// Where a run is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunState {
+    /// Waiting or going, by Multica's name for it, such as `queued` or `running`.
+    InFlight(String),
+    /// Finished, as its agent CLI reported it.
+    Completed,
+    /// Finished with an error.
+    Failed,
+    /// Stopped before it finished.
+    Cancelled,
+}
+
+/// An issue to create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewIssue<'a> {
+    /// Its title.
+    pub title: &'a str,
+    /// Its description, in Markdown.
+    pub description: &'a str,
+    /// Its project: an id, or a prefix of one, as `multica issue create --project` takes it.
+    pub project: &'a str,
+    /// The agent it is assigned to, if any.
+    pub assignee: Option<&'a AgentId>,
+    /// The status it starts in, or Multica's default when `None`.
+    pub status: Option<&'a StatusKey>,
+}
+
 /// An issue, as much of it as Steprail reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issue {
@@ -247,6 +286,18 @@ pub enum MulticaError {
 /// is among them.
 const LISTED_RUNS: &str = "200";
 
+fn agent_tasks(agent: &AgentId) -> [&str; 7] {
+    [
+        "agent",
+        "tasks",
+        agent.as_ref(),
+        "--output",
+        "json",
+        "--limit",
+        LISTED_RUNS,
+    ]
+}
+
 impl Multica {
     /// `MULTICA_CLI_PATH` when it is set, as the daemon sets it for a run, or else `multica` on the
     /// `PATH`.
@@ -272,17 +323,20 @@ impl Multica {
     ///
     /// Returns why the CLI gave no usable answer, or that it does not list the run.
     pub fn run_issue(&self, run: &RunContext) -> Result<Option<RunIssue>, MulticaError> {
-        let args = [
-            "agent",
-            "tasks",
-            run.agent.as_ref(),
-            "--output",
-            "json",
-            "--limit",
-            LISTED_RUNS,
-        ];
+        let args = agent_tasks(&run.agent);
         let stdout = self.call(&args, None, None)?.stdout;
         parse_run_issue(&stdout, &run.run).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The latest runs of `agent`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn agent_runs(&self, agent: &AgentId) -> Result<Vec<AgentRun>, MulticaError> {
+        let args = agent_tasks(agent);
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_agent_runs(&stdout).map_err(|error| error.into_multica(&args))
     }
 
     /// The issue `reference` names: its key, such as `APP-12`, or its id.
@@ -296,30 +350,30 @@ impl Multica {
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 
-    /// Creates an issue in `project`, given by its id or a prefix of it, as
-    /// `multica issue create --project` takes it.
+    /// Creates `issue`.
     ///
     /// # Errors
     ///
     /// Returns why the CLI did not create it.
-    pub fn create_issue(
-        &self,
-        title: &str,
-        description: &str,
-        project: &str,
-    ) -> Result<Issue, MulticaError> {
-        let args = [
+    pub fn create_issue(&self, issue: &NewIssue<'_>) -> Result<Issue, MulticaError> {
+        let mut args = vec![
             "issue",
             "create",
             "--title",
-            title,
+            issue.title,
             "--description-stdin",
             "--project",
-            project,
+            issue.project,
             "--output",
             "json",
         ];
-        let stdout = self.call(&args, None, Some(description))?.stdout;
+        if let Some(assignee) = issue.assignee {
+            args.extend(["--assignee-id", assignee.as_ref()]);
+        }
+        if let Some(status) = issue.status {
+            args.extend(["--status", status.as_ref()]);
+        }
+        let stdout = self.call(&args, None, Some(issue.description))?.stdout;
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 
@@ -638,6 +692,24 @@ struct ListedRun {
     id: String,
     issue_id: Option<String>,
     trigger_comment_id: Option<String>,
+    status: String,
+}
+
+fn parse_agent_runs(text: &str) -> Result<Vec<AgentRun>, ParseError> {
+    let runs: Vec<ListedRun> = json(text)?;
+    Ok(runs
+        .into_iter()
+        .map(|run| AgentRun {
+            id: RunId(run.id),
+            issue: present(run.issue_id).map(IssueId),
+            state: match run.status.as_str() {
+                "completed" => RunState::Completed,
+                "failed" => RunState::Failed,
+                "cancelled" => RunState::Cancelled,
+                _ => RunState::InFlight(run.status),
+            },
+        })
+        .collect())
 }
 
 fn parse_run_issue(text: &str, run: &RunId) -> Result<Option<RunIssue>, RunIssueError> {
@@ -955,6 +1027,40 @@ mod tests {
             parse_run_issue(r#"{"runs": []}"#, &run("run-2")),
             Err(RunIssueError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn an_agent_s_runs_say_where_they_are() {
+        let listing = r#"[
+            {"id": "run-3", "issue_id": "issue-9", "status": "running"},
+            {"id": "run-2", "issue_id": "issue-9", "status": "completed"},
+            {"id": "run-1", "issue_id": "", "status": "cancelled"},
+            {"id": "run-0", "issue_id": "issue-8", "status": "failed"}
+        ]"#;
+        let runs = parse_agent_runs(listing).unwrap();
+        let read: Vec<(&str, Option<&str>, &RunState)> = runs
+            .iter()
+            .map(|run| {
+                (
+                    run.id.as_ref(),
+                    run.issue.as_ref().map(AsRef::as_ref),
+                    &run.state,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    "run-3",
+                    Some("issue-9"),
+                    &RunState::InFlight("running".to_owned())
+                ),
+                ("run-2", Some("issue-9"), &RunState::Completed),
+                ("run-1", None, &RunState::Cancelled),
+                ("run-0", Some("issue-8"), &RunState::Failed),
+            ]
+        );
     }
 
     #[test]

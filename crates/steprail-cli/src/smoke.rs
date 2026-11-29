@@ -1,0 +1,428 @@
+//! `steprail-smoke`, the smoke test a team runs against its Multica deployment before relying on
+//! an upgrade. It checks the server behaviours approvals and the step tools rely on, without an
+//! agent CLI, whose model does not run a command the same way each time. Outside a run it is the
+//! operator's check, signed in as them; in a run it is the probe the daemon starts for the check's
+//! issue, acting with the run token.
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use clap::Parser;
+use steprail_multica::{
+    Actor, AgentId, Issue, IssueId, Multica, MulticaError, NewIssue, RunContext, RunStart,
+    RunState, StatusCatalog, StatusKey, TimelineEntry, User,
+};
+
+use crate::approval::{self, Unapproved, Writer};
+use crate::plan_revision::{self, Requirements};
+
+/// How long the check waits for the probe's run to end.
+const WAIT: Duration = Duration::from_secs(600);
+/// How often it looks.
+const POLL: Duration = Duration::from_secs(3);
+/// How long the probe waits before editing its comment. Multica keeps times to the second, so an
+/// edit is told apart from the post only in a later second.
+const EDIT_AFTER: Duration = Duration::from_millis(1_100);
+const TITLE: &str = "Steprail 스모크 시험";
+const DESCRIPTION: &str =
+    "`steprail-smoke`가 Multica의 동작을 확인하려고 만든 이슈입니다. 확인이 끝나면 취소됩니다.";
+const PROBE_PLAN: &str = "스모크 시험의 탐침이 남긴 플랜입니다.";
+const PROBE_EDIT: &str = "탐침이 이 댓글을 고쳤습니다.";
+
+/// The operator's check of a Multica deployment.
+#[derive(Debug, Parser)]
+#[command(
+    name = "steprail-smoke",
+    about = "Checks that a Multica deployment behaves as Steprail's approvals and step tools rely on"
+)]
+struct Arguments {
+    /// The project to create the check's issue in, by its id. It needs no repository.
+    #[arg(long)]
+    project: String,
+    /// The agent whose runtime profile names `steprail-smoke`, by its id.
+    #[arg(long)]
+    agent: String,
+}
+
+/// Why the check or the probe stopped before it could judge.
+#[derive(Debug, thiserror::Error)]
+enum SmokeError {
+    #[error(transparent)]
+    Multica(#[from] MulticaError),
+    #[error("the probe's run has no issue")]
+    RunWithoutIssue,
+    #[error(
+        "no run of the agent on issue {issue} ended within {} minutes; is its runtime online?",
+        WAIT.as_secs() / 60
+    )]
+    NoRun { issue: IssueId },
+}
+
+/// One thing the check judged, and what it saw when it did not hold.
+#[derive(Debug, PartialEq, Eq)]
+struct Checked {
+    what: &'static str,
+    failure: Option<String>,
+}
+
+/// Runs `steprail-smoke` with the arguments after its name.
+pub(crate) fn main(args: Vec<OsString>) -> ExitCode {
+    if args.iter().any(|arg| arg == "--version") {
+        println!("steprail-smoke {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    match RunContext::from_env() {
+        Err(missing) => {
+            eprintln!("steprail-smoke: {missing}");
+            ExitCode::FAILURE
+        }
+        Ok(Some(run)) => probe(&Multica::from_env(), &run),
+        Ok(None) => {
+            let arguments = Arguments::parse_from(
+                std::iter::once(OsString::from("steprail-smoke")).chain(args),
+            );
+            check(
+                &Multica::from_env(),
+                &AgentId::from(arguments.agent.as_str()),
+                &arguments.project,
+            )
+        }
+    }
+}
+
+/// The probe: posts a plan revision with the run token, edits it a second later, and parks the
+/// issue in backlog, then tells the daemon the run completed, in the `claude` protocol's terms.
+fn probe(multica: &Multica, run: &RunContext) -> ExitCode {
+    std::thread::spawn(|| std::io::copy(&mut std::io::stdin(), &mut std::io::sink()));
+    let acted = act(multica, run);
+    let result = serde_json::json!({
+        "type": "result",
+        "subtype": if acted.is_ok() { "success" } else { "error" },
+        "is_error": acted.is_err(),
+        "result": acted.as_ref().map_or_else(ToString::to_string, |()| String::new()),
+    });
+    println!("{result}");
+    match acted {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("steprail-smoke: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn act(multica: &Multica, run: &RunContext) -> Result<(), SmokeError> {
+    let run_issue = multica.run_issue(run)?.ok_or(SmokeError::RunWithoutIssue)?;
+    let issue = multica.issue(run_issue.issue.as_ref())?;
+    let content = plan_revision::render(
+        1,
+        &Requirements::of(&issue.description),
+        PROBE_PLAN,
+        None,
+        None,
+    );
+    let posted = multica.comment(&issue.id, run_issue.trigger_comment.as_ref(), &content)?;
+    std::thread::sleep(EDIT_AFTER);
+    multica.update_comment(&posted, &format!("{content}\n{PROBE_EDIT}\n"))?;
+    multica.set_status(&issue.id, &StatusKey::backlog(), RunStart::Allowed)?;
+    Ok(())
+}
+
+/// The operator's check: creates an issue for the agent in backlog and moves it out, which starts
+/// the probe's run, then moves it out of backlog again and judges what the timeline recorded. The
+/// issue is cancelled at the end, whatever was found.
+fn check(multica: &Multica, agent: &AgentId, project: &str) -> ExitCode {
+    let checked = observe(multica, agent, project);
+    match checked {
+        Ok((key, checked)) => {
+            println!("steprail-smoke: checked on {key}");
+            for check in &checked {
+                match &check.failure {
+                    None => println!("ok    {}", check.what),
+                    Some(failure) => println!("FAIL  {}: {failure}", check.what),
+                }
+            }
+            if checked.iter().all(|check| check.failure.is_none()) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("steprail-smoke: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn observe(
+    multica: &Multica,
+    agent: &AgentId,
+    project: &str,
+) -> Result<(String, Vec<Checked>), SmokeError> {
+    let me = multica.signed_in_user()?;
+    let issue = multica.create_issue(&NewIssue {
+        title: TITLE,
+        description: DESCRIPTION,
+        project,
+        assignee: Some(agent),
+        status: Some(&StatusKey::backlog()),
+    })?;
+    let judged = run_and_judge(multica, agent, &me, &issue.id);
+    let closed = multica.set_status(&issue.id, &StatusKey::cancelled(), RunStart::Suppressed);
+    let mut checked = judged?;
+    checked.push(Checked {
+        what: "the check's issue is cancelled",
+        failure: closed.err().map(|error| error.to_string()),
+    });
+    Ok((issue.key.to_string(), checked))
+}
+
+fn run_and_judge(
+    multica: &Multica,
+    agent: &AgentId,
+    me: &User,
+    issue: &IssueId,
+) -> Result<Vec<Checked>, SmokeError> {
+    multica.set_status(issue, &StatusKey::todo(), RunStart::Allowed)?;
+    let ended = wait_for_run(multica, agent, issue)?;
+    let started = Checked {
+        what: "a member's move out of backlog starts the assigned agent's run, which completes",
+        failure: (ended != RunState::Completed).then(|| format!("the run ended {ended:?}")),
+    };
+    if started.failure.is_some() {
+        return Ok(vec![started]);
+    }
+    multica.set_status(issue, &StatusKey::todo(), RunStart::Suppressed)?;
+    let timeline = multica.timeline(issue)?;
+    let catalog = multica.status_catalog()?;
+    let issue = multica.issue(issue.as_ref())?;
+    let mut checked = vec![started];
+    checked.extend(judge(&timeline, &catalog, &issue, me, agent));
+    Ok(checked)
+}
+
+/// How the newest run of `agent` on `issue` ended.
+fn wait_for_run(
+    multica: &Multica,
+    agent: &AgentId,
+    issue: &IssueId,
+) -> Result<RunState, SmokeError> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let newest = multica
+            .agent_runs(agent)?
+            .into_iter()
+            .find(|run| run.issue.as_ref() == Some(issue));
+        match newest.map(|run| run.state) {
+            Some(RunState::InFlight(_)) | None if Instant::now() < deadline => {
+                std::thread::sleep(POLL);
+            }
+            Some(RunState::InFlight(_)) | None => {
+                return Err(SmokeError::NoRun {
+                    issue: issue.clone(),
+                });
+            }
+            Some(ended) => return Ok(ended),
+        }
+    }
+}
+
+/// What the timeline shows of the check: the operator moved the issue out of backlog, the probe
+/// posted and edited a plan revision and parked the issue, and the operator moved it out again.
+fn judge(
+    timeline: &[TimelineEntry],
+    catalog: &StatusCatalog,
+    issue: &Issue,
+    me: &User,
+    agent: &AgentId,
+) -> Vec<Checked> {
+    let changes: Vec<_> = timeline
+        .iter()
+        .filter_map(|entry| match entry {
+            TimelineEntry::StatusChanged(change) => Some(change),
+            TimelineEntry::Comment(_) => None,
+        })
+        .collect();
+    let first_out = changes
+        .iter()
+        .find(|change| change.from.is_backlog() && !change.to.is_backlog());
+    let parked = changes.iter().find(|change| change.to.is_backlog());
+    let mut checked = vec![
+        Checked {
+            what: "a member's status change is recorded as that member, with their name",
+            failure: match first_out.map(|change| &change.by) {
+                Some(Actor::Member {
+                    user,
+                    name: Some(_),
+                }) if *user == me.id => None,
+                other => Some(format!("saw {other:?}, not {} ({})", me.name, me.id)),
+            },
+        },
+        Checked {
+            what: "a run's status change is recorded as its agent",
+            failure: match parked.map(|change| &change.by) {
+                Some(Actor::Agent(by)) if by == agent => None,
+                other => Some(format!("saw {other:?}, not the agent {agent}")),
+            },
+        },
+    ];
+    let revisions = match plan_revision::revisions(timeline) {
+        Ok(revisions) if revisions.len() == 1 => revisions,
+        Ok(revisions) => {
+            checked.push(Checked {
+                what: "a run's comment keeps its HTML comments",
+                failure: Some(format!("found {} plan revisions, not one", revisions.len())),
+            });
+            return checked;
+        }
+        Err(error) => {
+            checked.push(Checked {
+                what: "a run's comment keeps its HTML comments",
+                failure: Some(error.to_string()),
+            });
+            return checked;
+        }
+    };
+    let comment = &revisions[0].comment;
+    checked.extend([
+        Checked {
+            what: "a run's comment keeps its HTML comments and is recorded as its agent",
+            failure: match &comment.author {
+                Actor::Agent(by) if by == agent => None,
+                other => Some(format!("saw {other:?}, not the agent {agent}")),
+            },
+        },
+        Checked {
+            what: "an edited comment's updated_at moves past its created_at",
+            failure: (comment.updated_at <= comment.created_at).then(|| {
+                format!(
+                    "created {} and updated {}",
+                    comment.created_at, comment.updated_at
+                )
+            }),
+        },
+        Checked {
+            what: "a member's move out of backlog approves a run's plan",
+            failure: match approval::judge(timeline, &revisions, issue, catalog, &Writer::Agent) {
+                Ok(_) => None,
+                Err(unapproved) => Some(unapproved.to_string()),
+            },
+        },
+        Checked {
+            what: "the same move approves nothing in that member's own local session",
+            failure: match approval::judge(
+                timeline,
+                &revisions,
+                issue,
+                catalog,
+                &Writer::Member(me.id.clone()),
+            ) {
+                Err(Unapproved::ByWriter { .. }) => None,
+                other => Some(format!("judged {other:?}")),
+            },
+        },
+    ]);
+    checked
+}
+
+#[cfg(test)]
+mod tests {
+    use steprail_multica::{Comment, CommentId, IssueKey, StatusCategory, StatusChange, UserId};
+
+    use super::*;
+
+    fn at(second: u32) -> jiff::Timestamp {
+        format!("2026-11-29T10:00:{second:02}Z").parse().unwrap()
+    }
+
+    fn operator() -> User {
+        User {
+            id: UserId::from("kim"),
+            name: "Kim".to_owned(),
+        }
+    }
+
+    fn member() -> Actor {
+        Actor::Member {
+            user: UserId::from("kim"),
+            name: Some("Kim".to_owned()),
+        }
+    }
+
+    fn moved(by: Actor, from: &str, to: &str, second: u32) -> TimelineEntry {
+        TimelineEntry::StatusChanged(StatusChange {
+            by,
+            from: StatusKey::from(from),
+            to: StatusKey::from(to),
+            at: at(second),
+        })
+    }
+
+    /// The timeline of a check that held, with `parked_by` making the probe's move.
+    fn timeline(parked_by: Actor) -> Vec<TimelineEntry> {
+        let agent = Actor::Agent(AgentId::from("agent-1"));
+        let content =
+            plan_revision::render(1, &Requirements::of(DESCRIPTION), PROBE_PLAN, None, None);
+        vec![
+            moved(member(), "backlog", "todo", 0),
+            TimelineEntry::Comment(Comment {
+                id: CommentId::from("c1"),
+                author: agent,
+                parent: None,
+                content: format!("{content}\n{PROBE_EDIT}\n"),
+                created_at: at(1),
+                updated_at: at(3),
+                deleted: false,
+            }),
+            moved(parked_by, "todo", "backlog", 4),
+            moved(member(), "backlog", "todo", 5),
+        ]
+    }
+
+    fn judged(timeline: &[TimelineEntry]) -> Vec<Checked> {
+        let catalog: StatusCatalog = [
+            (StatusKey::backlog(), StatusCategory::Unstarted),
+            (StatusKey::todo(), StatusCategory::Unstarted),
+        ]
+        .into_iter()
+        .collect();
+        let issue = Issue {
+            id: IssueId::from("issue-9"),
+            key: IssueKey::from("SMK-1"),
+            title: TITLE.to_owned(),
+            description: DESCRIPTION.to_owned(),
+            status: StatusKey::todo(),
+            project: None,
+        };
+        judge(
+            timeline,
+            &catalog,
+            &issue,
+            &operator(),
+            &AgentId::from("agent-1"),
+        )
+    }
+
+    #[test]
+    fn a_deployment_that_records_as_steprail_relies_on_passes_every_check() {
+        let checked = judged(&timeline(Actor::Agent(AgentId::from("agent-1"))));
+        assert_eq!(checked.len(), 6);
+        let failed: Vec<&Checked> = checked
+            .iter()
+            .filter(|check| check.failure.is_some())
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    #[test]
+    fn a_run_s_move_recorded_as_a_member_fails_the_checks_that_rest_on_it() {
+        let failed: Vec<&str> = judged(&timeline(member()))
+            .iter()
+            .filter(|check| check.failure.is_some())
+            .map(|check| check.what)
+            .collect();
+        assert_eq!(failed, ["a run's status change is recorded as its agent"]);
+    }
+}

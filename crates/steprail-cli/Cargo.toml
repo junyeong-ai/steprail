@@ -1,6 +1,6 @@
 [package]
 name = "steprail-cli"
-description = "The steprail commands: the step tools' MCP server and the agent CLI wrappers"
+description = "The steprail commands: the step tools' MCP server, the agent CLI wrappers and the smoke test of a Multica deployment"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,10 @@ path = "src/bin/steprail.rs"
 [[bin]]
 name = "steprail-claude"
 path = "src/bin/steprail_claude.rs"
+
+[[bin]]
+name = "steprail-smoke"
+path = "src/bin/steprail_smoke.rs"
 
 [dependencies]
 anyhow.workspace = true

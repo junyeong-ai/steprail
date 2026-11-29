@@ -14,7 +14,7 @@ same commit that first uses it. A word in a glossary `Avoid` cell fails `cargo x
 | Position | Form | Example |
 |---|---|---|
 | Crate | `steprail-<part>`, kebab-case | `steprail-contract` |
-| Binary | `steprail`; a wrapper is `steprail-<agent CLI>`, one token, since a runtime profile's command is one | `steprail-claude` |
+| Binary | `steprail`; another command a runtime profile names is `steprail-<what it runs>`, one token, since a runtime profile's command is one: a wrapper names its agent CLI | `steprail-claude`, `steprail-smoke` |
 | Rust module and file | snake_case, named for its concept | `commit_msg.rs` |
 | Rust type, trait, enum variant | UpperCamelCase | `AgentCli::ClaudeCode` |
 | Rust function, field, variable | snake_case | `base_commit` |

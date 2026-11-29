@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 
 use steprail_contract::{Approver, PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
-    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId, RunStart,
-    StatusKey, TimelineEntry,
+    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
+    RunStart, StatusKey, TimelineEntry,
 };
 use tempfile::TempDir;
 
@@ -134,7 +134,13 @@ impl StepTools {
             return Err(StepError::CreateInRun);
         }
         let from = self.git.current_branch()?;
-        let issue = self.multica.create_issue(title, description, project)?;
+        let issue = self.multica.create_issue(&NewIssue {
+            title,
+            description,
+            project,
+            assignee: None,
+            status: None,
+        })?;
         let branch = issue_branch::name(&issue.key);
         self.git
             .switch_new(&branch)
