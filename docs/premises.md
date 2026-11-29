@@ -237,3 +237,17 @@ Multica에는 같은 사람으로 로그인했다.
 | `claude` 계열 명령이 끝나는 조건 | 코드 | stdout에 `{"type":"result","is_error":false,…}` 줄을 쓰고 종료 코드 0으로 끝나야 완료다. 프롬프트는 stdin의 JSON 한 줄로 온다. 버전 확인은 `<명령> --version`이고 10초 안에 답해야 한다. 고정 인자는 CLI로 정하지 못하므로, 실행에서 따로 할 일은 따로 이름을 가진 실행 파일이 맡는다 |
 
 확인하지 않은 것: 이 모두를 실행으로 보지 않았다. 5번 마일스톤의 스모크 시험이 팀이 운영하는 배포에서 이것을 실행으로 확인한다.
+
+## 10. 풀 리퀘스트
+
+2026-11-29 Multica 저장소의 커밋 `ad746a6`에서 읽었다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| PR을 이슈에 잇는 것 | 코드 | PR의 제목이나 브랜치 이름에 이슈 키가 있으면 잇는다. 본문은 `Closes APP-12`처럼 닫는 낱말 바로 뒤의 키만 잇는다. 커밋 메시지는 읽지 않는다. 키는 `(?i)\b([a-z][a-z0-9]{0,9})-(\d+)\b`로 찾고, 접두어는 대소문자 없이 워크스페이스의 것과 맞춘다(`handler/github.go`). 그래서 `steprail/APP-12`는 `APP-12`로 이어진다 |
+| 잇는 데 필요한 것 | 코드 | GitHub는 GitHub App과 웹훅 비밀(`GITHUB_WEBHOOK_SECRET`)이 있어야 한다. 없으면 웹훅을 받지 않는다. GitLab, Forgejo, Gitea는 토큰 연결과 `MULTICA_VCS_INTEGRATION_ENABLED`가 있어야 한다. 연동이 없으면 PR은 이슈에 이어지지 않는다. `multica issue pull-requests link`도 Multica가 이미 받아 둔 PR만 잇는다 |
+| PR이 바꾸는 status | 코드 | 열기, 초안, 리뷰 준비, 병합 없는 닫기는 status를 바꾸지 않는다. 이어진 PR이 모두 병합되면 워크스페이스가 정한 status(기본은 Done)로 옮긴다. 이 변경은 `actor_type`이 `system`이고 `details`에 `source: pr_automation`이 붙는다. 이슈마다 `--pr-auto-complete off`로 끈다. 병합은 실행을 시작하지 않는다. 그 이슈를 기다리던 이슈의 차단은 status 변경의 트리거로 풀린다(8절) |
+| 에이전트가 받는 안내 | 코드, 문서 | 내장 스킬의 `issues.md`는 코드를 바꾼 실행이 마지막 댓글 전에 PR을 열거나 고치라고 하고, 이슈 키를 PR 제목(우선)이나 브랜치에 넣으라고 한다. 데몬의 안내는 할 일을 넘긴 이슈를 `in_review`로 옮기라고 한다(`runtime_config_sections.go`). 고정한 ref가 브랜치면 `gh pr create --base <그 브랜치>`로 열라고 하고, 태그나 커밋이면 대상 브랜치를 확인하라고 한다 |
+| 고정한 ref | 코드 | 프로젝트의 저장소 자원이 고정하는 ref는 git이 푸는 무엇이든 된다(`repo checkout --ref`: branch, tag, or commit). 서버와 데몬은 셋을 가르지 않는다 |
+
+확인하지 않은 것: 이 모두를 실행으로 보지 않았다. 6번 마일스톤이 끝날 때 팀이 운영하는 배포와 GitHub 저장소에서 확인한다.

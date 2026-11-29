@@ -44,11 +44,8 @@
 
 ### 6. PR
 
-저장소 계약에 `[pull_request]`(`open`, `merge_commit`)를 더한다. 단계 도구는 실행이 끝날 때 저장소의 명령으로 PR을 열거나 고친다. Steprail은
-PR을 병합하지 않는다.
-
-- PR 명령이 내는 주소는 http(s)만 받는다. 이 제약을 계약의 문서에 적는다.
-- 브랜치나 PR 제목에 이슈 키가 있으면 Multica가 PR을 이슈에 잇는다. 이 연결이 되는지 실제 Multica에서 확인한다.
+에이전트가 일을 리뷰에 넘길 때, 단계 도구가 PR 전에 돌 검사를 돌리고 저장소 계약의 `[pull_request]` 명령으로 PR을 열거나 고친 뒤 이슈에
+남긴다. Steprail은 PR을 병합하지 않는다. 설계는 [pull-requests.md](pull-requests.md)다.
 
 ### 7. Codex 래퍼
 
