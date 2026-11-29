@@ -25,7 +25,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 데몬 소유자 | daemon owner | `owner` | The person whose machine and Multica sign-in a daemon runs on, and who owns the runtimes it registers. A run there uses that machine, its agent CLI subscriptions and its forge credentials. | |
 | 런타임 프로필 | runtime profile | `runtime_profile` | Multica's registration of a command that daemons start for agents, in one protocol family. Steprail's wrappers are registered as custom runtime profiles. | |
 | 실행 | run | `run`, `Run` | One execution of an agent on an issue. Multica calls it a task (`MULTICA_TASK_ID`); here it is a run, because "task" reads as the work itself, which is the issue. | task |
-| 플러그인 브리지 | plugin bridge | | The API a plugin's panel calls (`/api/plugin-bridge/v1`). It records what it is asked as a member even when asked with a run token, so nothing written through it counts as a person's act. | |
+| 플러그인 브리지 | plugin bridge | | The API a Multica plugin's panel calls (`/api/plugin-bridge/v1`). It records what it is asked as a member even when asked with a run token, so nothing written through it counts as a person's act. | |
 | 저장소 | repository | `repo`, `Repository` | A git repository a project lists as a `github_repo` resource: its URL, and the ref the project pins, if any. A run checks it out with `multica repo checkout`. | |
 | 작업 폴더 | workdir | `workdir` | The folder a daemon prepares for a run: the agent CLI starts there and the repository is checked out inside it. Later runs on the same issue reuse it. | |
 | 실행 토큰 | run token | `run_token` | The `mat_` token Multica gives a run in `MULTICA_TOKEN`. Through the App API, Multica records what it writes as the run's agent. The sandbox leaves it to the agent. | |
@@ -35,7 +35,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 
 | 한국어 | English | In code | Meaning | Avoid |
 |---|---|---|---|---|
-| Steprail | Steprail | `steprail` | What this repository builds: the step tools, the wrappers and the plugin that make the changes agents leave in a repository trustworthy, on Multica. | |
+| Steprail | Steprail | `steprail` | What this repository builds: the step tools and the wrappers that make the changes agents leave in a repository trustworthy, on Multica. | |
 | 로컬 세션 | local session | `local_session` | A Claude Code session a person opens at the root of their own checkout, where the repository's harness applies. Its step tools link it to an issue and write to Multica as that person. Where people work. | |
 | 래퍼 | wrapper | `wrapper`, `steprail-claude`, `steprail-codex` | The command a custom runtime profile names, one per agent CLI. In a run it checks out the repository, prepares the sandbox and then becomes the agent CLI at the checkout's root; outside a run, such as a daemon's version probe, it is the agent CLI unchanged. | |
 | 샌드박스 | sandbox | `sandbox` | The agent CLI's own sandbox, as the wrapper sets it for a run. Its commands and file tools write only in the workdir, the temporary folder and the writable paths, and read none of the hidden identities. The agent cannot write the repository's git directory, so only the step tools commit. | |
@@ -60,7 +60,6 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 풀 리퀘스트 | pull request | `PullRequest`, `[pull_request]` | The review request the step tools open or update when a run ends, by the command the repository contract declares. Steprail never merges it. | pr |
 | 플랜 리비전 | plan revision | `PlanRevision` | One version of the plan a run follows, kept on its issue. A newer one replaces it. | |
 | 승인 | approval | `approval` | A member's change of an issue's status, read from the timeline, made after the plan revision it approves. Nothing an agent can write counts as one. | |
-| 플러그인 | plugin | `plugin` | Steprail's Multica plugin: an issue panel that shows a run's plan, pictures and overlaps. It only shows; nothing done in it counts as an approval. | |
 
 ## What the check reads
 

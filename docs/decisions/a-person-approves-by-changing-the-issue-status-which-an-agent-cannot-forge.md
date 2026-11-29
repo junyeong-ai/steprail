@@ -41,6 +41,10 @@ created: 2026-11-29
 정했다([people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)).
 로컬 세션의 단계 도구는 그 세션을 연 사람의 개인 토큰으로 쓴다. 그래서 아래 Decision 1에 로컬 세션의 규칙을 더했다.
 
+처음에는 Steprail의 플러그인 패널이 보이기만 하고 패널의 동작은 승인으로 치지 않는다는 결정이 있었다. 같은 날 메인테이너가 플러그인을
+만들지 않기로 정해서([steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md))
+그 결정을 뺐다.
+
 ## Decision
 
 1. **승인은 member가 이슈의 status를 바꾸는 것으로 받는다.** 단계 도구는 이슈의 타임라인에서 status 변경을 읽는다. 그 변경의 actor가
@@ -48,9 +52,8 @@ created: 2026-11-29
    status, 플랜 리비전보다 먼저 바뀐 status는 승인이 아니다. 어느 status 변경을 승인으로 볼지와 누구의 승인을 받을지는 저장소 계약의
    승인 규칙으로 정하고, 그 형식은 구현할 때 정한다. 로컬 세션에서는 그 세션을 연 사람이 바꾼 status도 승인이 아니다. 단계 도구와
    에이전트가 그 사람의 신원으로 쓰므로, 그 변경은 에이전트가 흉내 낼 수 있다.
-2. **플러그인 패널은 보이기만 한다.** 패널에서 한 동작은 브리지를 거치므로 승인으로 치지 않는다.
-3. **브리지 취약점은 Multica에 보고하지 않는다.** 확인한 사실은 이 저장소에 남긴다.
-4. **런타임을 승인자가 아닌 봇 신원으로 돌리게 요구하지 않는다.** status가 이미 위조되지 않으므로 그 운영 비용을 들일 이유가 없다.
+2. **브리지 취약점은 Multica에 보고하지 않는다.** 확인한 사실은 이 저장소에 남긴다.
+3. **런타임을 승인자가 아닌 봇 신원으로 돌리게 요구하지 않는다.** status가 이미 위조되지 않으므로 그 운영 비용을 들일 이유가 없다.
 
 ## Consequences
 

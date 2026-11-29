@@ -47,32 +47,34 @@ created: 2026-11-29
 남았다. 에이전트가 사람의 승인을
 스스로 남길 수 있는지도 확인했고, 그 결과로 승인 방식을
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md)에서
-따로 정했다. 래퍼 위의 샌드박스, 샌드박스 밖의 커밋과 push, 이슈 게시, 플러그인
-패널은 구현하면서 실제 Multica에서 확인한다.
+따로 정했다. 래퍼 위의 샌드박스, 샌드박스 밖의 커밋과 push, 이슈 게시는 구현하면서 실제 Multica에서 확인했다(premises.md의 6절과 7절).
 
 처음에는 사람이 보고 움직이는 모든 것을 Multica에 두어, 일이 Multica 이슈에서 시작해 Multica 실행으로 돌았다. 같은 날 메인테이너는 사람이
 일하는 자리를 저장소의 하네스가 실리는 로컬 세션으로 정했다
 ([people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)).
 그래서 아래 Decision 1과 2를 지금 성립하는 대로 고쳤다.
 
+처음에는 이슈 패널을 두는 플러그인이 세 번째 부분이었고, 플러그인 매니페스트가 표면의 하나였다. 같은 날 메인테이너는 플러그인을 만들지 않기로
+정했다([steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md)).
+그래서 Decision 2와 3에서 플러그인을 뺐다.
+
 ## Decision
 
 1. **팀이 함께 보고 움직이는 것은 Multica가 맡는다.** 보드, 이슈, 배정, 데몬과 실행, 실행 기록, 인박스, 사람의 로그인과 알림이
    여기에 든다. Steprail은 이것들을 다시 만들지 않는다. 사람이 일하는 자리는 로컬 세션이다.
-2. **Steprail은 Multica가 하지 않는 일을 세 부분으로 맡는다.**
+2. **Steprail은 Multica가 하지 않는 일을 두 부분으로 맡는다.**
    - 단계 도구: 에이전트 CLI가 띄우는 MCP 서버이고, 로컬 세션과 Multica 실행에서 똑같이 쓴다. 세션을 이슈에 잇고, 단계마다 저장소 계약의
      검사를 돌리고, 트레일러를 붙여 커밋하고, push하고, 이슈에 보고한다. 사진과 PR도 저장소 계약이 선언한 명령으로 만든다. 사람의
-     승인을 확인하는 곳도 여기다.
+     승인을 확인하는 곳도 여기다. 사람이 볼 것은 모두 이슈 댓글로 남긴다.
    - 래퍼: 커스텀 런타임 프로필로 등록하는 명령이고, 사람 없이 맡긴 Multica 실행에 쓴다. 실행마다 저장소를 checkout하고, 저장소 계약의
      준비 명령을 돌리고, 샌드박스를 건 에이전트 CLI를 checkout의 루트에서 띄운다.
-   - 플러그인: 이슈 패널에서 플랜, 사진 비교, 겹침을 보인다. 보이기만 한다.
 3. **Multica와는 약속된 표면으로만 잇는다.** 커스텀 런타임 프로필, integration contract로 표시된 환경 변수 다섯 개(`MULTICA_TOKEN`,
-   `MULTICA_TASK_ID`, `MULTICA_AGENT_ID`, `MULTICA_WORKSPACE_ID`, `MULTICA_SERVER_URL`), `multica` CLI, 플러그인 매니페스트다.
+   `MULTICA_TASK_ID`, `MULTICA_AGENT_ID`, `MULTICA_WORKSPACE_ID`, `MULTICA_SERVER_URL`), `multica` CLI다.
    데몬 프로토콜, App API, 작업 폴더의 `.multica/` 파일처럼 약속되지 않은 것에는 직접 기대지 않는다.
 
 ## Consequences
 
-- Multica가 바뀔 때 고칠 곳은 단계 도구, 래퍼, 플러그인으로 한정된다. 빨리 바뀌는 바깥 프로젝트에 기대므로, Multica를 올릴 때마다
+- Multica가 바뀔 때 고칠 곳은 단계 도구와 래퍼로 한정된다. 빨리 바뀌는 바깥 프로젝트에 기대므로, Multica를 올릴 때마다
   Steprail이 기대는 동작을 다시 확인한다.
 - 사람의 로그인과 알림은 Multica가 지원하는 방식을 따른다. 조직 SSO나 다른 알림 채널이 필요하면 Multica에서 풀 일이다.
 - 약속된 표면에 없는 정보가 필요하면, 그 정보를 `multica` CLI로 얻는 길을 먼저 찾는다. 래퍼가 실행의 저장소를 정할 때도 작업 폴더의
