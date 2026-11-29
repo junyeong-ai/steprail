@@ -10,6 +10,5 @@ pub use cli::{
     ActorType, Comment, Issue, Multica, MulticaError, ProjectResource, Repository, RunIssue,
 };
 pub use run::{
-    AgentId, CommentId, Invocation, IssueId, IssueKey, MissingVariable, ProjectId, RunContext,
-    RunId,
+    AgentId, CommentId, IssueId, IssueKey, MissingVariable, ProjectId, RunContext, RunId,
 };

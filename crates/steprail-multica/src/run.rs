@@ -1,14 +1,5 @@
 use std::fmt;
 
-/// How the daemon started a runtime command, as its environment tells.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Invocation {
-    /// Not a run: the daemon's version or model probe, which gets the daemon's own environment.
-    Probe,
-    /// A run of an agent.
-    Run(RunContext),
-}
-
 /// The run a command was started for, from the variables Multica marks as its integration contract.
 /// The run token (`MULTICA_TOKEN`), the workspace and the server stay in the environment, where the
 /// `multica` CLI reads them.
@@ -33,20 +24,23 @@ const REQUIRED_VARIABLES: [&str; 4] = [
     "MULTICA_SERVER_URL",
 ];
 
-impl Invocation {
-    /// Reads the process environment.
+impl RunContext {
+    /// The run the process environment names, or `None` outside a run: in a local session, or in
+    /// the daemon's version and model probes, which get the daemon's own environment.
     ///
     /// # Errors
     ///
     /// Returns the first integration-contract variable a run lacks.
-    pub fn from_env() -> Result<Self, MissingVariable> {
+    pub fn from_env() -> Result<Option<Self>, MissingVariable> {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
-    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, MissingVariable> {
+    fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Self>, MissingVariable> {
         let present = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
         let Some(run) = present(RUN_VARIABLE) else {
-            return Ok(Self::Probe);
+            return Ok(None);
         };
         for name in REQUIRED_VARIABLES {
             if present(name).is_none() {
@@ -54,7 +48,7 @@ impl Invocation {
             }
         }
         let agent = present("MULTICA_AGENT_ID").expect("checked with the required variables");
-        Ok(Self::Run(RunContext {
+        Ok(Some(Self {
             run: RunId(run),
             agent: AgentId(agent),
         }))
@@ -135,8 +129,8 @@ mod tests {
     #[test]
     fn a_run_reads_its_context() {
         assert_eq!(
-            Invocation::from_lookup(environment(&RUN)),
-            Ok(Invocation::Run(RunContext {
+            RunContext::from_lookup(environment(&RUN)),
+            Ok(Some(RunContext {
                 run: RunId("run-1".to_owned()),
                 agent: AgentId("agent-1".to_owned()),
             }))
@@ -144,16 +138,10 @@ mod tests {
     }
 
     #[test]
-    fn without_a_run_id_it_is_a_probe() {
-        assert_eq!(
-            Invocation::from_lookup(environment(&RUN[1..])),
-            Ok(Invocation::Probe)
-        );
+    fn without_a_run_id_there_is_no_run() {
+        assert_eq!(RunContext::from_lookup(environment(&RUN[1..])), Ok(None));
         let blank = [("MULTICA_TASK_ID", " "), RUN[1], RUN[2], RUN[3], RUN[4]];
-        assert_eq!(
-            Invocation::from_lookup(environment(&blank)),
-            Ok(Invocation::Probe)
-        );
+        assert_eq!(RunContext::from_lookup(environment(&blank)), Ok(None));
     }
 
     #[test]
@@ -162,7 +150,7 @@ mod tests {
             let partial: Vec<(&str, &str)> =
                 RUN.iter().copied().filter(|(key, _)| key != name).collect();
             assert_eq!(
-                Invocation::from_lookup(environment(&partial)),
+                RunContext::from_lookup(environment(&partial)),
                 Err(MissingVariable(name))
             );
         }
