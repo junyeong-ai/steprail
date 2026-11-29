@@ -6,8 +6,8 @@
 pub(crate) mod claude;
 
 use std::fmt;
-use std::io;
-use std::os::fd::AsFd;
+use std::fs::File;
+use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
@@ -22,6 +22,10 @@ use crate::timeout::{Finished, run_within};
 
 /// The binary beside the wrapper that serves the step tools.
 const STEP_TOOLS: &str = "steprail";
+
+/// The file in the workdir that keeps what the last run's setup commands printed. Their output may
+/// hold secrets, and the daemon posts the end of a failed run's stderr on its issue.
+const SETUP_LOG: &str = "steprail-setup.log";
 
 /// A run made ready for its agent CLI.
 #[derive(Debug)]
@@ -74,10 +78,10 @@ pub(crate) enum Refusal {
     #[error("기준 커밋이나 그 커밋의 저장소 계약을 읽지 못했습니다.\n\n```\n{0}\n```")]
     Base(#[from] BaseError),
     #[error(
-        "준비 명령이 {ended} 실행을 시작하지 않았습니다. 출력은 이슈에 올리지 않고 래퍼의 stderr로 보냈습니다.\n\n```\n{run}\n```"
+        "준비 명령이 {ended} 실행을 시작하지 않았습니다. 출력은 비밀을 담을 수 있어 이슈에 올리지 않고, 데몬이 도는 기계의 작업 폴더에 있는 `steprail-setup.log`에 남겼습니다.\n\n```\n{run}\n```"
     )]
     Setup { run: String, ended: SetupEnded },
-    #[error("준비 명령을 띄우지 못했습니다: {0}")]
+    #[error("준비 명령을 돌리지 못했습니다: {0}")]
     SetupSpawn(#[source] io::Error),
     #[error(
         "Steprail의 래퍼는 아는 인자만 에이전트 CLI에 넘깁니다. 런타임 프로필이나 에이전트 설정의 `{0}` 인자는 그 목록에 없습니다."
@@ -155,7 +159,7 @@ pub(crate) fn prepare(
             "steprail: the base commit {} has no steprail.toml, so the run declares no setup commands or writable paths",
             base.commit.short()
         ),
-        Some(contract) => setup(git.root(), &contract.setup)?,
+        Some(contract) => setup(git.root(), &workdir.join(SETUP_LOG), &contract.setup)?,
     }
     Ok(Prepared {
         workdir,
@@ -188,21 +192,32 @@ fn only_repository(resources: Vec<ProjectResource>) -> Result<Option<Repository>
     }
 }
 
-/// Runs the setup commands in order at `root`, outside the sandbox. What they print goes to the
-/// wrapper's stderr: its stdout carries the agent CLI's protocol to the daemon.
-fn setup(root: &Path, commands: &[SetupCommand]) -> Result<(), Refusal> {
+/// Runs the setup commands in order at `root`, outside the sandbox, keeping what they print in
+/// `log`. The wrapper's stderr names each command, and its stdout carries the agent CLI's protocol
+/// to the daemon, so neither gets their output.
+fn setup(root: &Path, log: &Path, commands: &[SetupCommand]) -> Result<(), Refusal> {
+    if commands.is_empty() {
+        return Ok(());
+    }
+    let mut kept = File::create(log).map_err(Refusal::SetupSpawn)?;
     for command in commands {
         let limit = Duration::try_from(command.timeout.duration())
             .expect("a timeout is a positive duration");
         eprintln!("steprail: setup: {}", command.run.as_ref());
+        writeln!(kept, "$ {}", command.run.as_ref()).map_err(Refusal::SetupSpawn)?;
+        let output = || {
+            kept.try_clone()
+                .map(Stdio::from)
+                .map_err(Refusal::SetupSpawn)
+        };
         let finished = run_within(
             Command::new("sh")
                 .arg("-c")
                 .arg(command.run.as_ref())
                 .current_dir(root)
                 .stdin(Stdio::null())
-                .stdout(stderr().map_err(Refusal::SetupSpawn)?)
-                .stderr(stderr().map_err(Refusal::SetupSpawn)?),
+                .stdout(output()?)
+                .stderr(output()?),
             limit,
         )
         .map_err(Refusal::SetupSpawn)?;
@@ -217,10 +232,6 @@ fn setup(root: &Path, commands: &[SetupCommand]) -> Result<(), Refusal> {
         });
     }
     Ok(())
-}
-
-fn stderr() -> io::Result<Stdio> {
-    Ok(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?))
 }
 
 /// The `steprail` binary installed beside the running wrapper.

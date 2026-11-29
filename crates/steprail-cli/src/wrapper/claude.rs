@@ -629,16 +629,23 @@ esac
     #[test]
     fn a_failing_setup_command_refuses_the_run() {
         let root = tempfile::tempdir().unwrap();
-        let multica = daemon(root.path(), "version = 0\n[[setup]]\nrun = \"exit 3\"\n");
+        let multica = daemon(
+            root.path(),
+            "version = 0\n[[setup]]\nrun = \"echo boom; exit 3\"\n",
+        );
         let workdir = root.path().join("workdir");
         fs::create_dir(&workdir).unwrap();
         let issue = multica.issue("APP-12").unwrap().id;
-        let refusal = super::super::prepare(&multica, Some(&issue), workdir).unwrap_err();
+        let refusal = super::super::prepare(&multica, Some(&issue), workdir.clone()).unwrap_err();
         assert!(
             refusal
                 .to_string()
                 .starts_with("준비 명령이 실패해(종료 코드 3) 실행을 시작하지 않았습니다."),
             "{refusal}"
+        );
+        assert_eq!(
+            fs::read_to_string(workdir.join("steprail-setup.log")).unwrap(),
+            "$ echo boom; exit 3\nboom\n"
         );
     }
 
