@@ -24,11 +24,15 @@ created: 2026-11-29
 세션은 실제 사용 시나리오를 따라 이 도구의 영역을 다시 정했다. 그 영역은 "에이전트가 저장소에 남기는 변경을 믿을 수 있게 만드는 일"이고,
 다섯 가지로 나뉜다.
 
-- 가두기: 샌드박스, 예산
+- 가두기: 샌드박스
 - 따르기: 저장소 계약
 - 남기기: 증거와 출처
 - 막기: 사람의 승인
 - 알리기: 겹침 신호
+
+처음에는 가두기에 예산도 들었다. 같은 날 메인테이너는 예산을 만들지 않고, 실행의 한도는 Multica 에이전트의 설정대로 에이전트 CLI가 걸게
+하기로 정했다([steprail-builds-no-budget-and-run-limits-stay-with-the-agent-cli-as-the-multica-agent-sets-them.md](steprail-builds-no-budget-and-run-limits-stay-with-the-agent-cli-as-the-multica-agent-sets-them.md)).
+그래서 가두기에서 예산을 뺐다.
 
 이름 후보는 2026-11-29에 crates.io, npm, GitHub에서 조회했다. `jig`, `plumb`, `warden`, `vouch`, `ratchet`, `tether`, `gantry` 같은 짧은
 낱말은 crates.io에 이미 있었다.
