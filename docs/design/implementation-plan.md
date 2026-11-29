@@ -33,27 +33,9 @@
 
 ### 5. 플랜 리비전과 승인
 
-승인은 member의 status 변경으로 받는다
-([a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](../decisions/a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md)).
-플랜 리비전은 이슈 댓글로 남는다
-([steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md)).
-
-- 에이전트가 단계 도구로 플랜 리비전을 이슈에 올린다. 새 리비전의 댓글에는 이전 리비전과의 차이를 diff 블록으로 함께 싣는다. 단계 커밋에
-  `Steprail-Plan-Revision` 트레일러를 더한다.
-- 저장소 계약에 승인 규칙 `[[approvals]]`(`of`, `by`)를 더한다. 단계 도구는 `multica issue timeline`으로 status 변경을 읽는다. 그리고 actor가
-  `member`이고 최신 플랜 리비전보다 나중인 변경이 없으면, 그 리비전의 단계를 커밋하지 않는다. 로컬 세션에서는 그 세션을 연 사람 자신의
-  변경을 치지 않는다.
-- 팀이 운영하는 Multica를 올릴 때 dev에서 돌리는 스모크 시험을 `steprail`의 하위 명령으로 함께 만든다. 확인하는 것은 승인이 기대는 서버 동작(실행
-  토큰으로 바꾼 status의 actor, 브리지가 status를 바꾸지 못하는 것, timeline의 모양)과 CLI JSON의 모양이다. 에이전트 CLI가 필요한 확인은
-  넣지 않는다. 모델이 명령을 거절하기도 해서 결정적이지 않기 때문이다. 2026-11-29 메인테이너가 "승인과 함께 만든다 (권장)"를 골랐다.
-- 정할 것:
-  - 플랜 리비전의 댓글을 단계 도구가 어떻게 알아보고, 사람마다 다른 Steprail 커밋이 쓴 것을 어떻게 읽을지
-    ([steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](../decisions/steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)).
-  - 어느 status 변경을 승인으로 볼지와 `by`가 무엇을 가리킬지.
-  - 새 리비전이 생긴 뒤 다시 승인받는 흐름.
-- 실제 Multica에서 확인할 것:
-  - 실행 토큰으로 바꾼 status가 타임라인에 `agent`로 남아 승인으로 치이지 않는지. 지금은 코드로만 읽었다.
-  - `system`이 바꾼 status와 리비전보다 먼저 바뀐 status도 거부되는지.
+에이전트가 플랜을 이슈에 리비전으로 올리고, 저장소 계약이 요구하면 다른 member가 이슈를 backlog에서 옮긴 뒤에만 그 플랜의 단계가 커밋된다.
+실행은 이슈의 브랜치를 잇는다. 팀이 운영하는 Multica를 올릴 때 돌리는 스모크 시험을 함께 만든다. 설계는
+[plan-revisions-and-approvals.md](plan-revisions-and-approvals.md)다.
 
 ### 8. 진행 중인 작업
 

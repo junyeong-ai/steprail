@@ -59,8 +59,8 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 진행 중인 작업 | work in flight | `in_flight` | The unfinished issues of the same Multica project, each with its assignee, status, priority, blockers, latest plan revision and overlaps. The step tools gather it when asked; who works on what is Multica's assignment, not a claim Steprail keeps. | |
 | 겹침 | overlap | `Overlap` | A path that this issue's branch and another unfinished issue's branch `steprail/<issue key>` have both changed since their base commits. A fact, not a prediction of a conflict; it refuses nothing. | |
 | 풀 리퀘스트 | pull request | `PullRequest`, `[pull_request]` | The review request the step tools open or update when a run ends, by the command the repository contract declares. Steprail never merges it. | pr |
-| 플랜 리비전 | plan revision | `PlanRevision` | One version of the plan a run follows, kept on its issue. A newer one replaces it. | |
-| 승인 | approval | `approval` | A member's change of an issue's status, read from the timeline, made after the plan revision it approves. Nothing an agent can write counts as one. | |
+| 플랜 리비전 | plan revision | `PlanRevision` | One version of the plan an issue's work follows: a comment the step tools post on the issue, carrying what changed from the version before. A newer one replaces it. | |
+| 승인 | approval | `approval` | A member's move of an issue out of `backlog` into a status that is not finished, read from the timeline, made after the plan revision it approves and by someone other than the identity the step tools write as. It lapses when that plan revision's comment or the issue's description changes after it, or when the issue goes back to backlog. Nothing an agent can write counts as one. | |
 
 ## What the check reads
 

@@ -45,12 +45,17 @@ created: 2026-11-29
 만들지 않기로 정해서([steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md))
 그 결정을 뺐다.
 
+승인의 형식은 처음에 구현할 때 저장소 계약으로 정하기로 했다. 플랜 리비전과 승인을 설계하면서, 어느 status 변경이 승인인지는 단계 도구가
+정하고 저장소 계약은 승인이 필요한지와 누구의 승인인지만 정하기로 했다([plan-revisions-and-approvals.md](../design/plan-revisions-and-approvals.md)).
+그래서 아래 Decision 1과 Consequences를 고쳤다.
+
 ## Decision
 
 1. **승인은 member가 이슈의 status를 바꾸는 것으로 받는다.** 단계 도구는 이슈의 타임라인에서 status 변경을 읽는다. 그 변경의 actor가
    `member`이고, 그 변경이 승인할 플랜 리비전보다 나중일 때만 승인으로 본다. 에이전트(`agent`)나 Multica의 자동화(`system`)가 바꾼
-   status, 플랜 리비전보다 먼저 바뀐 status는 승인이 아니다. 어느 status 변경을 승인으로 볼지와 누구의 승인을 받을지는 저장소 계약의
-   승인 규칙으로 정하고, 그 형식은 구현할 때 정한다. 로컬 세션에서는 그 세션을 연 사람이 바꾼 status도 승인이 아니다. 단계 도구와
+   status, 플랜 리비전보다 먼저 바뀐 status는 승인이 아니다. 승인으로 보는 변경은 이슈를 backlog에서 끝나지 않은 status로 옮기는 것이다.
+   Multica는 같은 이동으로 이슈를 맡은 에이전트의 실행을 시작한다. 승인이 필요한지와 누구의 승인을 받을지는 저장소 계약의 `[approval]`이
+   정한다. 로컬 세션에서는 그 세션을 연 사람이 바꾼 status도 승인이 아니다. 단계 도구와
    에이전트가 그 사람의 신원으로 쓰므로, 그 변경은 에이전트가 흉내 낼 수 있다.
 2. **브리지 취약점은 Multica에 보고하지 않는다.** 확인한 사실은 이 저장소에 남긴다.
 3. **런타임을 승인자가 아닌 봇 신원으로 돌리게 요구하지 않는다.** status가 이미 위조되지 않으므로 그 운영 비용을 들일 이유가 없다.
@@ -58,7 +63,8 @@ created: 2026-11-29
 ## Consequences
 
 - 승인하는 사람은 Multica 보드에서 이슈를 옮긴다. Steprail이 따로 두는 화면이나 버튼은 없다.
-- 플랜 리비전이 새로 생기면 이전의 승인은 그 리비전에 미치지 않는다. 승인하려는 사람은 status를 다시 바꾼다.
+- 플랜 리비전이 새로 생기면 이전의 승인은 그 리비전에 미치지 않는다. 단계 도구가 이슈를 backlog로 옮기므로, 승인하려는 사람은 다시
+  backlog에서 옮긴다. 승인한 뒤에 플랜 댓글이나 이슈 설명이 바뀌어도 승인은 무효가 된다.
 - 로컬 세션에서 다른 사람의 승인이 필요한 일은, 다른 member가 status를 바꿔야 진행된다.
 - 실행 토큰으로는 member의 status 변경을 만들 수 없다. 데몬 소유자의 개인 토큰은 샌드박스가 가린다
   ([agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md)).
