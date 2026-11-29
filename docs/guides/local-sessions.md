@@ -58,6 +58,17 @@ timeout = "20m"
 ```
 
 `run`은 checkout의 루트에서 `sh -c`로 돈다. `timeout`을 넘긴 검사는 그 프로세스 묶음을 통째로 끝내고 실패로 친다. 적지 않으면 10분이다.
+
+단계마다 돌리기에는 오래 걸리는 검사는 `when = "pull_request"`로 둔다. 그 검사는 풀 리퀘스트를 열거나 고치기 전에만 돈다. 풀 리퀘스트
+전에는 모든 검사가 돈다. `[pull_request]` 명령이 없으면 그런 검사는 돌 때가 없으므로, 단계 도구는 그 계약을 받지 않는다.
+
+```toml
+[[checks]]
+name = "e2e"
+run = "npm run test:e2e"
+timeout = "30m"
+when = "pull_request"
+```
 기준 커밋에서 읽으므로, 브랜치에서 고친 `steprail.toml`은 그 변경이 기본 브랜치에 들어간 뒤 그 커밋에서 시작한 브랜치부터 적용된다.
 
 ## 사진 선언하기
@@ -83,6 +94,40 @@ timeout = "10m"
   디렉터리의 `steprail/pictures/<커밋>`에 남겨, 같은 기준 커밋에서는 다시 찍지 않는다.
 - 비교는 이미지의 해시로 한다. 같은 화면을 찍으면 같은 바이트가 나오도록, 시각, 애니메이션, 무작위 값은 고정한다.
 - 사진을 찍지 못해도 단계는 선다. 단계 보고에는 이유만 적고, 명령의 출력은 에이전트에게만 돌려준다.
+
+## 풀 리퀘스트 선언하기
+
+에이전트가 일을 리뷰에 넘길 때 단계 도구가 돌릴 명령을 선언한다. 명령은 그 브랜치의 풀 리퀘스트가 열려 있으면 고치고, 없으면 연다. 그리고
+풀 리퀘스트의 http나 https 주소를 표준 출력의 마지막 줄에 낸다. GitHub에서는 이렇게 쓸 수 있다.
+
+```toml
+[pull_request]
+run = '''
+url=$(gh pr view "$STEPRAIL_ISSUE_BRANCH" --json url,state --jq 'select(.state == "OPEN") | .url' 2>/dev/null)
+if [ -n "$url" ]; then
+  gh pr edit "$url" --title "$STEPRAIL_PULL_REQUEST_TITLE" --body-file "$STEPRAIL_PULL_REQUEST_BODY_FILE" >/dev/null
+  echo "$url"
+else
+  gh pr create --head "$STEPRAIL_ISSUE_BRANCH" --base "$STEPRAIL_BASE_BRANCH" \
+    --title "$STEPRAIL_PULL_REQUEST_TITLE" --body-file "$STEPRAIL_PULL_REQUEST_BODY_FILE"
+fi
+'''
+```
+
+| 변수 | 값 |
+| --- | --- |
+| `STEPRAIL_PULL_REQUEST_TITLE` | 에이전트가 저장소의 규칙대로 쓴 제목 |
+| `STEPRAIL_PULL_REQUEST_BODY_FILE` | 에이전트가 쓴 본문(Markdown)을 담은 파일 |
+| `STEPRAIL_ISSUE_KEY` | 이슈 키, 예컨대 `APP-12` |
+| `STEPRAIL_ISSUE_BRANCH` | 이슈 브랜치 `steprail/<이슈 키>` |
+| `STEPRAIL_BASE_BRANCH` | 원격의 기본 브랜치, 예컨대 `main` |
+
+- 단계 도구는 모든 검사를 돌리고 브랜치를 push한 뒤에 명령을 돌린다. 커밋하지 않은 변경이 있거나, 검사나 push가 실패하면 명령을 돌리지
+  않는다.
+- 명령은 checkout의 루트에서 돌고, forge의 로그인은 세션을 연 사람의 것을 쓴다. 명령이 실패하면 그 출력은 에이전트에게만 돌려준다.
+- 명령이 낸 주소는 이슈에 댓글로 남는다. Multica 워크스페이스에 GitHub App이나 VCS 연결이 있으면, Multica는 브랜치 이름의 이슈 키로 풀
+  리퀘스트를 이슈에 잇는다. 병합되면 이슈를 워크스페이스가 정한 status로 옮긴다.
+- Steprail은 풀 리퀘스트를 병합하지 않고, 이슈의 status도 옮기지 않는다.
 
 ## 플랜과 승인 선언하기
 
@@ -129,7 +174,8 @@ plan = "another_member"
 | 남이 쓴 이슈를 이어받는다 | "APP-12를 이어받아" | `open_issue`: 이슈와 상위 이슈, 끝나지 않은 차단 이슈, 최근 댓글을 읽는다. 그 이슈의 브랜치가 이 checkout이나 원격에 있으면 그것으로, 없으면 새로 만들어 옮긴다. 다른 PC나 Multica 실행이 push한 단계가 있으면 받아서 잇고, 이 checkout의 브랜치와 갈라져 있으면 옮기지 않는다 |
 | 다른 작업을 살핀다 | "진행 중인 다른 작업과 겹치는지 봐 줘" | `list_work_in_flight`: 같은 프로젝트에서 끝나지 않은 다른 이슈의 플랜과 바뀐 경로를 보인다 |
 | 플랜을 올린다 | "이 플랜을 이슈에 올려 줘" | `post_plan`: 플랜을 다음 플랜 리비전으로 올리고, 새로 적은 관계를 차단 관계와 댓글로 남긴다. 승인을 선언한 저장소에서는 이슈를 backlog로 옮긴다 |
-| 단계를 마친다 | "여기까지를 한 단계로 마쳐" | `finish_step`: 검사를 돌리고, 모두 지나면 바뀐 파일을 모두 커밋해 push하고, 이슈에 단계 보고를 남긴다. 승인을 선언한 저장소에서는 최신 플랜 리비전이 승인되기 전에는 커밋하지 않고, 누가 무엇을 해야 하는지 돌려준다 |
+| 단계를 마친다 | "여기까지를 한 단계로 마쳐" | `finish_step`: 단계마다 도는 검사를 돌리고, 모두 지나면 바뀐 파일을 모두 커밋해 push하고, 이슈에 단계 보고를 남긴다. 승인을 선언한 저장소에서는 최신 플랜 리비전이 승인되기 전에는 커밋하지 않고, 누가 무엇을 해야 하는지 돌려준다 |
+| 리뷰에 넘긴다 | "PR 열어 줘" | `open_pull_request`: 모든 검사를 돌리고 push한 뒤, 저장소의 명령으로 풀 리퀘스트를 열거나 고치고 주소를 이슈에 남긴다 |
 | 다음 날 이어서 한다 | 같은 브랜치에서 세션을 연다 | 브랜치 이름으로 이슈에 이어진 채 시작한다 |
 
 - 단계의 제목은 커밋 제목이 된다. 저장소의 커밋 규칙과 훅이 그대로 적용되고, 훅이 거부하면 커밋하지 않는다.
