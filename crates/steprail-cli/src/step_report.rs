@@ -3,9 +3,11 @@ use std::time::Duration;
 
 use crate::checks::Passed;
 use crate::git::{CommitSha, LoggedCommit};
+use crate::pictures::PictureComparison;
 
-/// How many outside commits a step report lists before it only counts the rest.
-const LISTED_OUTSIDE_COMMITS: usize = 20;
+/// How many outside commits, or places pictured the same, a step report lists before it only
+/// counts the rest.
+const LISTED: usize = 20;
 
 /// What the step tools post on the issue once a step is committed, for the people following it.
 pub(crate) struct StepReport<'a> {
@@ -17,6 +19,14 @@ pub(crate) struct StepReport<'a> {
     pub(crate) push: Push,
     /// Commits on the branch since the last step commit that the step tools did not make.
     pub(crate) outside_commits: &'a [LoggedCommit],
+    /// `None` when the repository declares no pictures command.
+    pub(crate) pictures: Option<Pictures<'a>>,
+}
+
+pub(crate) enum Pictures<'a> {
+    Compared(&'a PictureComparison),
+    /// Why there are none, as the report says it.
+    Unpictured(String),
 }
 
 pub(crate) enum Checks<'a> {
@@ -70,20 +80,73 @@ impl fmt::Display for StepReport<'_> {
                 "- 지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 {}개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.",
                 self.outside_commits.len()
             )?;
-            for commit in self.outside_commits.iter().take(LISTED_OUTSIDE_COMMITS) {
+            for commit in self.outside_commits.iter().take(LISTED) {
                 writeln!(f, "  - `{}` {}", commit.sha.short(), commit.subject)?;
             }
             if let Some(rest) = self
                 .outside_commits
                 .len()
-                .checked_sub(LISTED_OUTSIDE_COMMITS)
+                .checked_sub(LISTED)
                 .filter(|rest| *rest > 0)
             {
                 writeln!(f, "  - 그 밖에 {rest}개")?;
             }
         }
-        Ok(())
+        match &self.pictures {
+            None => Ok(()),
+            Some(Pictures::Unpictured(reason)) => writeln!(f, "- 사진: {reason}"),
+            Some(Pictures::Compared(comparison)) => pictures(f, comparison),
+        }
     }
+}
+
+/// The picture comparison: its counts, the pictures that differ side by side, and the places and
+/// states pictured the same.
+fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::Result {
+    let (changed, added, removed) = comparison.counts();
+    writeln!(
+        f,
+        "- 사진: 바뀐 곳 {changed}, 더한 곳 {added}, 뺀 곳 {removed}, 같은 곳 {}",
+        comparison.same.len()
+    )?;
+    if !comparison.differ.is_empty() {
+        writeln!(
+            f,
+            "\n| 곳 | 상태 | 이전 | 이후 |\n| --- | --- | --- | --- |"
+        )?;
+        let image = |alt: &str, file: Option<&str>| {
+            file.map_or_else(|| "없음".to_owned(), |file| format!("![{alt}](./{file})"))
+        };
+        for differs in &comparison.differ {
+            writeln!(
+                f,
+                "| `{}` | `{}` | {} | {} |",
+                differs.place,
+                differs.state,
+                image("이전", differs.base.as_deref()),
+                image("이후", differs.step.as_deref())
+            )?;
+        }
+    }
+    if !comparison.same.is_empty() {
+        let listed: Vec<String> = comparison
+            .same
+            .iter()
+            .take(LISTED)
+            .map(|(place, state)| format!("`{place}`(`{state}`)"))
+            .collect();
+        write!(f, "\n같은 곳: {}", listed.join(", "))?;
+        match comparison
+            .same
+            .len()
+            .checked_sub(LISTED)
+            .filter(|rest| *rest > 0)
+        {
+            Some(rest) => writeln!(f, ", 그 밖에 {rest}곳")?,
+            None => writeln!(f)?,
+        }
+    }
+    Ok(())
 }
 
 /// A duration as people read it in a report: `3초`, `1분 5초`, `1시간 2분`.
@@ -133,6 +196,7 @@ mod tests {
             checks: Checks::Passed(&passed),
             push: Push::Failed,
             outside_commits: &outside,
+            pictures: None,
         };
         assert_eq!(
             report.to_string(),
@@ -161,6 +225,7 @@ mod tests {
                 checks,
                 push: Push::Pushed,
                 outside_commits: &[],
+                pictures: None,
             }
             .to_string()
         };
@@ -176,9 +241,7 @@ mod tests {
     #[test]
     fn many_outside_commits_are_counted_past_the_listed_ones() {
         let sha = CommitSha::from_hex("0123456789abcdef0123456789abcdef01234567");
-        let outside: Vec<LoggedCommit> = (0..LISTED_OUTSIDE_COMMITS + 3)
-            .map(|_| commit("abcdef", "x"))
-            .collect();
+        let outside: Vec<LoggedCommit> = (0..LISTED + 3).map(|_| commit("abcdef", "x")).collect();
         let shown = StepReport {
             title: "t",
             summary: "",
@@ -187,13 +250,43 @@ mod tests {
             checks: Checks::NoContract,
             push: Push::Pushed,
             outside_commits: &outside,
+            pictures: None,
         }
         .to_string();
-        assert_eq!(
-            shown.matches("  - `abcdef` x\n").count(),
-            LISTED_OUTSIDE_COMMITS
-        );
+        assert_eq!(shown.matches("  - `abcdef` x\n").count(), LISTED);
         assert!(shown.ends_with("  - 그 밖에 3개\n"), "{shown}");
+    }
+
+    #[test]
+    fn a_report_lists_the_places_pictured_the_same() {
+        let sha = CommitSha::from_hex("0123456789abcdef0123456789abcdef01234567");
+        let comparison = PictureComparison {
+            differ: vec![crate::pictures::Differs {
+                place: "home".to_owned(),
+                state: "new".to_owned(),
+                base: None,
+                step: Some("step/1.png".to_owned()),
+            }],
+            same: vec![("settings".to_owned(), "empty".to_owned())],
+            files: vec!["step/1.png".to_owned()],
+        };
+        let shown = StepReport {
+            title: "t",
+            summary: "",
+            commit: &sha,
+            branch: "b",
+            checks: Checks::NoContract,
+            push: Push::Pushed,
+            outside_commits: &[],
+            pictures: Some(Pictures::Compared(&comparison)),
+        }
+        .to_string();
+        assert!(
+            shown.ends_with(
+                "- 사진: 바뀐 곳 0, 더한 곳 1, 뺀 곳 0, 같은 곳 1\n\n| 곳 | 상태 | 이전 | 이후 |\n| --- | --- | --- | --- |\n| `home` | `new` | 없음 | ![이후](./step/1.png) |\n\n같은 곳: `settings`(`empty`)\n"
+            ),
+            "{shown}"
+        );
     }
 
     #[test]

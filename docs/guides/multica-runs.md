@@ -48,7 +48,7 @@ multica agent create --name <이름> --runtime-id <런타임 id> --model <모델
 
 ## 저장소 계약
 
-`steprail.toml`은 기준 커밋에서 읽는다. 실행이 고친 계약은 그 실행에 아무것도 넓히지 않는다. 검사를 선언하는 법은
+`steprail.toml`은 기준 커밋에서 읽는다. 실행이 고친 계약은 그 실행에 아무것도 넓히지 않는다. 검사와 사진 명령을 선언하는 법은
 [local-sessions.md](local-sessions.md)에 있다. 실행에는 다음 둘을 더할 수 있다.
 
 ```toml

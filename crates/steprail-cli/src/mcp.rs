@@ -81,7 +81,9 @@ impl Server {
 
     /// Ends a step. Runs the checks the repository declares in `steprail.toml` at the base commit;
     /// when every one passes, commits every change with the issue's trailers through the
-    /// repository's hooks, pushes the branch and posts a step report on the issue. When a check
+    /// repository's hooks, pushes the branch and posts a step report on the issue. When the
+    /// repository declares a pictures command, the report shows the pictures of the base commit and
+    /// the step commit that differ; pictures that cannot be taken leave the step standing. When a check
     /// fails nothing is committed: fix what its output says and call it again. Call it at the end
     /// of each step instead of committing yourself.
     #[tool]

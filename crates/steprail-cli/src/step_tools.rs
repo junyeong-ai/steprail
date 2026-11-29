@@ -2,15 +2,17 @@ use std::fmt::Write as _;
 use std::io;
 use std::num::NonZeroU32;
 
-use steprail_contract::{RepoContract, StepTrailers};
+use steprail_contract::{PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
     ActorType, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId,
 };
+use tempfile::TempDir;
 
 use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
-use crate::step_report::{self, StepReport};
+use crate::pictures::{self, PictureComparison, Side, Unpictured};
+use crate::step_report::{self, Pictures, StepReport};
 
 /// What a local session's branch is named: this prefix and the issue's key. The name is what links
 /// the session to its issue, so the link survives a restart and another machine.
@@ -159,15 +161,13 @@ impl StepTools {
         }
         let linked = self.linked()?;
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
-        let Base {
-            commit: base,
-            contract,
-        } = Base::read(&self.git)?;
+        let base = Base::read(&self.git)?;
         if !self.git.has_changes()? {
             return Err(StepError::NothingChanged);
         }
-        let outside_commits = self.outside_commits(&base, &linked)?;
-        let declared = contract
+        let outside_commits = self.outside_commits(&base.commit, &linked)?;
+        let declared = base
+            .contract
             .as_ref()
             .map_or(&[][..], |contract| &contract.checks);
         let passed = match checks::run(self.git.root(), declared).map_err(StepError::Checks)? {
@@ -188,12 +188,17 @@ impl StepTools {
             .commit_all(&message, &trailers.lines())
             .map_err(StepError::CommitRefused)?;
         let pushed = self.git.push(&branch);
+        let pictured = base
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.evidence.pictures.as_ref())
+            .map(|command| self.picture(&base, command));
         let report = StepReport {
             title,
             summary,
             commit: &commit,
             branch: &branch,
-            checks: match contract {
+            checks: match base.contract {
                 None => step_report::Checks::NoContract,
                 Some(_) => step_report::Checks::Passed(&passed),
             },
@@ -202,13 +207,56 @@ impl StepTools {
                 Err(_) => step_report::Push::Failed,
             },
             outside_commits: &outside_commits,
+            pictures: pictured.as_ref().map(|pictured| match pictured {
+                Ok((_, comparison)) => Pictures::Compared(comparison),
+                Err(unpictured) => Pictures::Unpictured(unpictured.in_korean()),
+            }),
         };
-        let posted = self.multica.comment(
-            &linked.issue.id,
-            linked.reply_to.as_ref(),
-            &report.to_string(),
-        );
-        Ok(tell_finished(&report, &pushed, &posted, &linked.issue.key))
+        let posted = match &pictured {
+            Some(Ok((shown, comparison))) if !comparison.files.is_empty() => {
+                self.multica.comment_attaching(
+                    &linked.issue.id,
+                    linked.reply_to.as_ref(),
+                    &report.to_string(),
+                    shown.path(),
+                    &comparison.files,
+                )
+            }
+            _ => self.multica.comment(
+                &linked.issue.id,
+                linked.reply_to.as_ref(),
+                &report.to_string(),
+            ),
+        };
+        Ok(tell_finished(
+            &report,
+            &pushed,
+            &posted,
+            pictured.as_ref(),
+            &linked.issue.key,
+        ))
+    }
+
+    /// Pictures the base commit and the step commit and compares them. The pictures that differ are
+    /// copied into the returned folder, which lives until the step report that attaches them is
+    /// posted.
+    fn picture(
+        &self,
+        base: &Base,
+        command: &PicturesCommand,
+    ) -> Result<(TempDir, PictureComparison), Unpictured> {
+        let before = pictures::of_base(&self.git, base, command)?;
+        let scratch = tempfile::tempdir().map_err(|error| Unpictured::io(Side::Step, error))?;
+        let after = pictures::take(
+            command,
+            self.git.root(),
+            &scratch.path().join("taken"),
+            Side::Step,
+        )?;
+        let shown = tempfile::tempdir().map_err(|error| Unpictured::io(Side::Step, error))?;
+        let comparison = pictures::compare(&before, &after, shown.path())
+            .map_err(|error| Unpictured::io(Side::Step, error))?;
+        Ok((shown, comparison))
     }
 
     /// The issue the session is linked to: the run's issue in a run, or the issue a local
@@ -281,6 +329,7 @@ fn tell_finished(
     report: &StepReport<'_>,
     pushed: &Result<(), GitError>,
     posted: &Result<(), MulticaError>,
+    pictured: Option<&Result<(TempDir, PictureComparison), Unpictured>>,
     key: &IssueKey,
 ) -> String {
     let mut told = format!("Committed {} on `{}`", report.commit.short(), report.branch);
@@ -306,6 +355,23 @@ fn tell_finished(
         }
         step_report::Checks::Passed(passed) => {
             let _ = write!(told, "\nChecks passed: {}.", checks::list(passed));
+        }
+    }
+    match pictured {
+        None => {}
+        Some(Ok((_, comparison))) => {
+            let (changed, added, removed) = comparison.counts();
+            let _ = write!(
+                told,
+                "\nPictures: {changed} changed, {added} added, {removed} removed, {} the same.",
+                comparison.same.len()
+            );
+        }
+        Some(Err(unpictured)) => {
+            let _ = write!(
+                told,
+                "\nThe step stands without pictures, as its report says: {unpictured}"
+            );
         }
     }
     match posted {
@@ -421,7 +487,10 @@ mod tests {
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 case "$1 $2" in
   "issue get") printf '%s' '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}' ;;
-  "issue comment") cat > "$(dirname "$0")/comment.md" ;;
+  "issue comment")
+    cat > "$(dirname "$0")/comment.md"
+    printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
+    find . -type f | sort > "$(dirname "$0")/comment-files" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
@@ -439,6 +508,11 @@ esac
     /// A checkout on `steprail/APP-12` cloned from a bare remote whose default branch has
     /// `contract` as its `steprail.toml`, and a fake `multica` beside it.
     fn checkout(root: &Path, contract: &str) -> (PathBuf, StepTools) {
+        checkout_with(root, &[("steprail.toml", contract)])
+    }
+
+    /// The same, with `files` in the first commit.
+    fn checkout_with(root: &Path, files: &[(&str, &str)]) -> (PathBuf, StepTools) {
         let remote = root.join("remote.git");
         let work = root.join("work");
         git(
@@ -462,7 +536,9 @@ esac
         ] {
             git(&work, &["config", setting[0], setting[1]]);
         }
-        fs::write(work.join("steprail.toml"), contract).unwrap();
+        for (name, content) in files {
+            fs::write(work.join(name), content).unwrap();
+        }
         git(&work, &["add", "--all"]);
         git(&work, &["commit", "--quiet", "--message", "start"]);
         git(&work, &["push", "--quiet", "origin", "main"]);
@@ -561,5 +637,99 @@ esac
             tools.finish_step("two\nlines", ""),
             Err(StepError::Title)
         ));
+    }
+
+    /// A repository whose pictures command pictures `label.txt` once its setup command has run,
+    /// counting each setup in `count`.
+    fn pictured(root: &Path) -> (PathBuf, StepTools, PathBuf) {
+        let count = root.join("setup-count");
+        let contract = format!(
+            "version = 0\n[[setup]]\nrun = \"printf ready > .ready && echo setup >> '{}'\"\n[evidence.pictures]\nrun = \"sh pictures.sh\"\n",
+            count.display()
+        );
+        let script = r#"test -f .ready || { echo "not set up" >&2; exit 1; }
+printf '\211PNG\r\n\032\n%s' "$(cat label.txt)" > "$STEPRAIL_EVIDENCE_DIR/home.png"
+printf '{"pictures": [{"place": "home", "state": "default", "file": "home.png"}]}' > "$STEPRAIL_EVIDENCE_DIR/pictures.json"
+"#;
+        let (work, tools) = checkout_with(
+            root,
+            &[
+                ("steprail.toml", &contract),
+                ("pictures.sh", script),
+                ("label.txt", "one"),
+                (".gitignore", ".ready\n"),
+            ],
+        );
+        fs::write(work.join(".ready"), "ready").unwrap();
+        (work, tools, count)
+    }
+
+    #[test]
+    fn a_step_shows_the_pictures_that_changed_beside_the_base_commit_s() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools, count) = pictured(root.path());
+        fs::write(work.join("label.txt"), "two").unwrap();
+        let told = tools.finish_step("Relabel", "").unwrap();
+        assert!(
+            told.contains("Pictures: 1 changed, 0 added, 0 removed, 0 the same."),
+            "{told}"
+        );
+
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            report.contains("- 사진: 바뀐 곳 1, 더한 곳 0, 뺀 곳 0, 같은 곳 0\n"),
+            "{report}"
+        );
+        assert!(
+            report
+                .contains("| `home` | `default` | ![이전](./base/1.png) | ![이후](./step/1.png) |"),
+            "{report}"
+        );
+        let args = fs::read_to_string(root.path().join("comment-args")).unwrap();
+        assert!(
+            args.contains("--attachment\nbase/1.png\n--attachment\nstep/1.png\n"),
+            "{args}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("comment-files")).unwrap(),
+            "./base/1.png\n./step/1.png\n"
+        );
+        assert_eq!(
+            git(&work, &["worktree", "list", "--porcelain"])
+                .matches("worktree ")
+                .count(),
+            1
+        );
+
+        fs::write(work.join("notes.txt"), "more").unwrap();
+        tools.finish_step("Add notes", "").unwrap();
+        assert_eq!(
+            fs::read_to_string(&count).unwrap(),
+            "setup\n",
+            "the base commit was pictured twice"
+        );
+    }
+
+    #[test]
+    fn a_step_stands_when_its_pictures_cannot_be_taken() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools, _) = pictured(root.path());
+        fs::remove_file(work.join(".ready")).unwrap();
+        fs::write(work.join("label.txt"), "two").unwrap();
+        let told = tools.finish_step("Relabel", "").unwrap();
+        assert!(told.contains("The step stands without pictures"), "{told}");
+        assert!(told.contains("not set up"), "{told}");
+        assert_eq!(git(&work, &["log", "-1", "--format=%s"]), "Relabel\n");
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            report.contains(
+                "- 사진: 사진 명령이 단계 커밋에서 실패해(종료 코드 1) 사진을 찍지 못했습니다.\n"
+            ),
+            "{report}"
+        );
+        assert!(
+            !report.contains("not set up"),
+            "the output reached the issue: {report}"
+        );
     }
 }

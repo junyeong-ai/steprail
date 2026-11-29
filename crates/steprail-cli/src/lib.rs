@@ -8,6 +8,7 @@ mod git;
 mod hidden;
 mod mcp;
 mod output;
+mod pictures;
 mod setup;
 mod step_report;
 mod step_tools;

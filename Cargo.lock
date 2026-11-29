@@ -818,6 +818,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "steprail-contract",
  "steprail-multica",
  "tempfile",

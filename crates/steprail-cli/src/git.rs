@@ -146,6 +146,27 @@ impl Git {
         text(&args, self.success(&args)?).map(Some)
     }
 
+    /// The repository's common git directory, which every worktree of it shares.
+    pub(crate) fn common_dir(&self) -> Result<PathBuf, GitError> {
+        let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let printed = text(&args, self.success(&args)?)?;
+        Ok(PathBuf::from(printed.trim_end_matches('\n')))
+    }
+
+    /// Checks `commit` out, detached, in a new worktree at `path`.
+    pub(crate) fn add_worktree(&self, path: &Path, commit: &CommitSha) -> Result<(), GitError> {
+        let path = utf8(path)?;
+        self.success(&["worktree", "add", "--quiet", "--detach", path, &commit.0])
+            .map(drop)
+    }
+
+    /// Removes the worktree at `path` with what it holds.
+    pub(crate) fn remove_worktree(&self, path: &Path) -> Result<(), GitError> {
+        let path = utf8(path)?;
+        self.success(&["worktree", "remove", "--force", path])
+            .map(drop)
+    }
+
     /// Whether the working tree differs from HEAD, untracked files included.
     pub(crate) fn has_changes(&self) -> Result<bool, GitError> {
         let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
@@ -291,6 +312,13 @@ fn call(dir: &Path, args: &[&str], input: Option<&str>) -> Result<Output, GitErr
         stdin.write_all(input.as_bytes()).map_err(GitError::Spawn)?;
     }
     child.wait_with_output().map_err(GitError::Spawn)
+}
+
+fn utf8(path: &Path) -> Result<&str, GitError> {
+    path.to_str().ok_or_else(|| GitError::Output {
+        command: "worktree".to_owned(),
+        reason: format!("cannot name {}, which is not UTF-8", path.display()),
+    })
 }
 
 fn failed(args: &[&str], output: &Output) -> GitError {
