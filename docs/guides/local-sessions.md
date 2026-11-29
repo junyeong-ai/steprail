@@ -21,11 +21,13 @@ cargo install --path crates/steprail-cli --locked
 ## 저장소에 등록하기
 
 일할 저장소의 루트에 `.mcp.json`을 두고 커밋한다. 그 저장소에서 세션을 열면 Claude Code가 이 서버를 쓸지 한 번 묻는다.
+`timeout`은 도구 호출 하나를 기다리는 시간(밀리초)이다. 한 번의 호출이 검사를 차례로 모두 돌고, 검사마다 저장소 계약의 한도가 있으니
+Claude Code의 기본값에 맡기지 않고 하루로 둔다. 래퍼도 실행에서 같은 값을 둔다.
 
 ```json
 {
   "mcpServers": {
-    "steprail": { "command": "steprail", "args": ["mcp"] }
+    "steprail": { "command": "steprail", "args": ["mcp"], "timeout": 86400000 }
   }
 }
 ```
@@ -33,7 +35,7 @@ cargo install --path crates/steprail-cli --locked
 저장소가 등록하지 않았으면 자기 기계에서만 등록한다.
 
 ```bash
-claude mcp add steprail -- steprail mcp
+claude mcp add-json steprail '{"command":"steprail","args":["mcp"],"timeout":86400000}'
 ```
 
 단계 도구는 기준 커밋을 HEAD와 `origin/HEAD`의 merge-base로 정한다. clone한 저장소에는 `origin/HEAD`가 있다. 없으면

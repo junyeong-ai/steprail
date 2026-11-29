@@ -18,7 +18,7 @@ use serde_json::Value as Json;
 use steprail_multica::{Multica, RunContext, RunIssue};
 use toml::Value as Toml;
 
-use super::{AGENT_CLI_SETTINGS, AgentCliSetting, Prepared, Refusal};
+use super::{AGENT_CLI_SETTINGS, AgentCliSetting, Prepared, Refusal, STEP_TOOLS_TIMEOUT};
 use crate::hidden;
 
 /// The agent CLI, found on the daemon's `PATH`. The wrapper's own name differs, so it never finds
@@ -327,6 +327,10 @@ fn overrides(
                     Toml::from("approve"),
                 ),
                 (
+                    "tool_timeout_sec".to_owned(),
+                    Toml::from(STEP_TOOLS_TIMEOUT.as_secs_f64()),
+                ),
+                (
                     "env_vars".to_owned(),
                     strings(&mut variables.iter().map(String::as_str)),
                 ),
@@ -613,6 +617,7 @@ mod tests {
             server["default_tools_approval_mode"].as_str(),
             Some("approve")
         );
+        assert_eq!(server["tool_timeout_sec"].as_float(), Some(86_400.0));
         assert_eq!(
             server["env_vars"],
             Toml::Array(vec![Toml::from("MULTICA_TASK_ID"), Toml::from("PATH")])

@@ -9,7 +9,7 @@ use std::process::{Command, ExitCode};
 use serde_json::{Map, Value, json};
 use steprail_multica::{Multica, RunContext, RunIssue};
 
-use super::{AGENT_CLI_SETTINGS, AgentCliSetting, Prepared, Refusal};
+use super::{AGENT_CLI_SETTINGS, AgentCliSetting, Prepared, Refusal, STEP_TOOLS_TIMEOUT};
 use crate::hidden;
 
 /// The agent CLI, found on the daemon's `PATH`. The wrapper's own name differs, so it never finds
@@ -334,7 +334,11 @@ fn command(
     if prepared.checkout.is_some() {
         servers.insert(
             STEP_TOOLS_SERVER.to_owned(),
-            json!({"command": super::utf8("the step tools", step_tools)?, "args": ["mcp"]}),
+            json!({
+                "command": super::utf8("the step tools", step_tools)?,
+                "args": ["mcp"],
+                "timeout": STEP_TOOLS_TIMEOUT.as_secs() * 1000,
+            }),
         );
     }
     let settings = settings(prepared, incoming)?;
@@ -623,7 +627,11 @@ esac
             mcp,
             json!({"mcpServers": {
                 "docs": {"command": "docs-mcp"},
-                "steprail": {"command": "/opt/steprail/bin/steprail", "args": ["mcp"]},
+                "steprail": {
+                    "command": "/opt/steprail/bin/steprail",
+                    "args": ["mcp"],
+                    "timeout": 86_400_000,
+                },
             }})
         );
         assert_eq!(&given[6..8], ["-p", "--output-format"]);

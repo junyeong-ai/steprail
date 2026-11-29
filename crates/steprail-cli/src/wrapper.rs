@@ -10,6 +10,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use steprail_contract::Writable;
 use steprail_multica::{IssueId, Multica, MulticaError, ProjectResource, Repository, RunIssue};
@@ -22,6 +23,11 @@ use crate::timeout::Failed;
 
 /// The binary beside the wrapper that serves the step tools.
 const STEP_TOOLS: &str = "steprail";
+
+/// How long an agent CLI waits for one call to the step tools. A call runs a step's checks one after
+/// another, each bounded by the timeout the repository contract gives it, so the agent CLI waits a
+/// day rather than at a default of its own that knows nothing of those timeouts.
+pub(crate) const STEP_TOOLS_TIMEOUT: Duration = Duration::from_hours(24);
 
 /// What an agent CLI's next session in a checkout reads to run commands outside its sandbox, as
 /// paths from the checkout's root: Claude Code's project settings, whose hooks run there, and
