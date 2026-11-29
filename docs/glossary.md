@@ -56,7 +56,8 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 사진 | picture | `Picture` | One image of one place in one state, as the repository's evidence command lists it. | screenshot |
 | 사진 목록 | picture manifest | `PictureManifest` | The list an evidence command writes beside its images. A public contract. | |
 | 사진 비교 | picture comparison | `PictureComparison` | Each place and state pictured at the base commit and at a step commit, side by side, marked same, changed, added or removed by the pictures' hashes. | |
-| 겹침 | overlap | `Overlap` | Another unfinished issue's branch in the same repository that changes some of the same paths. A fact, not a prediction of a conflict. | |
+| 진행 중인 작업 | work in flight | `in_flight` | The unfinished issues of the same Multica project, each with its assignee, status, priority, blockers, latest plan revision and overlaps. The step tools gather it when asked; who works on what is Multica's assignment, not a claim Steprail keeps. | |
+| 겹침 | overlap | `Overlap` | A path that this issue's branch and another unfinished issue's branch `steprail/<issue key>` have both changed since their base commits. A fact, not a prediction of a conflict; it refuses nothing. | |
 | 풀 리퀘스트 | pull request | `PullRequest`, `[pull_request]` | The review request the step tools open or update when a run ends, by the command the repository contract declares. Steprail never merges it. | pr |
 | 플랜 리비전 | plan revision | `PlanRevision` | One version of the plan a run follows, kept on its issue. A newer one replaces it. | |
 | 승인 | approval | `approval` | A member's change of an issue's status, read from the timeline, made after the plan revision it approves. Nothing an agent can write counts as one. | |
