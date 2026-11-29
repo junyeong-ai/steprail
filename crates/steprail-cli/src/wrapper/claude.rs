@@ -244,28 +244,36 @@ fn unreadable(flag: &'static str, reason: String) -> Refusal {
 
 /// The settings that put the session's commands in Claude Code's sandbox. Commands write only in
 /// the start folder, the workdir, the temporary folder and the writable paths, never in a git
-/// directory, a hidden identity or the checkout's own Claude settings, and cannot be retried
-/// outside the sandbox. They read none of the hidden identities. The file tools write only in the
-/// start folder and the workdir, and not in a git directory or the Claude settings, whose hooks run
-/// outside the sandbox in the next session. Commands may reach services on localhost, such as the
-/// daemon `multica repo checkout` asks or a test database. A machine where the sandbox cannot start
-/// runs no session.
+/// directory (the checkout's own, wherever it is, and any named `.git`), a hidden identity or the
+/// checkout's own Claude settings, and cannot be retried outside the sandbox. They read none of the
+/// hidden identities. The file tools write only in the start folder and the workdir, and not in a
+/// git directory or the Claude settings, whose hooks run outside the sandbox in the next session.
+/// Commands may reach services on localhost, such as the daemon `multica repo checkout` asks or a
+/// test database. A machine where the sandbox cannot start runs no session.
 fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
     let start = utf8("the start folder", prepared.start())?;
     let claude_settings = [
         format!("{start}/.claude/settings.json"),
         format!("{start}/.claude/settings.local.json"),
     ];
+    let git_dirs = prepared
+        .checkout
+        .iter()
+        .flat_map(|checkout| &checkout.git_dirs)
+        .map(|dir| utf8("the checkout's git directory", dir).map(str::to_owned))
+        .collect::<Result<Vec<String>, Refusal>>()?;
     let hidden = || hidden::DIRECTORIES.iter().chain(hidden::FILES).copied();
     let deny_write: Vec<String> = ["**/.git"]
         .into_iter()
         .chain(hidden())
         .map(str::to_owned)
         .chain(claude_settings.iter().cloned())
+        .chain(git_dirs.iter().cloned())
         .collect();
     let mut deny: Vec<Value> = ["Edit(**/.git/**)".to_owned()]
         .into_iter()
         .chain(claude_settings.iter().map(|path| format!("Edit(/{path})")))
+        .chain(git_dirs.iter().map(|dir| format!("Edit(/{dir}/**)")))
         .chain(
             hidden::DIRECTORIES
                 .iter()
@@ -597,6 +605,7 @@ esac
         }
         let start = prepared.start().to_str().unwrap();
         assert!(deny_write.contains(&json!(format!("{start}/.claude/settings.json"))));
+        assert!(deny_write.contains(&json!(format!("{start}/.git"))));
         let deny = settings["permissions"]["deny"].as_array().unwrap();
         for rule in ["Edit(**/.git/**)", "Read(~/.multica/**)", "Skill(pdf)"] {
             assert!(deny.contains(&json!(rule)), "{rule} is not denied");
@@ -604,6 +613,7 @@ esac
         assert!(deny.contains(&json!(format!(
             "Edit(/{start}/.claude/settings.local.json)"
         ))));
+        assert!(deny.contains(&json!(format!("Edit(/{start}/.git/**)"))));
         let mcp: Value =
             serde_json::from_str(given[5].strip_prefix("--mcp-config=").unwrap()).unwrap();
         assert_eq!(

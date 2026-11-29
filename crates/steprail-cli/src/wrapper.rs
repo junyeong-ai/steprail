@@ -35,6 +35,9 @@ pub(crate) struct Prepared {
 #[derive(Debug)]
 pub(crate) struct Checkout {
     pub(crate) root: PathBuf,
+    /// Where git keeps the checkout's history, which the agent must not write. For the worktree
+    /// `multica repo checkout` makes by default, it is outside the checkout, in the daemon's cache.
+    pub(crate) git_dirs: Vec<PathBuf>,
     pub(crate) base: Base,
 }
 
@@ -158,6 +161,7 @@ pub(crate) fn prepare(
         workdir,
         checkout: Some(Checkout {
             root: git.root().to_owned(),
+            git_dirs: git.git_dirs()?,
             base,
         }),
     })

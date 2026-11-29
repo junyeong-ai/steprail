@@ -82,6 +82,22 @@ impl Git {
         &self.root
     }
 
+    /// Where git keeps the checkout's history and state: its git directory and, for a worktree,
+    /// the repository's common directory. Neither needs to be inside the checkout; a worktree's
+    /// `.git` is a file naming a directory elsewhere.
+    pub(crate) fn git_dirs(&self) -> Result<Vec<PathBuf>, GitError> {
+        let args = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ];
+        let listed = text(&args, self.success(&args)?)?;
+        let mut dirs: Vec<PathBuf> = listed.lines().map(PathBuf::from).collect();
+        dirs.dedup();
+        Ok(dirs)
+    }
+
     /// The branch HEAD is on, or `None` when HEAD is detached.
     pub(crate) fn current_branch(&self) -> Result<Option<String>, GitError> {
         let args = ["symbolic-ref", "--quiet", "--short", "HEAD"];
@@ -309,6 +325,52 @@ fn sha(args: &[&str], output: Output) -> Result<CommitSha, GitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
+    #[test]
+    fn a_worktree_names_its_own_git_directory_and_the_common_one() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("main");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "--quiet", "--initial-branch=main"]);
+        git(
+            &main,
+            &[
+                "-c",
+                "user.name=Someone",
+                "-c",
+                "user.email=someone@example.com",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message",
+                "start",
+            ],
+        );
+        let common = main.join(".git").canonicalize().unwrap();
+        assert_eq!(
+            Git::discover(&main).unwrap().git_dirs().unwrap(),
+            std::slice::from_ref(&common)
+        );
+
+        git(
+            &main,
+            &["worktree", "add", "--quiet", "-b", "work", "../work"],
+        );
+        let dirs = Git::discover(&root.path().join("work"))
+            .unwrap()
+            .git_dirs()
+            .unwrap();
+        assert_eq!(dirs, [common.join("worktrees/work"), common]);
+    }
 
     #[test]
     fn a_folder_outside_any_repository_is_refused() {
