@@ -291,3 +291,17 @@ Multica에는 같은 사람으로 로그인했다.
 | 고정한 ref | 코드 | 프로젝트의 저장소 자원이 고정하는 ref는 git이 푸는 무엇이든 된다(`repo checkout --ref`: branch, tag, or commit). 서버와 데몬은 셋을 가르지 않는다 |
 
 확인하지 않은 것: 이 모두를 실행으로 보지 않았다. 6번 마일스톤이 끝날 때 팀이 운영하는 배포와 GitHub 저장소에서 확인한다.
+
+## 11. 예산
+
+2026-11-29 Multica 저장소의 커밋 `ad746a6`(코드)과 이 기계의 Claude Code, codex-cli 0.172.0(도움말과 기능 목록)에서 확인했다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| Multica의 사용량 | 코드 | 데몬이 실행마다 토큰 수를 보고하고 서버가 `task_usage`에 남긴다. `multica issue usage <이슈>`와 `multica runtime usage <런타임>`이 합계를 보인다. 비용(`cost_usd_ticks`)은 제공자가 직접 알려 줄 때만 남는다. 코드의 주석은 그런 예로 xAI를 든다. 알려 주지 않은 실행은 `uncosted`로 센다 |
+| Multica의 한도 | 코드 | 실행의 시간 한도(`TimeoutMs`)와 autopilot 실행 수의 쿼터가 있다. 비용이나 토큰의 한도는 찾지 못했다 |
+| Claude Code의 한도 | 도움말 | `--max-budget-usd <amount>`: "Maximum dollar amount to spend on API calls (only works with --print)". 데몬은 `-p`로 띄운다 |
+| Codex의 한도 | 기능 목록 | `codex features list`에서 `rollout_budget`과 `token_budget`은 "under development"이고 꺼져 있다 |
+
+확인하지 않은 것: `--max-budget-usd`가 구독 로그인에서 어떻게 세는지, 한도에 닿은 실행이 Multica에 어떻게 끝나는지.
+

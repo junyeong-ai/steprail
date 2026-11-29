@@ -102,6 +102,19 @@ path = "~/.npm"
 - 차단 이슈가 모두 끝나면 Multica가 이슈의 담당을 깨운다. 담당이 에이전트면 다음 실행이 이슈의 브랜치에서 일을 잇는다. 이슈가 backlog에
   있으면 깨우지 않으므로, 승인을 기다리는 이슈는 승인된 뒤에 이어진다.
 
+## 실행의 한도
+
+Steprail은 예산을 두지 않는다([결정 기록](../decisions/steprail-builds-no-budget-and-run-limits-stay-with-the-agent-cli-as-the-multica-agent-sets-them.md)).
+
+- Claude 실행의 비용 한도는 에이전트의 인자로 건다. 래퍼가 그 인자를 Claude Code에 넘긴다.
+
+  ```bash
+  multica agent update <에이전트> --custom-args '["--max-budget-usd", "5"]'
+  ```
+
+- Codex 실행에는 지금 걸 수 있는 비용 한도가 없다.
+- 이슈에서 쓴 토큰은 `multica issue usage <이슈>`로 본다.
+
 ## 샌드박스가 막는 것
 
 - 에이전트의 셸 명령은 작업 폴더, 임시 폴더, 쓰기 경로에만 쓴다. git 디렉터리와 checkout의 `.claude/settings.json`,
