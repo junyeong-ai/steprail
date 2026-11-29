@@ -49,11 +49,8 @@
 
 ### 7. Codex 래퍼
 
-`steprail-codex`를 만든다. 설정 수단은 `-c sandbox_mode="workspace-write"`, `-c approval_policy="never"`, 샌드박스의 네트워크, 가려 둔
-신원을 막는 권한 프로필, 도구 승인을 `approve`로 둔 `mcp_servers.steprail`이다.
-
-- 실제 Multica에서 먼저 확인할 것: 개념 증명의 에이전트가 보고한 Codex 실행 방식([premises.md](../premises.md)의 5절)과, 그 위에서 래퍼의 설정이
-  적용되는지.
+`steprail-codex`를 만든다. Codex를 자식으로 띄워 데몬의 요청을 중계하고, 스레드를 checkout의 루트에서 연다. 샌드박스는 권한 프로필로 건다.
+설계는 [codex-wrapper.md](codex-wrapper.md)다.
 
 ### 9. 예산
 

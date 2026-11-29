@@ -149,9 +149,32 @@ Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permission
 | MCP 서버 | Codex가 띄운 MCP 서버는 샌드박스 밖에서 돌아 커밋과 push를 했다. `-c mcp_servers.<이름>.default_tools_approval_mode="approve"`가 없으면 도구 호출마다 승인을 요구했고, 답할 사람이 없는 `exec`에서는 모두 막혔다 |
 | 저장소의 Claude Code 거부 규칙 | Codex에는 적용되지 않았다 |
 
-확인하지 않은 것: Multica가 Codex를 돌리는 방식. 개념 증명의 에이전트가 보고한 바로는, Multica는 Codex를 `app-server`로 돌리며 sandbox와
-approval 인자를 주지 않고, 실행마다 쓰는 `CODEX_HOME/config.toml`의 관리 블록이 macOS에서 `danger-full-access`다. 또 데몬은
-`approval_policy`가 `never`가 아니면 권한 상승 요청을 스스로 승인한다고 했다.
+2026-11-29, 같은 버전으로 다시 확인했다. `codex sandbox`(모델 없이 seatbelt 안에서 명령을 돈다), `codex debug prompt-input`(모델이 볼
+입력을 그린다), 그리고 `codex exec` 두 번이다. `exec`는 데몬처럼 `config.toml`의 첫머리에 `sandbox_mode = "danger-full-access"`를 둔
+`CODEX_HOME`에서도 돌렸다.
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| 권한 프로필 | `-c default_permissions="steprail"`, `-c permissions.steprail.extends=":workspace"`, `-c permissions.steprail.filesystem={<경로>="none"}`에서 그 경로를 읽는 것이 거부됐다. 작업 폴더 쓰기는 됐다. `"deny"`도 같았다 |
+| 프로필과 `sandbox_workspace_write` | 프로필을 쓰면 `sandbox_workspace_write`의 `network_access`와 `writable_roots`가 적용되지 않았다. 네트워크는 `permissions.<이름>.network={enabled=true}`로, 쓰기 경로는 `filesystem`의 `"write"`로 열렸다 |
+| 프로필과 `.git` | `sandbox_mode = "workspace-write"`만 쓰면 작업 폴더의 `.git`에 쓰는 것이 거부됐다. 프로필을 쓰면 쓰였다. `filesystem`에 그 절대 경로를 `"read"`로 두자 거부됐다. 그 안의 다른 저장소의 `.git`은 쓰였다. glob은 `deny`만 받고, `:cwd/.git`은 막지 못했다 |
+| 네트워크 | `network_access`나 프로필의 `network`를 켜면 샌드박스 안에서 이름 풀이와 localhost 연결이 됐고, 끄면 둘 다 실패했다. Multica가 macOS에서 `danger-full-access`를 고르는 이유인 "seatbelt가 `network_access`를 무시해 DNS가 막힌다"(openai/codex#10390)는 이 버전에서 재현되지 않았다 |
+| 셸의 환경 변수 | `-c shell_environment_policy.exclude=["AWS_ACCESS_KEY_ID"]`에서 그 변수는 명령 안에서 비었다 |
+| 데몬의 설정보다 앞서는 것 | 위의 `-c`를 모두 준 `exec`는 데몬 모양의 `config.toml` 위에서도 `danger-full-access`가 아니라 그 프로필로 돌았다 |
+| MCP 서버의 환경 | Codex는 stdio MCP 서버에 `PATH`, `HOME`, `LANG`, `TMPDIR`, 인증서 변수 같은 16개만 넘겼다. `MULTICA_*`는 넘기지 않았고, `mcp_servers.<이름>.env_vars=[…]`에 적은 이름은 넘겼다 |
+| `AGENTS.md`를 읽는 범위 | 저장소 루트에서 시작하면 저장소의 `AGENTS.md`만 실렸다. 그 위 폴더에 표지 파일을 두고 `-c project_root_markers=["<표지>"]`를 주자 그 폴더의 `AGENTS.md`도 함께 실렸다 |
+| 프로젝트의 `.codex/config.toml` | 저장소의 `.codex/config.toml`에 둔 `developer_instructions`는, 그 경로를 신뢰한다고 `-c projects.…trust_level`로 적어도 모델 입력에 나타나지 않았다. 이 파일을 Codex가 언제 읽는지는 정하지 못했다 |
+
+Multica가 Codex를 돌리는 방식은 2026-11-29 Multica 저장소의 커밋 `ad746a6`에서 읽었다(코드).
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| 명령과 인자 | 데몬은 런타임 프로필의 명령을 `<고정 인자> app-server --listen stdio:// <MULTICA_CODEX_ARGS> <에이전트의 custom_args>`로 띄운다. 서비스 등급이 priority면 `--enable fast_mode`를 더한다(`pkg/agent/codex.go`의 `buildCodexArgs`). `-c`는 뒤의 것이 이긴다고 데몬의 주석이 적는다 |
+| 실행마다 쓰는 `CODEX_HOME` | 데몬은 실행마다 `CODEX_HOME`을 따로 두고 `~/.codex`의 `config.toml`을 복사한다. 첫머리에 `sandbox_mode`의 관리 블록을 둔다. macOS에서는 버전과 관계없이 `danger-full-access`이고, Linux에서는 일부러 `danger-full-access`다(`execenv/codex_sandbox.go`). `auth.json`은 `~/.codex`의 것을 가리키는 링크다 |
+| 스레드의 `cwd` | `thread/start`와 `thread/resume`은 `cwd`로 실행의 작업 폴더(`env.WorkDir`)를 보내고, `approvalPolicy`와 `sandbox`는 비워 둔다 |
+| 실행의 안내 | 데몬은 Codex 실행의 안내를 `{작업 폴더}/AGENTS.md`에 쓴다(`execenv/runtime_config.go`) |
+| 승인 요청 | 데몬은 명령, 파일 변경, MCP elicitation 요청을 모두 받아들이고, `item/permissions/requestApproval`에는 요청한 `network`와 `fileSystem`을 그 턴 동안 준다(`pkg/agent/codex.go`). 그래서 `approval_policy = "never"`가 아니면 에이전트가 샌드박스를 넓혀 달라고 청해 받을 수 있다 |
+| 버전 확인 | 런타임 프로필을 등록할 때 `<명령> --version`을 10초 안에 돌리고, 첫 `x.y.z`를 읽는다. 실행 중 턴이 시간을 넘기면 실행의 환경 변수를 둔 채 `--version`을 다시 돌린다. 모델 목록은 `debug models`로 읽는다 |
 
 ## 6. 로컬 세션의 단계 도구
 
