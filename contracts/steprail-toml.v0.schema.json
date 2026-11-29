@@ -23,10 +23,46 @@
       ],
       "type": "object"
     },
+    "Evidence": {
+      "additionalProperties": false,
+      "description": "The repository's evidence commands.",
+      "properties": {
+        "pictures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PicturesCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Takes pictures of a commit. Without it, step reports carry no pictures."
+        }
+      },
+      "type": "object"
+    },
     "Name": {
       "description": "Lowercase letters and digits joined by single hyphens.",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
       "type": "string"
+    },
+    "PicturesCommand": {
+      "additionalProperties": false,
+      "description": "The command that takes pictures of the commit checked out where it runs. It writes PNG, JPEG or\nWebP images and the picture manifest `pictures.json` into the directory\n`$STEPRAIL_EVIDENCE_DIR` names. The step tools run it outside any sandbox: at the checkout's root\nfor each step commit, and in a temporary worktree of the base commit after its setup commands.\nA failure is shown on the step report and never fails the step.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
     },
     "Run": {
       "description": "A command line, run with `sh -c` at the checkout's root.",
@@ -96,6 +132,10 @@
         "$ref": "#/$defs/Check"
       },
       "type": "array"
+    },
+    "evidence": {
+      "$ref": "#/$defs/Evidence",
+      "description": "Commands that record what a commit looks like for people to see."
     },
     "setup": {
       "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",

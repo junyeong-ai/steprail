@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use steprail_contract::{RepoContract, StepTrailers};
+use steprail_contract::{PictureManifest, RepoContract, StepTrailers};
 
 const DIR: &str = "contracts";
 
@@ -27,6 +27,13 @@ fn contracts() -> Vec<Contract> {
                 StepTrailers::VERSION
             ),
             render: || pretty(serde_json::to_value(StepTrailers::schema())),
+        },
+        Contract {
+            path: format!(
+                "{DIR}/steprail-pictures.v{}.schema.json",
+                PictureManifest::VERSION
+            ),
+            render: || pretty(serde_json::to_value(PictureManifest::schema())),
         },
     ]
 }

@@ -26,6 +26,32 @@ pub struct RepoContract {
     /// before they commit a step, outside any sandbox, and commit only when every one exits zero.
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Commands that record what a commit looks like for people to see.
+    #[serde(default)]
+    pub evidence: Evidence,
+}
+
+/// The repository's evidence commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    /// Takes pictures of a commit. Without it, step reports carry no pictures.
+    pub pictures: Option<PicturesCommand>,
+}
+
+/// The command that takes pictures of the commit checked out where it runs. It writes PNG, JPEG or
+/// WebP images and the picture manifest `pictures.json` into the directory
+/// `$STEPRAIL_EVIDENCE_DIR` names. The step tools run it outside any sandbox: at the checkout's root
+/// for each step commit, and in a temporary worktree of the base commit after its setup commands.
+/// A failure is shown on the step report and never fails the step.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PicturesCommand {
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
 }
 
 /// A check.

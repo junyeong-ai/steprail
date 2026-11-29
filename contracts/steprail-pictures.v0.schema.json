@@ -1,0 +1,48 @@
+{
+  "$defs": {
+    "Picture": {
+      "additionalProperties": false,
+      "description": "One image of one place in one state.",
+      "properties": {
+        "file": {
+          "description": "The image, a PNG, JPEG or WebP file, as a relative path inside the evidence directory.",
+          "type": "string"
+        },
+        "place": {
+          "description": "Which place in the product, as the repository names it, such as `settings/members`: letters,\ndigits, and `-`, `_`, `.` or `/` between them.",
+          "pattern": "^[A-Za-z0-9]+([-_./][A-Za-z0-9]+)*$",
+          "type": "string"
+        },
+        "state": {
+          "description": "Which state of that place, such as `empty` or `with-error`, named as a place is.",
+          "pattern": "^[A-Za-z0-9]+([-_./][A-Za-z0-9]+)*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "place",
+        "state",
+        "file"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a pictures command took, written as `pictures.json` beside the images.",
+  "properties": {
+    "pictures": {
+      "description": "One entry per image, at most 100.",
+      "items": {
+        "$ref": "#/$defs/Picture"
+      },
+      "maxItems": 100,
+      "type": "array"
+    }
+  },
+  "required": [
+    "pictures"
+  ],
+  "title": "pictures.json",
+  "type": "object"
+}
