@@ -18,6 +18,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 에이전트 | agent | `agent` | A Multica agent: what an issue is assigned to, with the runtime it runs on. Not the agent CLI. | |
 | 에이전트 CLI | agent CLI | `AgentCli` | The coding agent command line a run starts: Claude Code or Codex, as the runtime profile's protocol family (`claude`, `codex`) names it. | |
 | 데몬 | daemon | `daemon` | The Multica process on a machine that takes runs for the runtimes there and starts their commands. | worker |
+| 데몬 소유자 | daemon owner | `owner` | The person whose machine and Multica sign-in a daemon runs on, and who owns the runtimes it registers. A run there uses that machine, its agent CLI subscriptions and its forge credentials. | |
 | 런타임 프로필 | runtime profile | `runtime_profile` | Multica's registration of a command that daemons start for agents, in one protocol family. Steprail's wrappers are registered as custom runtime profiles. | |
 | 실행 | run | `run`, `Run` | One execution of an agent on an issue. Multica calls it a task (`MULTICA_TASK_ID`); here it is a run, because "task" reads as the work itself, which is the issue. | task |
 | 작업 폴더 | workdir | `workdir` | The folder a daemon prepares for a run: the agent CLI starts there and the repository is checked out inside it. Later runs on the same issue reuse it. | |
