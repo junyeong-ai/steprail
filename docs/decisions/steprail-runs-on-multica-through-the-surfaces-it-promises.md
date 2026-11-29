@@ -44,7 +44,9 @@ created: 2026-11-29
 > 이건 우리가 다룰 영역은 아니고 멀티카에서 해야할 영역인거 같은데, 우리는 우리 도구에 집중하는 방향으로 검토해줘
 
 이어서 세션은 이 기계에 Multica를 띄워 개념 증명을 했다. 이슈를 에이전트에게 맡기면 실행이 돌고 댓글이 남았다. 에이전트가 사람의 승인을
-스스로 남길 수 있는지도 확인했고, 그 결과로 승인 방식을 따로 정했다. 래퍼 위의 샌드박스, 샌드박스 밖의 커밋과 push, 이슈 게시, 플러그인
+스스로 남길 수 있는지도 확인했고, 그 결과로 승인 방식을
+[a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md)에서
+따로 정했다. 래퍼 위의 샌드박스, 샌드박스 밖의 커밋과 push, 이슈 게시, 플러그인
 패널은 구현하면서 실제 Multica에서 확인한다.
 
 ## Decision
