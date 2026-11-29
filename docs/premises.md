@@ -40,7 +40,16 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 | 개인 토큰으로 한 쓰기 | 실행, 코드 | 실행: 개념 증명의 프로필에서 `~/.multica/profiles/<프로필>/config.json`에 소유자의 `mul_` 토큰이 있었다. 코드: `mul_` 토큰에는 `X-Agent-ID`가 없으므로 `resolveActor`가 `member`를 돌려준다 |
 | 타임라인의 행위자 | 코드 | `multica issue timeline <이슈> --action status_changed --output json`은 활동마다 `actor_type`(`member`, `agent`, `system`), `actor_id`, `created_at`, `details`의 `from`과 `to`를 낸다(`cmd_issue_timeline.go`) |
 
+| 실행이 status를 바꿀 수 있는가 | 코드 | 있다. 실행 토큰으로 `multica issue status <이슈> <키>`나 `multica issue update --status`를 부를 수 있다. 이슈의 status를 바꾸는 데에는 역할 검사가 없다(`UpdateIssue`). 워크플로는 어느 status로 옮길지만 제한한다 |
+| 클라우드 노드 토큰 | 코드 | `resolveActor`는 `X-Actor-Source`가 `task_token`일 때만 `agent`를 돌려준다. 그래서 클라우드 노드의 `mcn_` 토큰(`cloud_pat`)으로 한 쓰기도 `member`로 기록된다 |
+| 타임라인의 모양 | 코드 | `GET /api/issues/{id}/timeline`은 쪽을 나누지 않고 전부를 오래된 것부터 준다. 종류마다 최신 2000건까지만 남기고, 잘랐다는 표시는 `X-Timeline-Truncated` 헤더뿐이다. CLI는 그것을 stderr에 경고로 찍는다. 정렬은 `created_at`(초 단위 RFC3339)과 UUIDv7 `id` 순이다. `details`의 `from`과 `to`는 status의 키다 |
+| 자동화와 status | 코드 | PR 병합이 바꾼 status는 `system`과 빈 `actor_id`로 남는다. 백그라운드의 status 되돌리기는 활동을 남기지 않는다 |
+| status 변경이 실행을 시작하는가 | 코드 | 담당 에이전트가 있으면, `backlog`에서 끝나지 않은 status로 옮길 때 실행이 시작된다(`WillEnqueueRun`). 다른 status 사이의 변경은 시작하지 않는다. member의 댓글은 status와 상관없이 담당 에이전트를 깨운다 |
+| 댓글 고치기 | 코드 | 작성자나 admin만 고친다. 작성자는 `author_type`과 id로 비교하므로, 같은 에이전트의 다른 실행도 그 에이전트의 댓글을 고칠 수 있다. 고치면 `content`를 덮어쓰고 `revision`을 올린다. 이전 내용은 남지 않는다 |
+| 이슈의 metadata와 속성 | 코드 | metadata(키 50개, 8KB)와 사용자 정의 속성의 값은 member도 실행 토큰도 쓸 수 있다. 속성의 정의는 사람인 owner와 admin만 만든다 |
+
 확인하지 않은 것: 실행 토큰으로 바꾼 status가 타임라인에 `agent`로 남는 것과, `multica issue timeline`의 실제 출력. 둘 다 코드로만 읽었다.
+위의 코드는 2026-11-29 Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 
 ## 3. 플러그인
 
@@ -51,8 +60,12 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 | 매니페스트 | 코드 | `multica.plugin.json`에 scope, `issue_panel` 화면(JS 진입점 하나), 훅을 적는다. 훅의 trigger는 `ui`, `manual`, `agent`, `event`, `schedule`이고, https로 보내며 `net:` scope가 필요하다. 훅 요청에는 `X-Multica-Signature: v1=<HMAC>`이 붙는다 |
 | 패널의 격리 | 코드 | 패널은 sandbox iframe에서 돈다. CSP의 `img-src`는 `data:`와 `blob:`만 허용하고, `connect-src`는 `net:` scope의 호스트를 허용한다 |
 | 플러그인 저장소의 범위 | 코드 | 설치 단위, 그리고 워크스페이스나 사용자 단위다. 이슈 단위는 없다 |
+| 패널이 부를 수 있는 것 | 코드 | 브리지는 `/context`, `/issues/{id}`, `/issues/{id}/comments`, `/storage/...`, `/hooks/{key}`만 허용한다(`surface-bridge.ts`의 `ALLOWED_PATHS`). 타임라인과 첨부의 바이트를 주는 길은 없다. 패널이 읽는 댓글에는 첨부, `revision`, `updated_at`이 없다 |
+| 플러그인의 설치 | 코드 | 매니페스트를 루트나 한 단계 아래 폴더에 둔 zip이다(2MiB까지, 파일마다 1MiB). 진입점은 클래식 스크립트 하나다. 사람인 owner나 admin이 설정 화면에서 올린다. 올리는 CLI 명령은 없다 |
+| 댓글의 HTML 주석 | 코드 | 서버는 댓글을 그대로 저장한다. 웹은 sanitize 스키마에서 주석을 허용하지 않아 `<!-- -->`를 보이지 않는다. Multica 자신도 댓글에 `<!-- multica:channel-media:<id> -->` 표지를 둔다. 사람이 웹 편집기로 고친 댓글에 주석이 남는지는 확인하지 않았다 |
 
-확인하지 않은 것: 패널이 `blob:`으로 이미지를 보일 수 있는지, 패널이 플랜의 차이와 사진을 보일 수 있는지.
+확인하지 않은 것: 패널이 플랜의 차이를 보일 수 있는지. 사진은 패널이 첨부의 바이트를 받을 길이 없어, `net:`으로 선언한 바깥 호스트가 주지
+않는 한 보일 수 없다(코드).
 
 ## 4. 저장소의 하네스가 실리는 범위
 
