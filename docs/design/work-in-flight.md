@@ -1,10 +1,10 @@
 # 진행 중인 작업
 
-상태: 설계, 2026-11-29. 구현 계획의 8번 마일스톤이다. 근거는
+상태: 구현, 2026-11-29. 8번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)다.
 기대는 Multica의 동작은 [premises.md](../premises.md)의 8절과 9절에 있다.
 
-이 마일스톤이 끝나면, 에이전트는 플랜을 쓰기 전에 같은 프로젝트에서 진행 중인 다른 이슈의 플랜과 바뀐 경로를 읽는다. 그리고 그 이슈들과 무엇이
+이 마일스톤으로, 에이전트는 플랜을 쓰기 전에 같은 프로젝트에서 진행 중인 다른 이슈의 플랜과 바뀐 경로를 읽는다. 그리고 그 이슈들과 무엇이
 충돌하거나 무엇에 기대는지를 플랜 리비전에 적는다. 단계 도구는 기대는 이슈를 Multica의 차단 관계로 걸고, 충돌하는 이슈에는 댓글을 단다. 단계
 보고는 다른 이슈의 브랜치와 겹치는 경로를 보인다. 판단은 에이전트가 하고, 최종 판단은 승인하는 사람이 한다. 겹침은 아무것도 막지 않는다.
 
@@ -63,20 +63,8 @@
 
 저장소 계약과 트레일러는 바뀌지 않는다. 플랜 리비전의 표지에 `related`가 더해진다. 표지는 Steprail끼리만 읽는 형식이다.
 
-## 확인할 것
+## 확인한 것
 
-팀이 운영하는 Multica 배포에서 확인한다. 앞의 둘은 스모크 시험이 확인한다([smoke-test.md](../guides/smoke-test.md)).
-
-- 쉼표로 나눈 `--status`가 끝나지 않은 이슈만 돌려주는지.
-- 실행 토큰으로 다른 이슈에 댓글을 달고 차단 관계를 걸 수 있는지, 그리고 그것이 `agent`로 기록되는지.
-- 충돌을 알리는 댓글이 그 이슈 담당자의 인박스에 가는지.
-- 차단 이슈가 모두 끝날 때 담당 에이전트의 실행이 시작되어 이슈 브랜치에서 일을 잇는지.
-
-## 커밋 순서
-
-1. 이 설계 기록.
-2. `steprail-multica`: 프로젝트의 끝나지 않은 이슈 목록, 이슈의 상위 이슈와 단계와 차단 이슈, 차단 관계 걸기.
-3. `steprail-cli`: 원격의 이슈 브랜치와 그 브랜치가 바꾼 경로, 진행 중인 작업을 모으는 모듈, `list_work_in_flight`, `open_issue`의 상위
-   이슈와 차단 이슈, 단계 보고의 겹침.
-4. `steprail-cli`: `post_plan`의 관계, 차단 관계와 충돌 댓글.
-5. 안내서.
+실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 12절에 있다. 쉼표로 나눈 `--status`, 실행 토큰으로 다른
+이슈에 다는 댓글과 차단 관계는 스모크 시험이 확인한다([smoke-test.md](../guides/smoke-test.md)). 확인하면서 status 카탈로그의 범주를 응답의
+모양대로 읽게 고쳤다. 그 전에는 모든 status가 모르는 범주가 되어 진행 중인 작업이 늘 비어 보였다.

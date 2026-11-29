@@ -1,10 +1,11 @@
 # 사진
 
-상태: 설계, 2026-11-29. 구현 계획의 4번 마일스톤이다. 근거는
+상태: 구현, 2026-11-29. 4번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 사진 명령을 선언하는 법은
+[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md)와
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md)다.
 
-이 마일스톤이 끝나면, 저장소가 사진 명령을 선언했을 때 단계 보고에 사진 비교가 붙는다. 사진 비교는 기준 커밋과 단계 커밋에서 같은 곳, 같은
+이 마일스톤으로, 저장소가 사진 명령을 선언했을 때 단계 보고에 사진 비교가 붙는다. 사진 비교는 기준 커밋과 단계 커밋에서 같은 곳, 같은
 상태를 찍은 사진을 나란히 보인다. 화면을 바꾸는 이슈를 리뷰하는 사람이 checkout하지 않고도 무엇이 달라졌는지 이슈에서 본다.
 
 ## 저장소가 하는 일
@@ -57,17 +58,7 @@ timeout = "10m"
 - 저장소 계약에 `[evidence.pictures]`(`run`, `timeout`)를 더한다.
 - 사진 목록 `pictures.json`의 형식을 공개 계약으로 낸다(`contracts/steprail-pictures.v0.schema.json`). 저장소의 사진 명령이 그것을 쓴다.
 
-## 확인할 것
+## 확인한 것
 
-- 실제 Multica의 댓글에서 표 안의 첨부 이미지가 보이는지.
-- 로컬 세션과 실행에서 기준 커밋의 임시 worktree, 준비 명령, 캐시가 도는지.
-- Claude Code가 사진 명령만큼 긴 도구 호출을 기다리는지. 2.1.332의 바이너리에는 도구 호출의 기본 제한이 `1e8`밀리초로 보이고, 서버마다
-  `timeout`으로 바꿀 수 있다.
-
-## 커밋 순서
-
-1. 이 설계 기록.
-2. `steprail-contract`: `[evidence.pictures]`와 사진 목록.
-3. `steprail-multica`: 첨부가 있는 댓글.
-4. `steprail-cli`: 사진 찍기, 확인, 비교, 캐시, 단계 보고의 사진 칸.
-5. 확인한 것을 `premises.md`에 적고, 안내서에 사진 명령을 쓴다.
+실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 12절에 있다. 확인하면서 두 래퍼와 안내서가 단계 도구 호출을
+하루까지 기다리게 했다. 사진 명령처럼 긴 명령이 에이전트 CLI의 기본 한도에 걸리지 않게 하려는 것이다.

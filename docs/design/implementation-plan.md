@@ -9,45 +9,23 @@
 
 ## 구성
 
-지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 앞으로 더할 것은 다음과 같다.
-
-- Codex 래퍼 `steprail-codex`는 `steprail-claude`처럼 `steprail-cli`의 바이너리로 더한다.
-- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`).
+지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다
+(`.claude/rules/rust.md`).
 
 ## 검증 방식
 
 - `mise run check`는 에이전트 CLI, 네트워크, Multica 없이 도는 테스트만 돌린다. 파싱, 설정 합치기, 승인 판정처럼 입력과 출력으로 정해지는
   일을 시험한다. 가드의 시험은 거부되는 입력을 넣고 그 거부를 확인한다.
-- 마일스톤이 끝나면 실제 Multica에서 확인한다. 팀이 운영하는 Multica 배포의 워크스페이스에 커스텀 런타임 프로필을 등록하고, 그 런타임의
-  에이전트에게 이슈를 맡긴다. 데몬의 작업 폴더 루트는 Claude Code 세션의 scratchpad 밖에 둔다. 그 아래에서는 저장소의 하네스가 실리지
-  않는다. `multica repo add`가 `file://`을 거부하므로 시험 저장소는 http(s)나 ssh로 내놓는다. 찾은 것은 [premises.md](../premises.md)에
-  남기고, 확인에 쓴 런타임, 에이전트, 저장소는 확인이 끝나면 지운다.
+- 마일스톤이 끝나면 실제 Multica에서 확인한다. 팀이 운영하는 Multica 배포나 자체 호스팅으로 띄운 Multica의 워크스페이스에 커스텀 런타임
+  프로필을 등록하고, 그 런타임의 에이전트에게 이슈를 맡긴다. 데몬의 작업 폴더 루트는 Claude Code 세션의 scratchpad 밖에 둔다. 그
+  아래에서는 저장소의 하네스가 실리지 않는다. `multica repo add`가 `file://`을 거부하므로 시험 저장소는 http(s)나 ssh로 내놓는다. 찾은 것은
+  [premises.md](../premises.md)에 남기고, 확인에 쓴 런타임, 에이전트, 저장소는 확인이 끝나면 지운다.
 - 따질 것이 있는 마일스톤은 시작할 때 `docs/design/`에 설계 기록을 쓰고, 그 기록이 이 계획의 해당 항목을 대신한다.
 
 ## 마일스톤
 
-### 4. 사진
-
-저장소 계약에 `[evidence.pictures]`를 더하고, 사진 목록의 형식을 공개 계약으로 낸다. 단계 도구는 저장소의 증거 명령으로 기준 커밋과 단계
-커밋의 사진을 찍는다. 그리고 해시로 사진 비교를 만들어 이슈에 첨부한다. 설계는 [pictures.md](pictures.md)다.
-
-### 5. 플랜 리비전과 승인
-
-에이전트가 플랜을 이슈에 리비전으로 올리고, 저장소 계약이 요구하면 다른 member가 이슈를 backlog에서 옮긴 뒤에만 그 플랜의 단계가 커밋된다.
-실행은 이슈의 브랜치를 잇는다. 팀이 운영하는 Multica를 올릴 때 돌리는 스모크 시험을 함께 만든다. 설계는
-[plan-revisions-and-approvals.md](plan-revisions-and-approvals.md)다.
-
-### 8. 진행 중인 작업
-
-에이전트가 플랜을 쓰기 전에 같은 프로젝트에서 진행 중인 이슈의 플랜과 바뀐 경로를 읽고, 기대는 이슈와 충돌하는 이슈를 플랜 리비전에 적는다.
-단계 도구는 그 관계를 Multica의 차단 관계와 댓글로 남기고, 단계 보고에 겹침을 싣는다. 설계는 [work-in-flight.md](work-in-flight.md)다.
-
 ### 6. PR
 
 에이전트가 일을 리뷰에 넘길 때, 단계 도구가 PR 전에 돌 검사를 돌리고 저장소 계약의 `[pull_request]` 명령으로 PR을 열거나 고친 뒤 이슈에
-남긴다. Steprail은 PR을 병합하지 않는다. 설계는 [pull-requests.md](pull-requests.md)다.
-
-### 7. Codex 래퍼
-
-`steprail-codex`를 만든다. Codex를 자식으로 띄워 데몬의 요청을 중계하고, 스레드를 checkout의 루트에서 연다. 샌드박스는 권한 프로필로 건다.
-설계는 [codex-wrapper.md](codex-wrapper.md)다.
+남긴다. Steprail은 PR을 병합하지 않는다. 설계는 [pull-requests.md](pull-requests.md)다. 구현은 끝났고, GitHub 저장소에 이어진 Multica에서
+PR이 이슈에 이어지는지와 안내서의 `gh` 예시를 확인하는 일이 남았다.

@@ -1,14 +1,15 @@
 # 플랜 리비전과 승인
 
-상태: 설계, 2026-11-29. 구현 계획의 5번 마일스톤이다. 근거는
+상태: 구현, 2026-11-29. 5번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 승인과 스모크 시험을 쓰는 법은
+[guides/](../guides/)가 말한다. 근거는
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](../decisions/a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md),
 [steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md),
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)다.
 기대는 Multica의 동작은 [premises.md](../premises.md)의 9절에 있다.
 
-이 마일스톤이 끝나면 에이전트는 플랜을 이슈에 리비전으로 올린다. 저장소 계약이 승인을 요구하면, 다른 member가 이슈를 backlog에서 옮긴 뒤에만
+이 마일스톤으로 에이전트는 플랜을 이슈에 리비전으로 올린다. 저장소 계약이 승인을 요구하면, 다른 member가 이슈를 backlog에서 옮긴 뒤에만
 그 플랜의 단계가 커밋된다. 그 한 번의 이동이 승인이면서, 이슈를 맡은 에이전트의 다음 실행도 깨운다. 실행은 이슈의 브랜치를 이어 간다. 팀이 운영하는
-Multica를 올릴 때 이것이 기대는 서버 동작을 확인하는 스모크 시험도 함께 만든다.
+Multica를 올릴 때 이것이 기대는 서버 동작을 확인하는 스모크 시험도 함께 만들었다.
 
 ## 저장소가 하는 일
 
@@ -135,22 +136,8 @@ plan = "another_member"
 - 저장소 계약에 `[approval]`을 더한다. 필드는 `plan`이고, 값은 `another_member` 하나다.
 - 트레일러에 `Steprail-Plan-Revision`을 더한다.
 
-## 확인할 것
+## 확인한 것
 
-팀이 운영하는 Multica 배포에서 확인한다.
-
-- 스모크 시험이 통과하는지.
-- 로컬 세션에서 다른 member의 이동으로 승인되는지, 그리고 세션을 연 사람의 이동이 거절되는지.
-- 실행에서 승인으로 깨어난 다음 실행이 같은 브랜치를 잇고 승인된 플랜으로 단계를 커밋하는지.
-- 웹에서 플랜 리비전 댓글의 diff 블록이 보이는 모양.
-
-## 커밋 순서
-
-1. 이 설계 기록. 승인 결정 기록에서 "어느 status 변경이 승인인지"의 문장을 이 설계에 맞춘다.
-2. `steprail-multica`: 타임라인, status 카탈로그, 로그인한 신원, status 바꾸기, 댓글 고치기.
-3. `steprail-contract`: `[approval]`과 `Steprail-Plan-Revision`.
-4. `steprail-cli`: 이슈의 브랜치를 잇는 함수와, 그것을 쓰는 래퍼와 `open_issue`.
-5. `steprail-cli`: `post_plan`, 플랜 리비전의 표지와 차이, `open_issue`의 플랜.
-6. `steprail-cli`: `finish_step`의 승인 판정, 트레일러, 단계 보고의 플랜 칸.
-7. `steprail-cli`: `steprail-smoke`.
-8. 확인한 것을 `premises.md`에 적고, 안내서에 승인과 스모크 시험을 쓴다.
+실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 9절과 12절에 있다. 확인하면서 고친 것이 셋 있다. status
+카탈로그의 범주를 응답의 모양대로 읽는 것, 플랜 리비전의 표지를 웹 편집기가 지우지 않는 코드 블록으로 둔 것, 고친 리비전의 승인이 무효일 때
+다시 승인받는 길을 알리는 것이다. 팀이 운영하는 배포에서는 스모크 시험이 서버 동작을 확인한다.

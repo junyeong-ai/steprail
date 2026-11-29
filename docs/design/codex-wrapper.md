@@ -1,8 +1,9 @@
 # Codex 래퍼
 
-상태: 설계, 2026-11-29. 구현 계획의 7번 마일스톤이다. 기대는 Codex와 Multica의 동작은 [premises.md](../premises.md)의 5절에 있다.
+상태: 구현, 2026-11-29. 7번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 설치와 등록은
+[guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 기대는 Codex와 Multica의 동작은 [premises.md](../premises.md)의 5절에 있다.
 
-이 마일스톤이 끝나면, Codex를 쓰는 Multica 에이전트에게 맡긴 이슈도 Claude 래퍼의 실행과 같은 약속으로 돈다.
+이 마일스톤으로, Codex를 쓰는 Multica 에이전트에게 맡긴 이슈도 Claude 래퍼의 실행과 같은 약속으로 돈다.
 
 - 저장소를 checkout하고 준비 명령을 돌린다.
 - Codex는 checkout의 루트에서 저장소의 하네스와 Multica의 안내를 함께 싣는다.
@@ -68,19 +69,6 @@
   정한다.
 - **메서드 이름으로 고쳐 쓰는 것.** 이름이 바뀌거나 더해지면 조용히 빠진다.
 
-## 확인할 것
+## 확인한 것
 
-이 기계에서 데몬처럼 app-server에 요청을 보내는 시험 클라이언트로, 래퍼를 거친 실행을 확인한다. 그리고 팀이 운영하는 Multica 배포에서
-확인한다.
-
-- `codex` 계열 커스텀 런타임 프로필로 등록한 `steprail-codex`의 실행에서, 저장소의 하네스와 Multica의 안내가 함께 실리는지.
-- 샌드박스가 막고 여는 것이 `codex exec`에서 본 것과 같은지.
-- 에이전트가 `finish_step`으로 커밋, push, 단계 보고를 마치는지.
-- Linux.
-
-## 커밋 순서
-
-1. 이 설계 기록과 premises의 5절.
-2. `steprail-cli`: 두 래퍼가 함께 지키는 에이전트 CLI의 설정 파일.
-3. `steprail-cli`: `steprail-codex`의 인자, 설정, 중계.
-4. 안내서, architecture, 용어 사전.
+실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 5절과 12절에 있다.

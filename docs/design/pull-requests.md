@@ -1,11 +1,12 @@
 # 풀 리퀘스트
 
-상태: 설계, 2026-11-29. 구현 계획의 6번 마일스톤이다. 범위는
+상태: 구현, 2026-11-29. 6번 마일스톤이다. GitHub에서의 확인이 남아 있다(아래의 확인할 것). 만든 것은
+[architecture.md](../architecture.md)가 말한다. 범위는
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md)의
 Decision 2가 정한다. 단계 도구가 저장소 계약이 선언한 명령으로 PR을 만들고, 로컬 세션과 Multica 실행에서 똑같이 쓴다. 기대는 Multica의
 동작은 [premises.md](../premises.md)의 10절에 있다.
 
-이 마일스톤이 끝나면, 에이전트는 이슈의 일을 리뷰에 넘길 때 `open_pull_request`를 부른다. 단계 도구는 PR 전에 돌 검사를 돌린 뒤 브랜치를
+이 마일스톤으로, 에이전트는 이슈의 일을 리뷰에 넘길 때 `open_pull_request`를 부른다. 단계 도구는 PR 전에 돌 검사를 돌린 뒤 브랜치를
 push한다. 그리고 저장소의 명령으로 PR을 열거나 고치고, PR 주소를 이슈에 남긴다. Steprail은 PR을 병합하지 않고, 이슈의 status도 옮기지
 않는다.
 
@@ -78,16 +79,8 @@ Multica 프로젝트는 저장소의 ref를 고정할 수 있다. ref는 브랜�
 
 ## 확인할 것
 
-팀이 운영하는 Multica 배포와 GitHub 저장소에서 확인한다.
+단계 도구 쪽은 로컬 Multica에서 확인했다([premises.md](../premises.md)의 12절). GitHub 저장소에 이어진 Multica에서 다음을 확인한다.
 
 - 이슈 브랜치 `steprail/<이슈 키>`의 PR이 Multica 이슈에 이어지는지.
 - 안내서의 `gh` 명령 예시가 PR을 열고, 다시 부르면 같은 PR을 고치고, 두 번 모두 주소를 마지막 줄에 내는지.
 - 실행에서 데몬 소유자의 `gh` 로그인으로 PR이 열리는지.
-
-## 커밋 순서
-
-1. 이 설계 기록과 premises의 10절.
-2. `steprail-contract`: `[pull_request]`, `[[checks]]`의 `when`, 렌더한 계약.
-3. `steprail-cli`: 검사가 `when`으로 갈리는 것, `open_pull_request`, 이슈 댓글.
-4. `steprail-cli`: 기본 브랜치가 아닌 브랜치를 고정한 실행을 래퍼가 거절하는 것.
-5. 안내서, architecture, 용어 사전.
