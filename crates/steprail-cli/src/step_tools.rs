@@ -336,7 +336,12 @@ impl StepTools {
                 Relation::DependsOn => match self.multica.add_blocker(&issue.id, other) {
                     Ok(()) => write!(
                         told,
-                        " Made {this} wait on {other}: Multica starts no run of {this} while {other} is unfinished."
+                        " Made {this} wait on {other}: Multica starts no run of {this} while {other} is unfinished.{}",
+                        if self.run.is_some() {
+                            " Once every issue it waits on is finished, Multica wakes its assignee, and an agent's run continues on this branch; if nothing in the plan can go on before then, end this run now."
+                        } else {
+                            ""
+                        }
                     ),
                     Err(error) => write!(told, " Could not make {this} wait on {other}: {error}"),
                 },
