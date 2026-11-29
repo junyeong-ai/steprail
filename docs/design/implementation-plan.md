@@ -39,17 +39,8 @@
 
 ### 8. 진행 중인 작업
 
-로드맵과 의존은 Multica가 맡고, 단계 도구는 진행 중인 작업을 모아 에이전트와 승인하는 사람이 판단하게 한다
-([multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)).
-
-- 단계 도구는 같은 프로젝트에서 끝나지 않은 이슈마다 담당, status, 우선순위, 차단 관계, 최신 플랜 리비전, 그리고 그 브랜치
-  `steprail/<이슈 키>`가 실제로 바꾼 경로 가운데 이 이슈와 겹치는 것을 모은다. 플랜 리비전을 올릴 때와 단계를 마칠 때만 모으고, 읽지 못한
-  것은 모른다고 보인다. 보이는 이슈의 수에는 상한을 둔다.
-- 플랜 리비전은 관련 작업을 관계(기대는 이슈, 충돌하는 이슈)와 함께 적는다. 단계 도구는 기대는 이슈를 차단 관계로 걸고, 충돌하는 이슈에
-  댓글을 단다. 모은 겹침의 사실은 에이전트의 판단 옆에 붙인다.
-- 단계 보고에 겹침을 싣는다. 겹침은 아무것도 막지 않는다.
-- `open_issue`는 상위 이슈, 단계, 끝나지 않은 차단 이슈를 함께 보인다.
-- 정할 것: 모으는 데 드는 시간의 상한, 이슈를 나눌 때 단계 도구의 지침이 무엇을 가리킬지.
+에이전트가 플랜을 쓰기 전에 같은 프로젝트에서 진행 중인 이슈의 플랜과 바뀐 경로를 읽고, 기대는 이슈와 충돌하는 이슈를 플랜 리비전에 적는다.
+단계 도구는 그 관계를 Multica의 차단 관계와 댓글로 남기고, 단계 보고에 겹침을 싣는다. 설계는 [work-in-flight.md](work-in-flight.md)다.
 
 ### 6. PR
 
