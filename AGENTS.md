@@ -23,6 +23,8 @@ on which.
 | How the rules, hooks and checks are kept | `.claude/rules/harness.md` |
 | Why something is built or decided this way | `docs/decisions/`, in Korean; how a record is written is `.claude/rules/decision-records.md` |
 | What was verified about Multica and the agent CLIs, and how | `docs/premises.md`, in Korean |
+| What a design weighed before it was decided | `docs/design/`, in Korean |
+| What comes next | `docs/design/implementation-plan.md` |
 
 Find the one place a fact lives before writing it again; point to it instead.
 
@@ -41,6 +43,8 @@ Find the one place a fact lives before writing it again; point to it instead.
   is pre-authorized. Never commit on `main`.
 - **Implement as though it had always been this way.** Delete what a change replaces, update every
   consumer in the same change, and leave no compatibility shim or comment about what the code used to do.
+- **A document states what exists.** What is planned lives in `docs/design/implementation-plan.md` until it
+  lands, and then leaves it: `docs/architecture.md` and the milestone's design record tell what it made.
 - **A recurring, checkable mistake earns a check.** Add it to `xtask` or a lint rather than a sentence,
   when the check costs less than the mistakes it stops.
 - **Change approach after two failures from the same cause.** Report instead of trying a third time.

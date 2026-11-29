@@ -1,6 +1,7 @@
 # Architecture
 
-What exists, how the parts depend on each other, and where a new part goes. This file states what exists.
+What exists, how the parts depend on each other, and where a new part goes. This file states what exists;
+what comes next is `docs/design/implementation-plan.md`.
 
 ## Parts
 
