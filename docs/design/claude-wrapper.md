@@ -66,7 +66,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
   시스템에 작용하지 못하게 한다는 결정을 따른 것이다. 에이전트에게 필요한 MCP 서버는 Multica의 에이전트 MCP 설정에 둔다. 데몬의
   `--mcp-config`는 그대로 넘기고, 3번 마일스톤에서 단계 도구를 그 옆에 더한다.
 - **`--setting-sources project --permission-prompts none`을 붙인다.** 소유자의 사용자 설정(허용 목록, 훅)이 실행에 섞이지 않는다.
-- **샌드박스 설정**은 이전 도구에서 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 4절).
+- **샌드박스 설정**은 이전 도구에서 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 5절).
   - `sandbox`: `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite`(쓰기 경로),
     `filesystem.denyWrite`(`**/.git`과 가려 둔 경로), `network.allowLocalBinding`, `credentials.files`와 `credentials.envVars`의 거부.
   - `permissions`: `blockWritesOutsideWorkingDirectories`, 거부 규칙 `Edit(**/.git/**)`와 가려 둔 경로의 `Read(...)`.

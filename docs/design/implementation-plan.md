@@ -90,7 +90,7 @@ PR을 병합하지 않는다.
 `steprail-codex`를 만든다. 설정 수단은 `-c sandbox_mode="workspace-write"`, `-c approval_policy="never"`, 샌드박스의 네트워크, 가려 둔
 신원을 막는 권한 프로필, 도구 승인을 `approve`로 둔 `mcp_servers.steprail`이다.
 
-- 실제 Multica에서 먼저 확인할 것: 개념 증명의 에이전트가 보고한 Codex 실행 방식([premises.md](../premises.md)의 4절)과, 그 위에서 래퍼의 설정이
+- 실제 Multica에서 먼저 확인할 것: 개념 증명의 에이전트가 보고한 Codex 실행 방식([premises.md](../premises.md)의 5절)과, 그 위에서 래퍼의 설정이
   적용되는지.
 
 ### 8. 겹침

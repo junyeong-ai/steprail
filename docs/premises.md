@@ -54,7 +54,28 @@ checkout의 모양, Claude Code가 `--settings`와 `--mcp-config`를 여러 번 
 
 확인하지 않은 것: 패널이 `blob:`으로 이미지를 보일 수 있는지, 패널이 플랜의 차이와 사진을 보일 수 있는지.
 
-## 4. 에이전트 CLI의 샌드박스
+## 4. 저장소의 하네스가 실리는 범위
+
+2026-11-29, Claude Code 2.1.332(`--model haiku`)로 실행마다 한 번 확인했다. 모든 실행은
+`-p --permission-mode bypassPermissions --setting-sources project`로 띄웠다. 시험 저장소 `app/`에는 `CLAUDE.md`, `paths: ["src/**"]`를 둔
+`.claude/rules/`의 규칙, `.claude/skills/`의 스킬, `.claude/settings.json`의 `SessionStart` 훅을 두었다. 그 상위 폴더에는 Multica의 작업
+폴더처럼 `CLAUDE.md`와 `.claude/skills/`를 두었다. 실린 것은 모델에게 인용하게 하고, 스킬과 메모리는 `--debug-file`의 로그로 확인했다.
+
+| 저장소의 것 | 상위 폴더에서 시작(Multica의 `github_repo` 실행과 같은 자리) | 저장소 루트에서 시작 |
+| --- | --- | --- |
+| `CLAUDE.md` | 에이전트가 저장소의 파일을 읽은 뒤에 실렸다 | 실렸다 |
+| `paths:`를 둔 규칙 | `src/` 아래 파일을 읽은 뒤에 실렸다 | 실렸다 |
+| 스킬 | 실리지 않았다. 프로젝트 스킬을 찾는 곳이 상위 폴더의 `.claude/skills`뿐이었다 | 실렸다 |
+| 훅 | 돌지 않았다 | 돌았다 |
+
+- 저장소 루트에서 시작하면 상위 폴더의 `CLAUDE.md`도 실렸다. 상위 폴더의 `.claude/skills`는 `--add-dir <상위 폴더>`를 인자의 앞쪽에 주었을 때
+  실렸다(로그에 `additional: 1`).
+- Multica 문서는 저장소의 `.claude/skills/` 같은 프로젝트 스킬을 "저장소가 관리하며 Multica가 등록하지 않는다"고 적는다. `github_repo` 실행은
+  작업 폴더에서 시작하고 저장소는 그 아래에 checkout된다.
+- 시험 폴더를 세션의 scratchpad에 두면 Claude Code가 그 안의 `CLAUDE.md`를 싣지 않는다. 로그에 "is in a session's scratchpad"가 남는다.
+  하네스를 시험할 때는 scratchpad 밖에 둔다.
+
+## 5. 에이전트 CLI의 샌드박스
 
 ### Claude Code의 우회 모드와 샌드박스
 
