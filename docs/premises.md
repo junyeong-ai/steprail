@@ -218,3 +218,21 @@ Multica에는 같은 사람으로 로그인했다.
 | 이슈를 나누는 규칙 | 문서 | 내장 스킬의 `sub-issues.md`는 기본을 이슈 하나에 에이전트 하나와 PR 하나로 둔다. 따로 병합하고 검증할 수 있으면서, 코드가 겹치지 않거나 다른 담당이 필요할 때만 나눈다. 층이 아니라 사용자에게 보이는 동작으로 나눈다 |
 
 확인하지 않은 것: 이 모두를 실행으로 보지 않았다. 내장 스킬을 로컬 세션의 Claude Code에 싣는 길도 확인하지 않았다.
+
+## 9. 플랜 리비전과 승인이 읽는 것
+
+2026-11-29 Multica 저장소의 커밋 `ad746a6`에서 읽었다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 타임라인의 모양 | 코드 | `multica issue timeline <이슈> --output json`은 댓글과 활동을 한 배열로, 오래된 것부터 `created_at` 문자열과 `id` 순으로 준다. 쪽을 나누지 않고, 종류마다 최신 2000건까지 준다. 넘치면 CLI가 stderr에 경고를 찍는다. 시각은 초 단위이고, id는 시각 순의 UUIDv7이다 |
+| status 변경의 항목 | 코드 | `{"type":"activity","action":"status_changed","actor_type":"member|agent|system","actor_id":…,"created_at":…,"details":{"from":<이전 키>,"to":<새 키>}}`. member에게만 `actor_name`이 붙는다. member의 `actor_id`는 user id다. PR 자동화는 `actor_type`이 `system`이고 `actor_id`가 비어 있다. 실행이 실패한 뒤 서버가 `in_progress`를 `todo`로 되돌리는 변경은 항목을 남기지 않는다 |
+| 실행이 시작되는 status 변경 | 코드 | 이전 status가 정확히 `backlog`이고, 새 status의 실효 범주가 backlog, done, cancelled가 아닐 때다(`WillEnqueueRun`). custom status는 범주로 풀리고, backlog처럼 일을 멈춰 두지 않는다. 누가 바꿨는지는 따지지 않는다. status 변경은 이미 도는 실행을 취소하지 않는다 |
+| status의 키 | 코드 | 기본은 `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`다. owner와 admin이 범주(unstarted, started, done, closed)를 정해 custom status를 더한다. `multica issue-status list --output json`이 `key`와 `category`를 준다. `multica issue status <이슈> <키>`가 바꾸고, `--no-start`는 실행을 시작하지 않는다 |
+| 댓글을 고칠 때 | 코드 | `multica issue comment update <댓글> --expected-revision N`. 내용이 바뀔 때만 `revision`이 오르고 `updated_at`이 바뀐다. 반응과 첨부는 `revision`만 올리고, 스레드 해결은 둘 다 바꾼다. 고친 기록은 남지 않고, 타임라인에도 항목이 없다 |
+| 댓글을 고칠 수 있는 사람 | 코드 | 작성자, 그리고 워크스페이스의 owner와 admin이다. 실행 토큰은 그 에이전트가 쓴 댓글을 고칠 수 있고, 런타임 소유자가 owner나 admin이면 member의 댓글도 고칠 수 있다 |
+| 로그인한 신원 | 코드 | `multica user profile get --output json`의 `id`가 user id다. 실행 토큰으로 부르면 런타임 소유자의 id가 나오고, 에이전트라는 표시는 없다. 에이전트의 id는 `MULTICA_AGENT_ID`에만 있다 |
+| 댓글로 시작된 실행의 댓글 | 코드 | 그 실행이 같은 이슈에 쓰는 댓글은 시작 댓글 아래여야 하고, 아니면 409로 거부된다 |
+| `claude` 계열 명령이 끝나는 조건 | 코드 | stdout에 `{"type":"result","is_error":false,…}` 줄을 쓰고 종료 코드 0으로 끝나야 완료다. 프롬프트는 stdin의 JSON 한 줄로 온다. 버전 확인은 `<명령> --version`이고 10초 안에 답해야 한다. 고정 인자는 CLI로 정하지 못하므로, 실행에서 따로 할 일은 따로 이름을 가진 실행 파일이 맡는다 |
+
+확인하지 않은 것: 이 모두를 실행으로 보지 않았다. 5번 마일스톤의 스모크 시험이 팀이 운영하는 배포에서 이것을 실행으로 확인한다.
