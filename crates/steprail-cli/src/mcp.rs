@@ -15,9 +15,13 @@ record each step of the work there.
 1. Link the session to an issue before you change files: open_issue with the issue's key, or \
 create_issue once the requirements are clear. A session on a branch `steprail/<issue key>`, or in a \
 Multica run, is already linked; open_issue without a key reads its issue.
-2. Work in steps. End each step with finish_step: it runs the repository's checks, and when they \
+2. Post the plan with post_plan before the first step, and again whenever it changes. When the \
+repository requires approval of its plans, no step commits until a member approves the latest \
+revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
+run.
+3. Work in steps. End each step with finish_step: it runs the repository's checks, and when they \
 pass it commits every change, pushes the branch and posts a step report on the issue.
-3. Do not commit or push yourself. A commit made outside finish_step carries no trailers, and the \
+4. Do not commit or push yourself. A commit made outside finish_step carries no trailers, and the \
 next step report lists it as made outside the step tools.";
 
 /// The step tools as an MCP server. A call runs on a blocking thread, one at a time, since each
@@ -46,6 +50,13 @@ struct OpenIssue {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct PostPlan {
+    /// The plan for the issue's work, in Markdown: the steps it takes, in order, and how each is
+    /// checked.
+    plan: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct FinishStep {
     /// The commit subject, one line, written as the repository's commit conventions require.
     title: String,
@@ -69,14 +80,24 @@ impl Server {
             .await
     }
 
-    /// Reads a Multica issue, with its status, description and recent comments, and links the
-    /// session to it on its branch `steprail/<issue key>`: the local branch if there is one, else
-    /// the one someone pushed, else a new one from the current commit. Without a key it reads the
-    /// issue the session is linked to. In a Multica run, that is the run's issue and no other.
+    /// Reads a Multica issue, with its status, description, latest plan revision and recent
+    /// comments, and links the session to it on its branch `steprail/<issue key>`: the one someone
+    /// pushed, brought into the local branch, else the local one, else a new one from the current
+    /// commit. Without a key it reads the issue the session is linked to. In a Multica run, that is
+    /// the run's issue and no other.
     #[tool]
     async fn open_issue(&self, Parameters(input): Parameters<OpenIssue>) -> Result<String, String> {
         self.call(move |tools| tools.open_issue(input.key.as_deref()))
             .await
+    }
+
+    /// Posts the plan as the issue's next plan revision, a comment that shows what changed from the
+    /// revision before. When the repository requires approval of its plans, it also moves the issue
+    /// to backlog: a member approves the revision by moving the issue out of backlog, and until
+    /// then `finish_step` commits nothing.
+    #[tool]
+    async fn post_plan(&self, Parameters(input): Parameters<PostPlan>) -> Result<String, String> {
+        self.call(move |tools| tools.post_plan(&input.plan)).await
     }
 
     /// Ends a step. Runs the checks the repository declares in `steprail.toml` at the base commit;

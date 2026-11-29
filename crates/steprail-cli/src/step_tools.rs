@@ -4,7 +4,8 @@ use std::num::NonZeroU32;
 
 use steprail_contract::{PicturesCommand, RepoContract, StepTrailers};
 use steprail_multica::{
-    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId,
+    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, RunContext, RunId, RunStart,
+    StatusKey,
 };
 use tempfile::TempDir;
 
@@ -13,6 +14,7 @@ use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
+use crate::plan_revision::{self, PlanError, PlanRevision, Requirements};
 use crate::step_report::{self, Pictures, StepReport};
 
 /// How many of an issue's most recently active comment threads `open_issue` shows.
@@ -65,6 +67,12 @@ pub(crate) enum StepError {
         "created {key}, but could not move to its branch: {source}\ncall open_issue with {key} once that is fixed"
     )]
     BranchNotMade { key: IssueKey, source: GitError },
+    #[error(
+        "the plan is the same as plan revision {number}; post a plan revision when the plan changes"
+    )]
+    PlanUnchanged { number: u32 },
+    #[error(transparent)]
+    Plan(#[from] PlanError),
     #[error(transparent)]
     Branch(#[from] BranchError),
     #[error(transparent)]
@@ -140,8 +148,88 @@ impl StepTools {
             }
         };
         let comments = self.multica.recent_comments(&issue.id, RECENT_THREADS)?;
+        let latest = plan_revision::revisions(&self.multica.timeline(&issue.id)?)
+            .map(|mut revisions| revisions.pop());
         let branch = self.git.current_branch()?;
-        Ok(describe(&issue, branch.as_deref(), &followed, &comments))
+        Ok(describe(
+            &issue,
+            branch.as_deref(),
+            &followed,
+            &latest,
+            &comments,
+        ))
+    }
+
+    /// Posts `plan` as the issue's next plan revision, with what changed from the latest one, and
+    /// moves the issue to backlog when the repository's contract wants plan revisions approved.
+    pub(crate) fn post_plan(&self, plan: &str) -> Result<String, StepError> {
+        let plan = plan_revision::plan_text(plan)?;
+        let linked = self.linked()?;
+        let base = Base::read(&self.git)?;
+        let approved_by = base
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.approval.plan);
+        let revisions = plan_revision::revisions(&self.multica.timeline(&linked.issue.id)?)?;
+        let previous = revisions.last();
+        if let Some(previous) = previous.filter(|previous| previous.plan == plan) {
+            return Err(StepError::PlanUnchanged {
+                number: previous.number,
+            });
+        }
+        let number = plan_revision::next_number(&revisions);
+        let note = approved_by.map(|_| match &self.run {
+            Some(_) => {
+                "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인되고, 이슈를 맡은 에이전트가 이 플랜으로 일을 잇습니다."
+            }
+            None => {
+                "이 플랜은 승인이 필요합니다. 이 플랜을 올린 사람이 아닌 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다."
+            }
+        });
+        let content = plan_revision::render(
+            number,
+            &Requirements::of(&linked.issue.description),
+            plan,
+            previous,
+            note,
+        );
+        self.multica
+            .comment(&linked.issue.id, linked.reply_to.as_ref(), &content)?;
+        let key = &linked.issue.key;
+        let mut told = format!("Posted plan revision {number} on {key}.");
+        if approved_by.is_none() {
+            told.push_str(
+                " This repository needs no approval of its plans; post the plan again whenever it changes.",
+            );
+            return Ok(told);
+        }
+        let parked = if linked.issue.status.is_backlog() {
+            Ok(())
+        } else {
+            self.multica
+                .set_status(&linked.issue.id, &StatusKey::backlog(), RunStart::Allowed)
+        };
+        match parked {
+            Ok(()) => {
+                told.push_str(" The issue is in backlog, awaiting approval of this revision. ");
+                told.push_str(match &self.run {
+                    Some(_) => {
+                        "End this run now: no step commits until a member moves the issue out of backlog, and that move starts a new run that continues on this branch."
+                    }
+                    None => {
+                        "No step commits until a member other than you moves it out of backlog; tell the person, so a teammate can review the plan on the issue."
+                    }
+                });
+            }
+            Err(error) => {
+                let _ = write!(
+                    told,
+                    " It needs approval, but could not be moved to backlog: {error}
+Until it is there, no move can approve the plan: a member must move it to backlog and then out of it."
+                );
+            }
+        }
+        Ok(told)
     }
 
     /// Ends a step: runs the checks, commits with the trailers, pushes and reports on the issue.
@@ -377,6 +465,7 @@ fn describe(
     issue: &Issue,
     branch: Option<&str>,
     followed: &Followed,
+    latest: &Result<Option<PlanRevision>, PlanError>,
     comments: &[Comment],
 ) -> String {
     let mut text = format!(
@@ -401,6 +490,19 @@ fn describe(
             description
         }
     );
+    match latest {
+        Ok(None) => text.push_str("\nNo plan revision yet.\n"),
+        Ok(Some(revision)) => {
+            let _ = write!(
+                text,
+                "\nPlan revision {} ({}):\n{}\n",
+                revision.number, revision.comment.id, revision.plan
+            );
+        }
+        Err(error) => {
+            let _ = write!(text, "\nThe plan revisions cannot be read: {error}\n");
+        }
+    }
     let comments: Vec<&Comment> = comments.iter().filter(|comment| !comment.deleted).collect();
     if comments.is_empty() {
         text.push_str("\nNo comments.\n");
@@ -454,6 +556,8 @@ case "$1 $2" in
     printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
     find . -type f | sort > "$(dirname "$0")/comment-files"
     printf '%s' '{"id": "comment-1", "revision": 1}' ;;
+  "issue timeline") cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
+  "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
@@ -513,6 +617,54 @@ esac
         fs::set_permissions(&multica, fs::Permissions::from_mode(0o755)).unwrap();
         let tools = StepTools::new(Git::discover(&work).unwrap(), Multica::new(multica), None);
         (work, tools)
+    }
+
+    #[test]
+    fn a_plan_that_needs_approval_parks_the_issue_and_an_unchanged_one_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(
+            root.path(),
+            "version = 0\n[approval]\nplan = \"another_member\"\n",
+        );
+        let told = tools.post_plan("1. Add the form.").unwrap();
+        assert!(
+            told.starts_with("Posted plan revision 1 on APP-12. The issue is in backlog"),
+            "{told}"
+        );
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            posted.starts_with("### 플랜 리비전 1\n") && posted.contains("승인이 필요합니다"),
+            "{posted}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("status-args")).unwrap(),
+            "issue\nstatus\nissue-9\nbacklog\n"
+        );
+
+        let timeline = serde_json::json!([{
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1",
+            "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
+            "content": posted,
+        }]);
+        fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
+        assert!(matches!(
+            tools.post_plan(" 1. Add the form. \n"),
+            Err(StepError::PlanUnchanged { number: 1 })
+        ));
+    }
+
+    #[test]
+    fn a_plan_without_approval_leaves_the_issue_where_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(root.path(), "version = 0\n");
+        let told = tools.post_plan("1. Add the form.").unwrap();
+        assert!(told.contains("needs no approval"), "{told}");
+        assert!(
+            !fs::read_to_string(root.path().join("comment.md"))
+                .unwrap()
+                .contains("승인")
+        );
+        assert!(!root.path().join("status-args").exists());
     }
 
     #[test]

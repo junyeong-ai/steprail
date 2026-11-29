@@ -10,6 +10,7 @@ mod issue_branch;
 mod mcp;
 mod output;
 mod pictures;
+mod plan_revision;
 mod setup;
 mod step_report;
 mod step_tools;
