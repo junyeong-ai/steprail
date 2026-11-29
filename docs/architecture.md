@@ -9,6 +9,7 @@ what comes next is `docs/design/implementation-plan.md`.
 |---|---|---|
 | Contracts | `crates/steprail-contract` | The formats Steprail versions because tools built apart from it read or write them. The repository contract `steprail.toml`, read at the base commit: its setup commands, writable paths and checks. The trailers the step tools add to the commits they make. |
 | Multica surfaces | `crates/steprail-multica` | What Steprail reads of Multica, and nothing else of it: whether a command was started for a run, from the integration-contract variables, and the `multica` CLI calls Steprail makes, signed in with a run's token or a person's own sign-in (an issue with its project and recent comments, creating one, a run's issue, a project's repositories, checking one out, commenting), with the parts of their JSON it reads. |
+| Step tools | `crates/steprail-cli` | The `steprail` command. `steprail mcp` is the MCP server an agent CLI starts at a checkout's root, in a local session or a run. `create_issue` and `open_issue` link the session to an issue: a local session by its branch `steprail/<issue key>`, a run by its context. `finish_step` runs the checks of the contract at the base commit, commits with the trailers through the repository's hooks, pushes, and posts a step report on the issue. It calls `git` through its CLI, so the checkout's credential helpers and hooks apply. |
 | Rendered contracts | `contracts/` | Schemas rendered from `steprail-contract`, one file per contract and major version (`<contract>.v<major>.<format>`). Never edited by hand. |
 | Repository checks | `xtask` | Checks no linter covers (crate boundaries, glossary words, commit messages, contract freshness) and contract rendering. Run as `cargo xtask`. |
 
@@ -37,6 +38,7 @@ docs/             architecture, glossary, decision records, design records and p
 
 | Crate | May depend on (workspace crates) | Why |
 |---|---|---|
+| `steprail-cli` | `steprail-contract`, `steprail-multica` | Where the parts meet: it reads the contract, calls Multica and git, and serves the agent CLI. Nothing depends on it. |
 | `steprail-contract` | none | Tools built apart from Steprail read its formats; it pulls in no code that runs a run. |
 | `steprail-multica` | none | Multica changes quickly; what follows it stays in this crate. |
 | `xtask` | `steprail-contract` | It renders the contracts from the crate that owns them. |

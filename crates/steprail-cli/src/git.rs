@@ -1,0 +1,303 @@
+use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output, Stdio};
+
+use crate::output;
+
+/// The remote Steprail reads the default branch from and pushes to.
+const REMOTE: &str = "origin";
+/// Where `git clone` and `git remote set-head` record the remote's default branch.
+const REMOTE_HEAD: &str = "refs/remotes/origin/HEAD";
+
+/// A commit's full hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommitSha(String);
+
+impl CommitSha {
+    /// The first twelve characters, enough to tell commits of one repository apart.
+    pub(crate) fn short(&self) -> &str {
+        &self.0[..self.0.len().min(12)]
+    }
+}
+
+#[cfg(test)]
+impl CommitSha {
+    pub(crate) fn from_hex(hex: &str) -> Self {
+        Self(hex.to_owned())
+    }
+}
+
+impl fmt::Display for CommitSha {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A commit as `git log` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoggedCommit {
+    pub(crate) sha: CommitSha,
+    pub(crate) subject: String,
+    /// The values of its `Steprail-Issue` trailers.
+    pub(crate) issues: Vec<String>,
+}
+
+/// Why a `git` call gave no answer the step tools can use.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum GitError {
+    #[error("cannot start `git`: {0}")]
+    Spawn(#[source] std::io::Error),
+    #[error("`git {command}` failed ({status}):\n{output}")]
+    Failed {
+        command: String,
+        status: ExitStatus,
+        output: String,
+    },
+    #[error("`git {command}` {reason}")]
+    Output { command: String, reason: String },
+}
+
+/// The repository a session works in, at the root of its checkout.
+#[derive(Debug)]
+pub(crate) struct Git {
+    root: PathBuf,
+}
+
+impl Git {
+    /// The repository `dir` is in.
+    pub(crate) fn discover(dir: &Path) -> Result<Self, GitError> {
+        let args = ["rev-parse", "--show-toplevel"];
+        let root = text(&args, call(dir, &args, None)?)?;
+        Ok(Self {
+            root: PathBuf::from(root.trim_end_matches('\n')),
+        })
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The branch HEAD is on, or `None` when HEAD is detached.
+    pub(crate) fn current_branch(&self) -> Result<Option<String>, GitError> {
+        let args = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => Ok(Some(text(&args, output)?.trim_end().to_owned())),
+            Some(1) => Ok(None),
+            _ => Err(failed(&args, &output)),
+        }
+    }
+
+    /// The commit HEAD's branch started from on the remote's default branch: the merge base of HEAD
+    /// and `origin/HEAD`, or `None` when `origin/HEAD` is not set.
+    pub(crate) fn base_commit(&self) -> Result<Option<CommitSha>, GitError> {
+        let args = ["rev-parse", "--verify", "--quiet", REMOTE_HEAD];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(None),
+            _ => return Err(failed(&args, &output)),
+        }
+        let args = ["merge-base", "HEAD", REMOTE_HEAD];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => sha(&args, output).map(Some),
+            Some(1) => Err(GitError::Output {
+                command: args.join(" "),
+                reason: "found no commit HEAD shares with origin/HEAD".to_owned(),
+            }),
+            _ => Err(failed(&args, &output)),
+        }
+    }
+
+    /// The file at `path` in `commit`, or `None` when the commit has none there.
+    pub(crate) fn file_at(
+        &self,
+        commit: &CommitSha,
+        path: &str,
+    ) -> Result<Option<String>, GitError> {
+        let listed = ["ls-tree", "--name-only", "-z", &commit.0, "--", path];
+        if self.success(&listed)?.stdout.is_empty() {
+            return Ok(None);
+        }
+        let object = format!("{commit}:{path}");
+        let args = ["cat-file", "blob", &object];
+        text(&args, self.success(&args)?).map(Some)
+    }
+
+    /// Whether the working tree differs from HEAD, untracked files included.
+    pub(crate) fn has_changes(&self) -> Result<bool, GitError> {
+        let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
+        Ok(!self.success(&args)?.stdout.is_empty())
+    }
+
+    /// The commits HEAD has that `base` does not, newest first.
+    pub(crate) fn commits_since(&self, base: &CommitSha) -> Result<Vec<LoggedCommit>, GitError> {
+        let range = format!("{base}..HEAD");
+        let format =
+            "--format=%H%x1f%s%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1f)%x1e";
+        let args = ["log", format, &range];
+        let listing = text(&args, self.success(&args)?)?;
+        listing
+            .split('\x1e')
+            .map(|record| record.trim_start_matches('\n'))
+            .filter(|record| !record.is_empty())
+            .map(|record| {
+                let mut fields = record.split('\x1f');
+                let (Some(sha), Some(subject)) = (fields.next(), fields.next()) else {
+                    return Err(GitError::Output {
+                        command: args.join(" "),
+                        reason: format!("printed a record without a subject: {record:?}"),
+                    });
+                };
+                Ok(LoggedCommit {
+                    sha: CommitSha(sha.to_owned()),
+                    subject: subject.to_owned(),
+                    issues: fields
+                        .map(str::trim)
+                        .filter(|issue| !issue.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// Stages every change and commits it with `message` and `trailers`, through the repository's
+    /// hooks.
+    pub(crate) fn commit_all(
+        &self,
+        message: &str,
+        trailers: &[String],
+    ) -> Result<CommitSha, GitError> {
+        self.success(&["add", "--all"])?;
+        let trailers: Vec<String> = trailers
+            .iter()
+            .map(|trailer| format!("--trailer={trailer}"))
+            .collect();
+        let mut args = vec!["commit", "--file=-"];
+        args.extend(trailers.iter().map(String::as_str));
+        let output = self.call(&args, Some(message))?;
+        if !output.status.success() {
+            return Err(failed(&args, &output));
+        }
+        let args = ["rev-parse", "HEAD"];
+        sha(&args, self.success(&args)?)
+    }
+
+    /// Pushes `branch` to the remote and tracks it there.
+    pub(crate) fn push(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["push", "--set-upstream", REMOTE, branch])
+            .map(drop)
+    }
+
+    /// Whether the repository has a local `branch`.
+    pub(crate) fn has_local_branch(&self, branch: &str) -> Result<bool, GitError> {
+        let reference = format!("refs/heads/{branch}");
+        let args = ["show-ref", "--verify", "--quiet", &reference];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failed(&args, &output)),
+        }
+    }
+
+    /// Whether the remote has `branch`, asking the remote rather than the last fetch.
+    pub(crate) fn has_remote_branch(&self, branch: &str) -> Result<bool, GitError> {
+        let reference = format!("refs/heads/{branch}");
+        let args = ["ls-remote", "--exit-code", "--heads", REMOTE, &reference];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(2) => Ok(false),
+            _ => Err(failed(&args, &output)),
+        }
+    }
+
+    /// Moves HEAD to the local `branch`, carrying uncommitted changes as `git switch` does.
+    pub(crate) fn switch(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["switch", branch]).map(drop)
+    }
+
+    /// Creates `branch` at HEAD and moves to it.
+    pub(crate) fn switch_new(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["switch", "--create", branch]).map(drop)
+    }
+
+    /// Fetches the remote's `branch` and moves to a local branch that tracks it.
+    pub(crate) fn switch_remote(&self, branch: &str) -> Result<(), GitError> {
+        let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
+        self.success(&["fetch", REMOTE, &refspec])?;
+        let upstream = format!("{REMOTE}/{branch}");
+        self.success(&["switch", "--create", branch, "--track", &upstream])
+            .map(drop)
+    }
+
+    fn call(&self, args: &[&str], input: Option<&str>) -> Result<Output, GitError> {
+        call(&self.root, args, input)
+    }
+
+    fn success(&self, args: &[&str]) -> Result<Output, GitError> {
+        let output = self.call(args, None)?;
+        if output.status.success() {
+            Ok(output)
+        } else {
+            Err(failed(args, &output))
+        }
+    }
+}
+
+/// Runs `git` in `dir`. Its stdin is `input` or nothing, and its output is captured: the step tools
+/// speak MCP on their own stdin and stdout. It never prompts for credentials, which would wait on a
+/// terminal nobody watches.
+fn call(dir: &Path, args: &[&str], input: Option<&str>) -> Result<Output, GitError> {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(GitError::Spawn)?;
+    if let Some(input) = input {
+        let mut stdin = child.stdin.take().expect("stdin was piped above");
+        stdin.write_all(input.as_bytes()).map_err(GitError::Spawn)?;
+    }
+    child.wait_with_output().map_err(GitError::Spawn)
+}
+
+fn failed(args: &[&str], output: &Output) -> GitError {
+    let mut both = output.stdout.clone();
+    both.extend_from_slice(&output.stderr);
+    GitError::Failed {
+        command: args.join(" "),
+        status: output.status,
+        output: output::tail(&both).trim_end().to_owned(),
+    }
+}
+
+fn text(args: &[&str], output: Output) -> Result<String, GitError> {
+    String::from_utf8(output.stdout).map_err(|_| GitError::Output {
+        command: args.join(" "),
+        reason: "printed what is not UTF-8".to_owned(),
+    })
+}
+
+fn sha(args: &[&str], output: Output) -> Result<CommitSha, GitError> {
+    let printed = text(args, output)?;
+    let sha = printed.trim();
+    if sha.is_empty() || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(GitError::Output {
+            command: args.join(" "),
+            reason: format!("printed {printed:?}, which is not a commit hash"),
+        });
+    }
+    Ok(CommitSha(sha.to_owned()))
+}

@@ -9,16 +9,11 @@
 
 ## 구성
 
-지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 앞으로 더할 crate는 다음과 같다.
+지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 앞으로 더할 것은 다음과 같다.
 
-| 크레이트 | 맡는 일 | 의존하는 크레이트 |
-| --- | --- | --- |
-| `steprail-cli` | 바이너리 셋과 그 일. 래퍼 `steprail-claude`·`steprail-codex`, 단계 도구를 띄우는 `steprail mcp` | `steprail-contract`, `steprail-multica` |
-
-- git은 `git` CLI로 부른다. 소유자의 자격 증명 도우미와 Multica가 만든 checkout을 그대로 써야 하기 때문이다.
+- 래퍼 `steprail-claude`와 `steprail-codex`는 `steprail-cli`의 바이너리로 더한다.
 - 플러그인은 `plugin/`에 둔다. 빌드 도구는 5번 마일스톤에서 정한다.
-- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 앞으로 예상하는 것은 `anyhow`, `clap`, `rmcp`(MCP 서버),
-  `tokio`, `sha2`다.
+- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 앞으로 예상하는 것은 사진의 해시를 구할 `sha2`다.
 
 ## 검증 방식
 

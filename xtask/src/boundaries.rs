@@ -8,6 +8,7 @@ use cargo_metadata::MetadataCommand;
 
 /// Each workspace crate and the workspace crates it may depend on, in any dependency kind.
 const ALLOWED: &[(&str, &[&str])] = &[
+    ("steprail-cli", &["steprail-contract", "steprail-multica"]),
     ("steprail-contract", &[]),
     ("steprail-multica", &[]),
     ("xtask", &["steprail-contract"]),
