@@ -1,10 +1,13 @@
 //! Repository checks that no linter covers, run as `cargo xtask <command>`.
 //!
-//! - `check`: crate boundaries (`boundaries.rs`) and glossary words (`glossary.rs`).
+//! - `check`: crate boundaries (`boundaries.rs`), glossary words (`glossary.rs`) and contract freshness
+//!   (`contracts.rs`).
+//! - `contracts`: render the contracts into `contracts/` (`contracts.rs`).
 //! - `commit-msg <file>`: the commit message form (`commit_msg.rs`), run by `.githooks/commit-msg`.
 
 mod boundaries;
 mod commit_msg;
+mod contracts;
 mod glossary;
 
 use std::path::{Path, PathBuf};
@@ -17,8 +20,10 @@ fn main() -> ExitCode {
         Some("check") => {
             let mut findings = boundaries::check(&root);
             findings.extend(glossary::check(&root));
+            findings.extend(contracts::check(&root));
             findings
         }
+        Some("contracts") => contracts::write(&root),
         Some("commit-msg") => match args.get(1) {
             Some(path) => match std::fs::read_to_string(path) {
                 Ok(message) => commit_msg::check(&message, &commit_msg::scopes(&root)),
@@ -26,7 +31,7 @@ fn main() -> ExitCode {
             },
             None => vec!["usage: cargo xtask commit-msg <file>".to_owned()],
         },
-        _ => vec!["usage: cargo xtask <check | commit-msg <file>>".to_owned()],
+        _ => vec!["usage: cargo xtask <check | contracts | commit-msg <file>>".to_owned()],
     };
     if findings.is_empty() {
         return ExitCode::SUCCESS;

@@ -7,13 +7,17 @@ what comes next is `docs/design/implementation-plan.md`.
 
 | Part | Where | What it is |
 |---|---|---|
-| Repository checks | `xtask` | Checks no linter covers: crate boundaries, glossary words, commit messages. Run as `cargo xtask`. |
+| Contracts | `crates/steprail-contract` | The formats Steprail versions because tools built apart from it read or write them. Today the repository contract `steprail.toml`, read at a run's base commit: its setup commands and writable paths. |
+| Rendered contracts | `contracts/` | Schemas rendered from `steprail-contract`, one file per contract and major version (`<contract>.v<major>.<format>`). Never edited by hand. |
+| Repository checks | `xtask` | Checks no linter covers (crate boundaries, glossary words, commit messages, contract freshness) and contract rendering. Run as `cargo xtask`. |
 
 ## Layout
 
 ```
+crates/<name>/    Rust crates, one responsibility each, named steprail-<part>
+contracts/        rendered contract schemas, committed
 xtask/            repository checks (cargo xtask)
-docs/             architecture and glossary
+docs/             architecture, glossary, decision records, design records and premise checks
 .claude/rules/    conventions, each loaded when a file it names is read
 .githooks/        git hooks (mise run setup points git at them)
 ```
@@ -22,7 +26,8 @@ docs/             architecture and glossary
 
 | New part | Goes in | Its first commit also |
 |---|---|---|
-| A Rust crate | `crates/steprail-<part>/`, inheriting `[workspace.package]` and `[lints]` | lists it in `xtask/src/boundaries.rs` and § Dependency rules. The first crate also adds `"crates/*"` to the workspace `members`, `"crates/**/*.rs"` and `"crates/*/Cargo.toml"` to the `paths:` of `.claude/rules/rust.md`, and `"crates/**"` to those of `.claude/rules/naming.md`. |
+| A Rust crate | `crates/steprail-<part>/`, inheriting `[workspace.package]` and `[lints]` | lists it in `xtask/src/boundaries.rs` and § Dependency rules |
+| A rendered contract | `contracts/<contract>.v<major>.<format>` | an entry in `xtask/src/contracts.rs` |
 | A workspace dependency | `[workspace.dependencies]` in the root `Cargo.toml`, used by `<name>.workspace = true` | |
 
 ## Dependency rules
@@ -31,4 +36,5 @@ docs/             architecture and glossary
 
 | Crate | May depend on (workspace crates) | Why |
 |---|---|---|
-| `xtask` | none | It checks the repository from outside the product. |
+| `steprail-contract` | none | Tools built apart from Steprail read its formats; it pulls in no code that runs a run. |
+| `xtask` | `steprail-contract` | It renders the contracts from the crate that owns them. |

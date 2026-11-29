@@ -1,0 +1,128 @@
+//! What a maintainer meets when `steprail.toml` is right, and when it is wrong.
+
+use steprail_contract::{ContractError, RepoContract};
+
+const FULL: &str = r#"
+version = 0
+
+[[setup]]
+run = "pnpm install --frozen-lockfile"
+timeout = "20m"
+
+[[setup]]
+run = "cargo fetch"
+
+[[writable]]
+path = "~/Library/pnpm/store/"
+
+[[writable]]
+path = "/opt/cache"
+"#;
+
+#[test]
+fn a_contract_reads_with_its_defaults() {
+    let contract = RepoContract::parse(FULL).unwrap();
+    let setup: Vec<(&str, u64)> = contract
+        .setup
+        .iter()
+        .map(|command| {
+            (
+                command.run.as_ref(),
+                command.timeout.duration().as_secs().unsigned_abs(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        setup,
+        [
+            ("pnpm install --frozen-lockfile", 1200),
+            ("cargo fetch", 600)
+        ]
+    );
+    let writable: Vec<&str> = contract
+        .writable
+        .iter()
+        .map(|writable| writable.path.as_ref())
+        .collect();
+    assert_eq!(writable, ["~/Library/pnpm/store", "/opt/cache"]);
+
+    let bare = RepoContract::parse("version = 0").unwrap();
+    assert!(bare.setup.is_empty() && bare.writable.is_empty());
+}
+
+#[test]
+fn the_version_is_judged_before_the_keys_a_newer_one_may_add() {
+    assert!(matches!(
+        RepoContract::parse("version = 1\n[review]\nquorum = 2\n"),
+        Err(ContractError::UnsupportedVersion { found: 1, reads: 0 })
+    ));
+    for text in ["[[setup]]\nrun = \"make\"\n", "version = \"0\""] {
+        assert!(
+            matches!(
+                RepoContract::parse(text),
+                Err(ContractError::MissingVersion { reads: 0 })
+            ),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_bad_value_is_refused_where_it_is() {
+    for (text, expected) in [
+        (FULL.replace("cargo fetch", " "), "`run` is blank"),
+        (FULL.replace("20m", "20"), "is not a duration with units"),
+        (FULL.replace("20m", "0s"), "is not positive"),
+        (format!("{FULL}retries = 2\n"), "unknown field `retries`"),
+        (writable("cache"), "it is relative"),
+        (writable("~"), "the whole home directory"),
+        (writable("~/"), "the whole home directory"),
+        (writable("/"), "the whole file system"),
+        (writable("~/.cache/*"), "it is a pattern"),
+        (writable("~/.cache/../.ssh"), "`..` component"),
+        (writable("~/.cache//pnpm"), "empty, `.` or `..` component"),
+        (writable("~\\.cache"), "it is relative"),
+        (writable("~/.cache\\pnpm"), "holds `\\`"),
+    ] {
+        let error = RepoContract::parse(&text).unwrap_err();
+        assert!(matches!(error, ContractError::Syntax(_)), "{error}");
+        let message = error.to_string();
+        assert!(message.contains(expected), "{expected}: {message}");
+        assert!(message.contains("line"), "no location in: {message}");
+    }
+}
+
+#[test]
+fn every_rule_across_fields_is_reported_at_once() {
+    let text = format!(
+        "{}{}",
+        writable("~/.cargo/registry/"),
+        "[[writable]]\npath = \"~/.cargo/registry\"\n[[writable]]\npath = \"/tmp/a\"\n[[writable]]\npath = \"/tmp/a\"\n"
+    );
+    let Err(ContractError::Invalid(problems)) = RepoContract::parse(&text) else {
+        panic!("duplicates were accepted");
+    };
+    assert_eq!(
+        problems,
+        [
+            "`writable` lists `/tmp/a` more than once",
+            "`writable` lists `~/.cargo/registry` more than once",
+        ]
+    );
+}
+
+#[test]
+fn the_schema_pins_the_version_and_refuses_unknown_keys() {
+    let schema = serde_json::to_value(RepoContract::schema()).unwrap();
+    assert_eq!(schema["title"], "steprail.toml");
+    assert_eq!(schema["properties"]["version"]["const"], 0);
+    assert_eq!(schema["additionalProperties"], false);
+}
+
+fn writable(path: &str) -> String {
+    format!("version = 0\n[[writable]]\npath = {}\n", toml_string(path))
+}
+
+fn toml_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\"))
+}

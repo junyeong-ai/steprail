@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "Run": {
+      "description": "A command line, run with `sh -c` at the checkout's root.",
+      "minLength": 1,
+      "pattern": "\\S",
+      "type": "string"
+    },
+    "SetupCommand": {
+      "additionalProperties": false,
+      "description": "A command that prepares a fresh checkout.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
+    "Timeout": {
+      "default": "10m",
+      "description": "A positive duration with units, such as `90s`, `10m` or `1h 30m`.",
+      "examples": [
+        "90s",
+        "10m",
+        "1h 30m"
+      ],
+      "type": "string"
+    },
+    "Writable": {
+      "additionalProperties": false,
+      "description": "A path outside the workdir that the agent CLI's commands may write.",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/WritablePath",
+          "description": "The path. Where a tool writes somewhere else on another system, list each, such as\n`~/Library/pnpm/store` on macOS and `~/.local/share/pnpm/store` on Linux. A path a machine\ndoes not have keeps no agent CLI from starting there."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "WritablePath": {
+      "description": "A directory or file from the home directory (`~/`) or the root (`/`), with `/` between its components. Not the home directory or the root themselves, no `*`, `?` or `[`, and no empty, `.` or `..` component.",
+      "examples": [
+        "~/.cargo/registry",
+        "~/Library/pnpm/store"
+      ],
+      "pattern": "^(~/|/).",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a repository declares for Steprail to follow, in `steprail.toml` at its root.",
+  "properties": {
+    "setup": {
+      "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",
+      "items": {
+        "$ref": "#/$defs/SetupCommand"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": 0,
+      "description": "The contract version. This version of Steprail reads `0`.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "writable": {
+      "description": "Where the agent CLI's commands may write outside the workdir and the temporary folder, such as\nthe caches of the tools they run. The wrapper's and the step tools' own commands need none of\nit, since they run outside the sandbox.",
+      "items": {
+        "$ref": "#/$defs/Writable"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "title": "steprail.toml",
+  "type": "object"
+}

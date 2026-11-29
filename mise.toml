@@ -25,6 +25,10 @@ run = [
   "cargo xtask check",
 ]
 
+[tasks.contracts]
+description = "Rewrite contracts/ from the types that render them"
+run = "cargo xtask contracts"
+
 [tasks.test]
 description = "Every test"
 run = "cargo nextest run --workspace --locked --no-tests=pass"

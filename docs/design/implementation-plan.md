@@ -9,18 +9,18 @@
 
 ## 구성
 
+지금 있는 crate는 [architecture.md](../architecture.md)가 말한다. 앞으로 더할 crate는 다음과 같다.
+
 | 크레이트 | 맡는 일 | 의존하는 크레이트 |
 | --- | --- | --- |
-| `steprail-contract` | Steprail이 버전을 매기는 형식: 저장소 계약 `steprail.toml`, 사진 목록, 트레일러, 단계 보고. 스키마를 `contracts/`에 렌더링한다 | 없음 |
 | `steprail-multica` | Multica의 약속된 표면: integration contract인 환경 변수 다섯 개와, `multica` CLI 호출과 그 JSON 출력 | 없음 |
-| `steprail-cli` | 바이너리 셋과 그 일. 래퍼 `steprail-claude`·`steprail-codex`, 단계 도구를 띄우는 `steprail mcp` | 위의 둘 |
+| `steprail-cli` | 바이너리 셋과 그 일. 래퍼 `steprail-claude`·`steprail-codex`, 단계 도구를 띄우는 `steprail mcp` | `steprail-contract`, `steprail-multica` |
 
-- 경계는 그것이 지켜 주는 것이 있는 곳에만 둔다. 계약은 하네스 도구와 다른 커밋의 플러그인이 읽으므로, 실행 코드를 끌어들이지 않는다. Multica는
-  빨리 바뀌는 바깥 플랫폼이므로, 그 변화가 `steprail-multica` 안에서 끝나게 한다.
+- `steprail-multica`를 따로 두는 것은, 빨리 바뀌는 바깥 플랫폼인 Multica의 변화가 그 crate 안에서 끝나게 하려는 것이다.
 - git은 `git` CLI로 부른다. 소유자의 자격 증명 도우미와 Multica가 만든 checkout을 그대로 써야 하기 때문이다.
 - 플러그인은 `plugin/`에 둔다. 빌드 도구는 5번 마일스톤에서 정한다.
-- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 지금 예상하는 것은 `serde`, `serde_json`, `toml`,
-  `schemars`, `thiserror`, `anyhow`, `clap`, `rmcp`(MCP 서버), `tokio`, `sha2`다.
+- 의존성은 처음 더하는 날의 레지스트리 버전으로 더한다(`.claude/rules/rust.md`). 앞으로 예상하는 것은 `anyhow`, `clap`, `rmcp`(MCP 서버),
+  `tokio`, `sha2`다.
 
 ## 검증 방식
 
@@ -32,15 +32,6 @@
 - 따질 것이 있는 마일스톤은 시작할 때 `docs/design/`에 설계 기록을 쓰고, 그 기록이 이 계획의 해당 항목을 대신한다.
 
 ## 마일스톤
-
-### 1. 공개 계약의 틀
-
-`steprail-contract`와 `contracts/`를 만든다. 저장소 계약은 `version`을 먼저 읽고, 모르는 키를 거부하고, 값마다 형식을 확인해 오류에 위치를
-담는다. 필드는 그것을 읽는 마일스톤에서 더한다. 이번에는 2번이 읽는 `[[setup]]`과 `[[writable]]`만 둔다.
-
-- `cargo xtask`가 스키마를 `contracts/`에 렌더링하고(`mise run contracts`), `cargo xtask check`는 커밋된 스키마가 낡으면 실패한다.
-- `.claude/rules/contracts.md`에 버전 규칙을 적는다. v0은 호환되지 않게 바뀔 수 있고, v1부터는 옛 독자가 무시할 수 있는 필드와 변형만 더한다.
-- 첫 crate이므로 `docs/architecture.md`의 "Where a new part goes"를 따른다.
 
 ### 2. Claude 래퍼
 

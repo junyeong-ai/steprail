@@ -7,7 +7,10 @@ use std::path::Path;
 use cargo_metadata::MetadataCommand;
 
 /// Each workspace crate and the workspace crates it may depend on, in any dependency kind.
-const ALLOWED: &[(&str, &[&str])] = &[("xtask", &[])];
+const ALLOWED: &[(&str, &[&str])] = &[
+    ("steprail-contract", &[]),
+    ("xtask", &["steprail-contract"]),
+];
 
 pub fn check(root: &Path) -> Vec<String> {
     let metadata = match MetadataCommand::new()

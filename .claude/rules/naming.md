@@ -1,5 +1,6 @@
 ---
 paths:
+  - "crates/**"
   - "xtask/**"
   - "docs/glossary.md"
   - "Cargo.toml"

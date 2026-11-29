@@ -1,0 +1,25 @@
+---
+paths:
+  - "crates/steprail-contract/**"
+  - "contracts/**"
+---
+
+# Contracts
+
+The formats Steprail versions because something built apart from it reads or writes them: today the
+repository contract `steprail.toml`. `steprail-contract` owns them, and harness tools read the schemas
+under `contracts/`
+(`docs/decisions/steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md`).
+
+- **The Rust types are the source.** Change a type, run `mise run contracts`, and commit the files it
+  rewrites under `contracts/` with it. `cargo xtask check` fails while one is stale or missing, or while
+  `contracts/` holds a file no type renders.
+- **v0 may change incompatibly.** From v1, a major version only gains optional fields and new variants an
+  older reader can ignore; anything else is a new major version, rendered to a new file.
+- **Add a field when the milestone that reads it lands**, not before. Lists are arrays of tables, so an
+  entry can gain a field within a major version.
+- Every field and variant has a doc comment; it becomes the schema description editors show.
+- A value with its own format is a type that checks it as it is read (`Run`, `Timeout`, `WritablePath`),
+  so the error carries its location. Rules across fields are checked after parsing and reported together.
+- Unknown keys are refused. `version` is read before anything else, so a newer file is reported as newer
+  rather than as unknown keys.

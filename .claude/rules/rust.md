@@ -1,7 +1,9 @@
 ---
 paths:
+  - "crates/**/*.rs"
   - "xtask/**/*.rs"
   - "Cargo.toml"
+  - "crates/*/Cargo.toml"
   - "xtask/Cargo.toml"
 ---
 

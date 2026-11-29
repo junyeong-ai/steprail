@@ -20,6 +20,7 @@ on which.
 | How a name, a file or a commit is formed | `.claude/rules/naming.md`, `.claude/rules/commits.md` |
 | Which language a sentence is written in | `.claude/rules/language.md` |
 | How Rust here is written | `.claude/rules/rust.md` |
+| What a contract (`steprail.toml`) may and may not change | `.claude/rules/contracts.md` |
 | How the rules, hooks and checks are kept | `.claude/rules/harness.md` |
 | Why something is built or decided this way | `docs/decisions/`, in Korean; how a record is written is `.claude/rules/decision-records.md` |
 | What was verified about Multica and the agent CLIs, and how | `docs/premises.md`, in Korean |
@@ -56,6 +57,7 @@ Find the one place a fact lives before writing it again; point to it instead.
 mise run setup        # once per clone: point git at .githooks
 mise run check:fast   # what a commit runs: rustfmt, clippy -D warnings, typos, cargo xtask check
 mise run check        # check:fast, every test (nextest) and cargo deny: before a push
+mise run contracts    # rewrite contracts/ after changing a type a contract is rendered from
 ```
 
 The commit hook refuses a commit on `main`, scans staged changes with `gitleaks`, and runs `check:fast`;
