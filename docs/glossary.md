@@ -13,7 +13,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 
 | 한국어 | English | In code | Meaning | Avoid |
 |---|---|---|---|---|
-| Multica | Multica | `multica` | The platform Steprail runs on. It owns issues, agents, runs, sign-in, notifications and every screen people use. | |
+| Multica | Multica | `multica` | The platform Steprail runs on. It owns issues, agents, runs, sign-in, notifications and the screens the team shares. | |
 | 이슈 | issue | `issue` | Multica's unit of work: what people write, assign to an agent and move through statuses. | |
 | 에이전트 | agent | `agent` | A Multica agent: what an issue is assigned to, with the runtime it runs on. Not the agent CLI. | |
 | 에이전트 CLI | agent CLI | `AgentCli` | The coding agent command line a run starts: Claude Code or Codex, as the runtime profile's protocol family (`claude`, `codex`) names it. | |
@@ -34,11 +34,12 @@ The `Avoid` column lists words that name the same concept and must not appear in
 
 | 한국어 | English | In code | Meaning | Avoid |
 |---|---|---|---|---|
-| Steprail | Steprail | `steprail` | What this repository builds: the wrappers, the step tools and the plugin that make the changes agents leave in a repository trustworthy, on Multica. | |
-| 래퍼 | wrapper | `wrapper`, `steprail-claude`, `steprail-codex` | The command a custom runtime profile names, one per agent CLI. In a run it checks out the repository, prepares the sandbox and then becomes the agent CLI; outside a run, such as a daemon's version probe, it is the agent CLI unchanged. | |
+| Steprail | Steprail | `steprail` | What this repository builds: the step tools, the wrappers and the plugin that make the changes agents leave in a repository trustworthy, on Multica. | |
+| 로컬 세션 | local session | `local_session` | A Claude Code session a person opens at the root of their own checkout, where the repository's harness applies. Its step tools link it to an issue and write to Multica as that person. Where people work. | |
+| 래퍼 | wrapper | `wrapper`, `steprail-claude`, `steprail-codex` | The command a custom runtime profile names, one per agent CLI. In a run it checks out the repository, prepares the sandbox and then becomes the agent CLI at the checkout's root; outside a run, such as a daemon's version probe, it is the agent CLI unchanged. | |
 | 샌드박스 | sandbox | `sandbox` | The agent CLI's own sandbox, as the wrapper sets it for a run. Its commands and file tools write only in the workdir, the temporary folder and the writable paths, and read none of the hidden identities. The agent cannot write the repository's git directory, so only the step tools commit. | |
 | 단계 | step | `step` | One step of the plan a run follows. The agent ends it by calling the step tools. Not a milestone of building Steprail. | |
-| 단계 도구 | step tools | `step_tools` | The MCP server the agent CLI starts for a run, outside the sandbox. At each step boundary the agent calls it, and it runs the repository's checks, commits the step, pushes it and reports to the issue. | |
+| 단계 도구 | step tools | `step_tools` | The MCP server the agent CLI starts, in a local session or a run, outside any sandbox. It links the session to an issue, and at each step boundary the agent calls it to run the repository's checks, commit the step, push it and report to the issue. | |
 | 저장소 계약 | repository contract | `steprail.toml`, `RepoContract` | What a repository declares for Steprail to follow: its setup commands, writable paths, checks, evidence, pull request and approval rules. Read at the base commit a run's branch started from, never from the run's own changes. | |
 | 기준 커밋 | base commit | `base_commit` | The commit on the base branch that a run's branch started from. The repository contract is read there, so a run's own changes to it widen nothing. | |
 | 준비 명령 | setup command | `setup`, `SetupCommand` | A command the repository contract declares to prepare a fresh checkout, such as installing dependencies. The wrapper runs it outside the sandbox before the agent CLI starts. | |

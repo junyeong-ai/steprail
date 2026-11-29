@@ -3,10 +3,11 @@
 상태: 설계, 2026-11-29. 구현 계획의 2번 마일스톤이다. 근거는
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md),
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
-[agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](../decisions/agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md)다.
+[agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](../decisions/agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md),
+[people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)다.
 
-이 마일스톤이 끝나면, 커스텀 런타임 프로필 `steprail-claude`에 묶인 에이전트에게 맡긴 이슈가 샌드박스 안의 Claude Code로 돈다. 단계
-도구는 3번 마일스톤에서 더한다.
+래퍼는 사람 없이 맡긴 Multica 실행을 위한 길이다. 이 마일스톤이 끝나면, 커스텀 런타임 프로필 `steprail-claude`에 묶인 에이전트에게 맡긴
+이슈가 샌드박스 안의 Claude Code로 돈다. 저장소의 하네스는 로컬 세션과 똑같이 적용된다. 단계 도구는 3번 마일스톤에서 먼저 만든다.
 
 ## 데몬이 래퍼를 부르는 모양
 
@@ -26,7 +27,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 | 장면 | 래퍼가 하는 일 |
 | --- | --- |
 | 데몬의 버전 확인이나 모델 확인(`MULTICA_TASK_ID`가 없다) | 받은 인자 그대로 `claude`를 `exec`한다 |
-| 저장소가 하나인 프로젝트의 이슈 | checkout, 기준 커밋의 계약, 준비 명령, 샌드박스, `exec` |
+| 저장소가 하나인 프로젝트의 이슈 | checkout, 기준 커밋의 계약, 준비 명령, 샌드박스, checkout의 루트에서 `exec` |
 | 같은 이슈의 다음 실행 | `multica repo checkout`이 남겨 둔 checkout을 쓰고, 계약은 기준 커밋에서 다시 읽고, 준비 명령을 다시 돌린다 |
 | 채팅 실행, 또는 저장소가 없는 프로젝트의 이슈 | checkout 없이, 선언 없는 계약으로 샌드박스 안에서 돈다 |
 | 저장소가 둘 이상인 프로젝트 | 거절한다. 어느 저장소의 계약을 따를지 정할 수 없다 |
@@ -36,6 +37,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 | 준비 명령이 실패하거나 시간을 넘긴다 | 거절한다. 어느 명령이 어떻게 끝났는지 남긴다 |
 | 샌드박스를 띄울 수 없는 기계 | `failIfUnavailable`에 따라 Claude가 시작을 거절한다 |
 | 쓰기 경로가 가려 둔 신원을 품는다(`~/.config`와 `~/.config/gcloud`) | 가려 둔 경로를 `denyWrite`에도 넣는다 |
+| 에이전트의 사용자 인자나 `--settings`가 경계를 넓힌다(`--add-dir`, `--setting-sources`, `--plugin-dir`, `sandbox`, `permissions.additionalDirectories`) | 거절한다. 조용히 빼면 에이전트를 설정한 사람이 뜻한 것과 다르게 돈다 |
 
 거절은 이슈에 댓글로 이유를 남기고 0이 아닌 상태로 끝낸다. 댓글로 시작된 실행은 그 댓글의 스레드 아래에 답한다. Multica가 위에 놓인
 댓글을 거부하기 때문이다. 이슈에 남기는 글은 사람이 읽는 제품 문구이므로 한국어 합니다체로 쓴다.
@@ -51,11 +53,18 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
    어디서 읽을지 모르기 때문이다.
 5. `git show <기준 커밋>:steprail.toml`을 읽는다.
 6. 준비 명령을 checkout의 루트에서 `sh -c`로, 샌드박스 밖에서 차례로 돌린다. 출력은 stderr로 보낸다. 시간을 넘기면 프로세스 묶음째 끝낸다.
-7. 인자를 다시 짜서 `claude`를 `exec`한다.
+7. 인자를 다시 짜서 `claude`를 checkout의 루트에서 `exec`한다. 저장소가 없으면 Multica처럼 작업 폴더에서 띄운다.
 
 ## 정한 것
 
 - **래퍼는 자기 stdout에 쓰지 않는다.** stdout은 데몬과 Claude 사이의 stream-json이다. 래퍼의 말은 stderr로 간다.
+- **에이전트는 checkout의 루트에서 시작한다.** Multica처럼 작업 폴더에서 시작하면 저장소의 스킬과 훅이 실리지 않고, 지침과 규칙은
+  저장소 파일을 연 뒤에야 붙는다([premises.md](../premises.md)의 4절). 루트에서 시작하면 상위 폴더인 작업 폴더의 Multica 브리프는 조상
+  `CLAUDE.md`로 실린다. Multica가 작업 폴더에 둔 스킬은 `--add-dir=<작업 폴더>`로 싣는다. `--add-dir`은 여러 값을 받으므로 `=`로 붙여
+  넘긴다. 작업 폴더는 원래 에이전트가 쓰는 곳이라 쓰기 범위는 넓어지지 않는다.
+- **checkout 루트의 `.claude/settings.json`과 `.claude/settings.local.json`에는 쓰지 못하게 한다.** 루트에서 시작하면 이 파일의 훅이
+  샌드박스 밖에서 돈다. 사람 없이 도는 실행이 자기 다음 세션의 훅을 고치지 못하게 하려는 것이다. 저장소의 Claude 설정을 바꾸는 일은
+  로컬 세션에서 한다.
 - **진짜 `claude`는 데몬의 PATH에서 찾는다.** 래퍼의 이름이 `steprail-claude`라서 자기 자신과 겹치지 않는다.
 - **설정은 인라인 JSON으로 넘긴다.** Claude Code는 `--settings`에 파일 대신 JSON 문자열을 받는다(2.1.332의 도움말). 파일로 두면 샌드박스가
   쓸 수 있는 임시 폴더에 두거나 실행이 끝난 뒤에 지워야 한다. 인라인이면 에이전트가 고칠 파일이 없고 남는 파일도 없다.
@@ -76,6 +85,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 
 ## 실제 Multica에서 확인할 것
 
+- 루트에서 띄운 실행에 저장소의 지침, 규칙, 스킬, 훅과 Multica의 브리프, 스킬이 함께 실리는지.
 - 실행 안에서 `~/.ssh`와 `~/.multica` 읽기, 작업 폴더 밖 쓰기, git 디렉터리 쓰기가 거부되고, 테스트 실행 같은 일반 작업은 되는지.
 - `~/.config`처럼 가려 둔 경로를 품는 쓰기 경로를 열어도, 그 안의 가려 둔 경로 쓰기는 거부되는지.
 - 실행 기록과 결과 댓글이 래퍼 없이 돌린 실행과 같은지.
