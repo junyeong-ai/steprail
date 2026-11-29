@@ -16,6 +16,10 @@ name = "steprail-claude"
 path = "src/bin/steprail_claude.rs"
 
 [[bin]]
+name = "steprail-codex"
+path = "src/bin/steprail_codex.rs"
+
+[[bin]]
 name = "steprail-smoke"
 path = "src/bin/steprail_smoke.rs"
 
@@ -34,6 +38,7 @@ steprail-contract.workspace = true
 steprail-multica.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 tokio.workspace = true
 
 [lints]

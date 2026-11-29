@@ -3,7 +3,7 @@
 //! at the checkout's root, in Claude Code's sandbox, with the step tools as its MCP server.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::{Map, Value, json};
@@ -251,7 +251,7 @@ fn unreadable(flag: &'static str, reason: String) -> Refusal {
 /// Commands may reach services on localhost, such as the daemon `multica repo checkout` asks or a
 /// test database. A machine where the sandbox cannot start runs no session.
 fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
-    let start = utf8("the start folder", prepared.start())?;
+    let start = super::utf8("the start folder", prepared.start())?;
     let agent_cli_settings: Vec<(String, String)> = AGENT_CLI_SETTINGS
         .iter()
         .map(|setting| match setting {
@@ -268,7 +268,7 @@ fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
         .checkout
         .iter()
         .flat_map(|checkout| &checkout.git_dirs)
-        .map(|dir| utf8("the checkout's git directory", dir).map(str::to_owned))
+        .map(|dir| super::utf8("the checkout's git directory", dir).map(str::to_owned))
         .collect::<Result<Vec<String>, Refusal>>()?;
     let hidden = || hidden::DIRECTORIES.iter().chain(hidden::FILES).copied();
     let deny_write: Vec<String> = ["**/.git"]
@@ -334,7 +334,7 @@ fn command(
     if prepared.checkout.is_some() {
         servers.insert(
             STEP_TOOLS_SERVER.to_owned(),
-            json!({"command": utf8("the step tools", step_tools)?, "args": ["mcp"]}),
+            json!({"command": super::utf8("the step tools", step_tools)?, "args": ["mcp"]}),
         );
     }
     let settings = settings(prepared, incoming)?;
@@ -355,13 +355,6 @@ fn command(
     }
     claude.args(&arguments.passed).current_dir(prepared.start());
     Ok(claude)
-}
-
-fn utf8<'a>(what: &'static str, path: &'a Path) -> Result<&'a str, Refusal> {
-    path.to_str().ok_or_else(|| Refusal::Path {
-        what,
-        path: PathBuf::from(path),
-    })
 }
 
 #[cfg(test)]

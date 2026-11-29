@@ -77,6 +77,14 @@ pub fn claude_wrapper(args: Vec<OsString>) -> ExitCode {
     wrapper::claude::main(args)
 }
 
+/// Runs `steprail-codex` with the arguments after its name: Codex unchanged outside a run and for
+/// any call that is not `app-server`, and in a run Codex in its sandbox with the step tools, its
+/// threads opened at the checkout's root. It returns only when it does not become Codex or when
+/// the Codex it relays to ends.
+pub fn codex_wrapper(args: Vec<OsString>) -> ExitCode {
+    wrapper::codex::main(args)
+}
+
 /// Runs `steprail-smoke` with the arguments after its name: outside a run, the check of a Multica
 /// deployment, which exits with failure when anything Steprail relies on does not hold; in a run,
 /// the probe the daemon starts for the check's issue.

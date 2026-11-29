@@ -4,6 +4,7 @@
 //! says is refused on its issue rather than started with less than the contract asks.
 
 pub(crate) mod claude;
+pub(crate) mod codex;
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -125,6 +126,12 @@ pub(crate) enum Refusal {
     StepToolsMissing(PathBuf),
     #[error("{what}의 경로가 UTF-8이 아니어서 샌드박스 설정에 적을 수 없습니다: {}", path.display())]
     Path { what: &'static str, path: PathBuf },
+    #[error(
+        "Steprail은 Codex 0.172.0부터 샌드박스 설정을 확인했습니다. 데몬이 도는 기계의 Codex를 올리면 이 실행을 맡습니다. 찾은 것: {0}"
+    )]
+    CodexVersion(String),
+    #[error("Codex의 설정 `CODEX_HOME/config.toml`을 읽지 못했습니다: {0}")]
+    CodexConfig(String),
     #[error("실행의 작업 폴더를 읽지 못했습니다: {0}")]
     Workdir(#[source] io::Error),
     #[error("래퍼 자신의 경로를 읽지 못했습니다: {0}")]
@@ -232,6 +239,14 @@ fn only_repository(resources: Vec<ProjectResource>) -> Result<Option<Repository>
         0 | 1 => Ok(repositories.pop()),
         count => Err(Refusal::Repositories(count)),
     }
+}
+
+/// `path` as the text an agent CLI's settings hold, refused when it is not UTF-8.
+fn utf8<'a>(what: &'static str, path: &'a Path) -> Result<&'a str, Refusal> {
+    path.to_str().ok_or_else(|| Refusal::Path {
+        what,
+        path: PathBuf::from(path),
+    })
 }
 
 /// The `steprail` binary installed beside the running wrapper.
