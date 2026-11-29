@@ -12,7 +12,7 @@ checkout하고, 저장소 계약의 준비 명령을 돌린다. 그런 다음 ch
 
 ## 설치
 
-이 저장소의 checkout에서 설치한다. `steprail`과 `steprail-claude`가 함께 `~/.cargo/bin`에 놓인다. 래퍼는 단계 도구를 자기 옆의 `steprail`에서
+이 저장소의 checkout에서 설치한다. `steprail`, `steprail-claude`, `steprail-smoke`가 함께 `~/.cargo/bin`에 놓인다. 래퍼는 단계 도구를 자기 옆의 `steprail`에서
 찾으므로, 둘은 같은 폴더에 있어야 한다. 그 폴더는 데몬의 `PATH`에 있어야 한다.
 
 ```bash
