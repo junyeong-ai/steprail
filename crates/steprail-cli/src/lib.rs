@@ -13,6 +13,7 @@ mod mcp;
 mod output;
 mod pictures;
 mod plan_revision;
+mod pull_request;
 mod setup;
 mod smoke;
 mod step_report;

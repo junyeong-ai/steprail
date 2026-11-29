@@ -234,6 +234,27 @@ impl Git {
         if !output.status.success() {
             return Err(failed(&args, &output));
         }
+        self.head()
+    }
+
+    /// The remote's default branch, as `origin/HEAD` names it, such as `main`.
+    pub(crate) fn default_branch(&self) -> Result<String, GitError> {
+        let args = ["symbolic-ref", "--short", REMOTE_HEAD];
+        let printed = text(&args, self.success(&args)?)?;
+        let named = printed.trim();
+        named
+            .strip_prefix(REMOTE)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .filter(|branch| !branch.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| GitError::Output {
+                command: args.join(" "),
+                reason: format!("printed {named:?}, which is not a branch of {REMOTE}"),
+            })
+    }
+
+    /// The commit HEAD is at.
+    pub(crate) fn head(&self) -> Result<CommitSha, GitError> {
         let args = ["rev-parse", "HEAD"];
         sha(&args, self.success(&args)?)
     }

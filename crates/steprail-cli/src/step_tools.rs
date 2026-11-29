@@ -18,6 +18,7 @@ use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{self, Draft, PlanError, PlanRevision, Related, Relation, Requirements};
+use crate::pull_request::{self, PullRequestReport, Request, Unopened};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::{self, GatherError, Plans};
 
@@ -62,8 +63,28 @@ pub(crate) enum StepError {
     Detached,
     #[error("no file changed since the last commit, so there is no step to commit")]
     NothingChanged,
-    #[error("{0}")]
+    #[error("Nothing was committed: {0}")]
     CheckFailed(Box<Failure>),
+    #[error("No pull request was opened or updated: {0}")]
+    PullRequestCheckFailed(Box<Failure>),
+    #[error("the pull request title is blank or spans lines")]
+    PullRequestTitle,
+    #[error(
+        "this repository's contract declares no `[pull_request]` command, so the step tools open no pull request; tell the person the work on `{branch}` is ready for review"
+    )]
+    NoPullRequestCommand { branch: String },
+    #[error(
+        "files changed since the last commit; end the step with finish_step first, so the pull request holds them"
+    )]
+    UncommittedChanges,
+    #[error("`{branch}` has no commit since the base commit, so there is nothing to review")]
+    NothingToReview { branch: String },
+    #[error(
+        "the checks passed, but `{branch}` could not be pushed, so no pull request was opened or updated: {source}"
+    )]
+    PushRefused { branch: String, source: GitError },
+    #[error(transparent)]
+    PullRequest(#[from] Unopened),
     #[error("cannot run the checks: {0}")]
     Checks(#[source] io::Error),
     #[error(
@@ -498,6 +519,86 @@ impl StepTools {
             in_flight.as_ref().err(),
             &linked.issue.key,
         ))
+    }
+
+    /// Hands the issue's work over for review: runs every check, pushes the branch, opens or
+    /// updates its pull request by the contract's command and posts where it is on the issue.
+    pub(crate) fn open_pull_request(&self, title: &str, body: &str) -> Result<String, StepError> {
+        let title = title.trim();
+        if title.is_empty() || title.contains('\n') {
+            return Err(StepError::PullRequestTitle);
+        }
+        let linked = self.linked()?;
+        let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
+        let base = Base::read(&self.git)?;
+        let Some((contract, command)) = base.contract.as_ref().and_then(|contract| {
+            contract
+                .pull_request
+                .as_ref()
+                .map(|command| (contract, command))
+        }) else {
+            return Err(StepError::NoPullRequestCommand { branch });
+        };
+        if self.git.has_changes()? {
+            return Err(StepError::UncommittedChanges);
+        }
+        if self.git.commits_since(&base.commit)?.is_empty() {
+            return Err(StepError::NothingToReview { branch });
+        }
+        let passed = match checks::run(self.git.root(), &contract.checks, CheckWhen::PullRequest)
+            .map_err(StepError::Checks)?
+        {
+            Checked::AllPassed(passed) => passed,
+            Checked::Failed(failure) => {
+                return Err(StepError::PullRequestCheckFailed(Box::new(failure)));
+            }
+        };
+        if let Err(source) = self.git.push(&branch) {
+            return Err(StepError::PushRefused { branch, source });
+        }
+        let base_branch = self.git.default_branch()?;
+        let url = pull_request::open(
+            self.git.root(),
+            command,
+            &Request {
+                title,
+                body: body.trim(),
+                issue_key: &linked.issue.key,
+                issue_branch: &branch,
+                base_branch: &base_branch,
+            },
+        )?;
+        let head = self.git.head()?;
+        let report = PullRequestReport {
+            title,
+            url: &url,
+            issue_branch: &branch,
+            base_branch: &base_branch,
+            head: &head,
+            passed: &passed,
+        };
+        let key = &linked.issue.key;
+        let mut told = format!(
+            "The pull request {url} holds `{branch}` up to {} for `{base_branch}`. Checks passed: {}.",
+            head.short(),
+            if passed.is_empty() {
+                "none declared".to_owned()
+            } else {
+                checks::list(&passed)
+            }
+        );
+        let _ = match self.multica.comment(
+            &linked.issue.id,
+            linked.reply_to.as_ref(),
+            &report.to_string(),
+        ) {
+            Ok(_) => write!(told, " Posted it on {key}."),
+            Err(error) => write!(told, " Could not post it on {key}: {error}"),
+        };
+        if self.run.is_some() {
+            told.push_str(" Move the issue as the workspace's workflow says for work awaiting review, then end this run.");
+        }
+        Ok(told)
     }
 
     /// Posts `report` on the linked issue, with the pictures that differ attached.
@@ -1278,6 +1379,82 @@ esac
                 && told.contains("a blocker would make a cycle"),
             "{told}"
         );
+    }
+
+    #[test]
+    fn a_pull_request_opens_only_for_committed_work_that_passes_every_check() {
+        let root = tempfile::tempdir().unwrap();
+        let at = root.path().display();
+        let (work, tools) = checkout(
+            root.path(),
+            &format!(
+                r#"version = 0
+[[checks]]
+name = "e2e"
+run = "test -e {at}/e2e-passes"
+when = "pull_request"
+[pull_request]
+run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEPRAIL_BASE_BRANCH" > {at}/pr-asked; echo https://example.com/app/pull/7'
+"#
+            ),
+        );
+        assert!(matches!(
+            tools.open_pull_request("Add sign-in", "Adds the form."),
+            Err(StepError::NothingToReview { .. })
+        ));
+        fs::write(work.join("form.txt"), "form").unwrap();
+        assert!(matches!(
+            tools.open_pull_request("Add sign-in", "Adds the form."),
+            Err(StepError::UncommittedChanges)
+        ));
+        tools.finish_step("Add the form", "").unwrap();
+        let refused = tools
+            .open_pull_request("Add sign-in", "Adds the form.")
+            .unwrap_err();
+        assert!(
+            matches!(refused, StepError::PullRequestCheckFailed(_))
+                && refused
+                    .to_string()
+                    .starts_with("No pull request was opened or updated: check `e2e` failed"),
+            "{refused}"
+        );
+        assert!(!root.path().join("pr-asked").exists());
+
+        fs::write(root.path().join("e2e-passes"), "").unwrap();
+        let told = tools
+            .open_pull_request("Add sign-in", "Adds the form.")
+            .unwrap();
+        assert!(
+            told.starts_with(
+                "The pull request https://example.com/app/pull/7 holds `steprail/APP-12` up to "
+            ) && told.contains("Checks passed: e2e (")
+                && told.ends_with("Posted it on APP-12."),
+            "{told}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("pr-asked")).unwrap(),
+            "APP-12 steprail/APP-12 main\n"
+        );
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            posted
+                .starts_with("### 풀 리퀘스트: Add sign-in\n\n<https://example.com/app/pull/7>\n"),
+            "{posted}"
+        );
+    }
+
+    #[test]
+    fn a_pull_request_needs_the_contract_s_command() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(root.path(), "version = 0\n");
+        assert!(matches!(
+            tools.open_pull_request("Add sign-in", ""),
+            Err(StepError::NoPullRequestCommand { branch }) if branch == "steprail/APP-12"
+        ));
+        assert!(matches!(
+            tools.open_pull_request(" \n", ""),
+            Err(StepError::PullRequestTitle)
+        ));
     }
 
     #[test]

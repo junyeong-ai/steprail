@@ -23,8 +23,9 @@ revision; in a Multica run, end the run once the plan is posted, since the appro
 run.
 3. Work in steps. End each step with finish_step: it runs the repository's checks, and when they \
 pass it commits every change, pushes the branch and posts a step report on the issue.
-4. Do not commit or push yourself. A commit made outside finish_step carries no trailers, and the \
-next step report lists it as made outside the step tools.";
+4. When the plan's last step is finished, hand the work over for review with open_pull_request.
+5. Do not commit, push or open a pull request yourself. A commit made outside finish_step carries no \
+trailers, and the next step report lists it as made outside the step tools.";
 
 /// The step tools as an MCP server. A call runs on a blocking thread, one at a time, since each
 /// moves the one checkout the tools serve.
@@ -60,6 +61,15 @@ struct PostPlan {
     /// your reading of their plans show them. Leave it empty when none.
     #[serde(default)]
     related: Vec<Relating>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct OpenPullRequest {
+    /// The pull request's title, one line, written as the repository's conventions require.
+    title: String,
+    /// What the pull request changes and why, in Markdown, for its reviewers: the body the
+    /// repository's pull request template or conventions ask for.
+    body: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -132,6 +142,21 @@ impl Server {
         Parameters(input): Parameters<FinishStep>,
     ) -> Result<String, String> {
         self.call(move |tools| tools.finish_step(&input.title, &input.summary))
+            .await
+    }
+
+    /// Hands the issue's work over for review once its last step is finished, and again after
+    /// steps made for the review. Runs every check the repository declares, including those it
+    /// runs only before a pull request, pushes the branch and runs the repository's pull request
+    /// command, which opens the branch's pull request or updates the open one, then posts its URL
+    /// on the issue. When a check fails, nothing is opened: fix what its output says, finish a
+    /// step and call it again. Call it instead of opening a pull request yourself.
+    #[tool]
+    async fn open_pull_request(
+        &self,
+        Parameters(input): Parameters<OpenPullRequest>,
+    ) -> Result<String, String> {
+        self.call(move |tools| tools.open_pull_request(&input.title, &input.body))
             .await
     }
 }

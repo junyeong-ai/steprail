@@ -94,13 +94,7 @@ impl fmt::Display for StepReport<'_> {
                 "- 검사: 기준 커밋에 `steprail.toml`이 없어 돌린 검사가 없습니다."
             )?,
             Checks::Passed([]) => writeln!(f, "- 검사: 저장소 계약이 선언한 검사가 없습니다.")?,
-            Checks::Passed(passed) => {
-                let passed: Vec<String> = passed
-                    .iter()
-                    .map(|check| format!("`{}` 통과({})", check.name.as_ref(), elapsed(check.took)))
-                    .collect();
-                writeln!(f, "- 검사: {}", passed.join(", "))?;
-            }
+            Checks::Passed(passed) => writeln!(f, "- 검사: {}", passed_in_korean(passed))?,
         }
         match self.push {
             Push::Pushed => writeln!(f, "- push: 원격 저장소에 올렸습니다.")?,
@@ -231,6 +225,15 @@ fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::
 }
 
 /// A duration as people read it in a report: `3초`, `1분 5초`, `1시간 2분`.
+/// The checks that passed, as an issue comment names them: `` `lint` 통과(3초), `test` 통과(1분) ``.
+pub(crate) fn passed_in_korean(passed: &[Passed]) -> String {
+    passed
+        .iter()
+        .map(|check| format!("`{}` 통과({})", check.name.as_ref(), elapsed(check.took)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn elapsed(took: Duration) -> String {
     let seconds = took.as_secs();
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {

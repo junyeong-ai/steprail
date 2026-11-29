@@ -96,11 +96,7 @@ pub(crate) fn list(passed: &[Passed]) -> String {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "check `{}` {}", self.name.as_ref(), self.failed)?;
-        writeln!(
-            f,
-            " after {:.1}s, so nothing was committed.",
-            self.took.as_secs_f64()
-        )?;
+        writeln!(f, " after {:.1}s.", self.took.as_secs_f64())?;
         if !self.passed.is_empty() {
             writeln!(f, "Passed before it: {}.", list(&self.passed))?;
         }
