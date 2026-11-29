@@ -1,0 +1,38 @@
+# cargo-deny: what a dependency may be. `cargo deny check` runs in `mise run check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory fails the check; an exception names the advisory and why it does not apply.
+ignore = []
+
+[licenses]
+# Permissive licences only.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Workspace crates are UNLICENSED and unpublished.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates depend on each other by path; none is published.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

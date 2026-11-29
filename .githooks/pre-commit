@@ -1,0 +1,10 @@
+#!/bin/sh
+# Refuses a commit on main, a staged secret, or a tree that fails the fast checks.
+set -eu
+branch=$(git symbolic-ref --short -q HEAD || true)
+if [ "$branch" = "main" ]; then
+  echo "pre-commit: commit on a branch, not main" >&2
+  exit 1
+fi
+gitleaks git --staged --no-banner --redact
+mise run check:fast

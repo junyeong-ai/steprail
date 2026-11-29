@@ -1,0 +1,4 @@
+#!/bin/sh
+# Holds the message to .claude/rules/commits.md.
+set -eu
+exec cargo xtask commit-msg "$1"

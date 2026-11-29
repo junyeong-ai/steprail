@@ -1,0 +1,55 @@
+# Steprail
+
+Steprail makes the changes coding agents leave in a repository trustworthy. It runs on Multica, which owns
+issues, agents, runs and every screen people use. Steprail adds three parts: a wrapper that starts the agent
+CLI in a sandbox, step tools the agent calls to check, commit and report each step from outside that sandbox,
+and a plugin that shows the work on the issue.
+
+This repository is built mostly by agents. Its structure is chosen so an agent can find the one place a
+fact lives, and so a mistake is caught by a check rather than by a reader.
+
+## Map
+
+`docs/architecture.md`: the parts that exist, the layout, where a new part goes, and which crate may depend
+on which.
+
+| The question | Where the answer lives |
+|---|---|
+| Which word names a concept | `docs/glossary.md` (below) |
+| How a name, a file or a commit is formed | `.claude/rules/naming.md`, `.claude/rules/commits.md` |
+| Which language a sentence is written in | `.claude/rules/language.md` |
+| How Rust here is written | `.claude/rules/rust.md` |
+| How the rules, hooks and checks are kept | `.claude/rules/harness.md` |
+
+Find the one place a fact lives before writing it again; point to it instead.
+
+## Vocabulary
+
+@docs/glossary.md
+
+## How to work
+
+- **Find the sibling first.** Mirror the closest pattern here; say so when there is none.
+- **Couple to nothing but what Steprail runs on.** Multica and the agent CLIs (Claude Code, Codex) are
+  named. Any other repository is read for ideas only: nothing here names it, its paths or its identifiers.
+  No organization's domain, address or network detail appears in code, documents or commits; an example
+  uses `example.com`.
+- **Small reversible steps.** Change one thing, run `mise run check:fast`, commit. Committing on a branch
+  is pre-authorized. Never commit on `main`.
+- **Implement as though it had always been this way.** Delete what a change replaces, update every
+  consumer in the same change, and leave no compatibility shim or comment about what the code used to do.
+- **A recurring, checkable mistake earns a check.** Add it to `xtask` or a lint rather than a sentence,
+  when the check costs less than the mistakes it stops.
+- **Change approach after two failures from the same cause.** Report instead of trying a third time.
+- **Never bypass a check.** No `--no-verify`, no deleting or weakening a test to get past it.
+
+## Verification
+
+```bash
+mise run setup        # once per clone: point git at .githooks
+mise run check:fast   # what a commit runs: rustfmt, clippy -D warnings, typos, cargo xtask check
+mise run check        # check:fast, every test (nextest) and cargo deny: before a push
+```
+
+The commit hook refuses a commit on `main`, scans staged changes with `gitleaks`, and runs `check:fast`;
+the message hook holds the message to `.claude/rules/commits.md`.

@@ -1,0 +1,42 @@
+# Glossary
+
+One concept, one word. This file owns the words; `.claude/rules/naming.md` owns the form they take in
+code. To name a new concept, add it here first.
+
+Multica's words are used as Multica uses them, so a reader moves between Multica and Steprail without
+translating. `run` is the one exception; its row says why.
+
+The `Avoid` column lists words that name the same concept and must not appear in identifiers.
+`cargo xtask check` refuses them (§ What the check reads); prose is held by review.
+
+## Platform
+
+| 한국어 | English | In code | Meaning | Avoid |
+|---|---|---|---|---|
+| Multica | Multica | `multica` | The platform Steprail runs on. It owns issues, agents, runs, sign-in, notifications and every screen people use. | |
+| 이슈 | issue | `issue` | Multica's unit of work: what people write, assign to an agent and move through statuses. | |
+| 에이전트 | agent | `agent` | A Multica agent: what an issue is assigned to, with the runtime it runs on. Not the agent CLI. | |
+| 에이전트 CLI | agent CLI | `AgentCli` | The coding agent command line a run starts: Claude Code or Codex, as the runtime profile's protocol family (`claude`, `codex`) names it. | |
+| 데몬 | daemon | `daemon` | The Multica process on a machine that takes runs for the runtimes there and starts their commands. | worker |
+| 런타임 프로필 | runtime profile | `runtime_profile` | Multica's registration of a command that daemons start for agents, in one protocol family. Steprail's wrappers are registered as custom runtime profiles. | |
+| 실행 | run | `run`, `Run` | One execution of an agent on an issue. Multica calls it a task (`MULTICA_TASK_ID`); here it is a run, because "task" reads as the work itself, which is the issue. | task |
+
+## Parts
+
+| 한국어 | English | In code | Meaning | Avoid |
+|---|---|---|---|---|
+| Steprail | Steprail | `steprail` | What this repository builds: the wrappers, the step tools and the plugin that make the changes agents leave in a repository trustworthy, on Multica. | |
+| 래퍼 | wrapper | `wrapper`, `steprail-claude`, `steprail-codex` | The command a custom runtime profile names, one per agent CLI. In a run it checks out the repository, prepares the sandbox and then becomes the agent CLI; outside a run, such as a daemon's version probe, it is the agent CLI unchanged. | |
+| 샌드박스 | sandbox | `sandbox` | The agent CLI's own sandbox, as the wrapper sets it for a run. The agent edits files in the checkout and cannot write the repository's git directory, so only the step tools commit. | |
+| 단계 | step | `step` | One step of the plan a run follows. The agent ends it by calling the step tools. Not a milestone of building Steprail. | |
+| 단계 도구 | step tools | `step_tools` | The MCP server the agent CLI starts for a run, outside the sandbox. At each step boundary the agent calls it, and it runs the repository's checks, commits the step, pushes it and reports to the issue. | |
+| 플러그인 | plugin | `plugin` | Steprail's Multica plugin: an issue panel that shows a run's plan, pictures and overlaps. It only shows; nothing done in it counts as an approval. | |
+
+## What the check reads
+
+`cargo xtask check` parses each `.rs` file under `crates/` and `xtask/` with `syn` and splits every name
+the code declares (items, fields, variants, bindings, and what an import renames to) into words on `_`
+and case changes. A word in an `Avoid` cell fails the check. Paths, imports, method calls and field
+accesses only refer to names declared elsewhere, so another crate's names are never refused; this
+repository's are read where they are declared. Comments, string literals and macro bodies are not read.
+A forbidden word inside a longer word (`xtask`) passes, and so does a synonym nobody listed.
