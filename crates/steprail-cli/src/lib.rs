@@ -1,16 +1,21 @@
 //! What the `steprail` binaries do: the step tools, the MCP server an agent CLI starts at the root
-//! of a checkout, in a local session or a Multica run.
+//! of a checkout in a local session or a Multica run; and the wrappers, the commands custom runtime
+//! profiles name, which prepare a run and become its agent CLI in a sandbox.
 
 mod base_commit;
 mod checks;
 mod git;
+mod hidden;
 mod mcp;
 mod output;
 mod step_report;
 mod step_tools;
 mod timeout;
+mod wrapper;
 
 use std::error::Error;
+use std::ffi::OsString;
+use std::process::ExitCode;
 
 use rmcp::ServiceExt;
 use steprail_multica::{MissingVariable, Multica, RunContext};
@@ -54,4 +59,11 @@ pub async fn serve_step_tools() -> Result<(), ServeError> {
         .map_err(|error| ServeError::Start(error.into()))?;
     session.waiting().await.map_err(ServeError::Session)?;
     Ok(())
+}
+
+/// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,
+/// and in a run Claude Code at the checkout's root, in its sandbox, with the step tools. It returns
+/// only when it does not become Claude Code.
+pub fn claude_wrapper(args: Vec<OsString>) -> ExitCode {
+    wrapper::claude::main(args)
 }

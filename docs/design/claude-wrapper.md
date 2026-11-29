@@ -36,8 +36,10 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 | `steprail.toml`이 잘못됐거나 더 새 버전이다 | 거절한다. 쓰기 경로나 준비 명령을 조용히 빼면 실행의 결과가 달라진다 |
 | 준비 명령이 실패하거나 시간을 넘긴다 | 거절한다. 어느 명령이 어떻게 끝났는지 남긴다 |
 | 샌드박스를 띄울 수 없는 기계 | `failIfUnavailable`에 따라 Claude가 시작을 거절한다 |
-| 쓰기 경로가 가려 둔 신원을 품는다(`~/.config`와 `~/.config/gcloud`) | 가려 둔 경로를 `denyWrite`에도 넣는다 |
-| 에이전트의 사용자 인자나 `--settings`가 경계를 넓힌다(`--add-dir`, `--setting-sources`, `--plugin-dir`, `sandbox`, `permissions.additionalDirectories`) | 거절한다. 조용히 빼면 에이전트를 설정한 사람이 뜻한 것과 다르게 돈다 |
+| 쓰기 경로가 가려 둔 신원을 품는다(`~/.config`와 `~/.config/gcloud`) | 가려 둔 경로는 늘 `denyWrite`에 있으므로 그 안은 쓰지 못한다 |
+| 인자가 래퍼가 받는 목록에 없다(`--add-dir`, `--setting-sources`, `--plugin-dir`, `--debug-file` 등) | 거절한다. 조용히 빼면 에이전트를 설정한 사람이 뜻한 것과 다르게 돈다 |
+| `--settings`가 데몬의 스킬 정책 밖의 설정을 담는다(`sandbox`, `hooks`, `permissions.additionalDirectories` 등) | 거절한다 |
+| 에이전트의 MCP 설정에 `steprail`이라는 서버가 있다 | 거절한다. 단계 도구의 이름이다 |
 
 거절은 이슈에 댓글로 이유를 남기고 0이 아닌 상태로 끝낸다. 댓글로 시작된 실행은 그 댓글의 스레드 아래에 답한다. Multica가 위에 놓인
 댓글을 거부하기 때문이다. 이슈에 남기는 글은 사람이 읽는 제품 문구이므로 한국어 합니다체로 쓴다.
@@ -71,17 +73,30 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 - **데몬의 `--settings`는 Steprail의 설정과 하나로 합친다.** 객체는 재귀로 합치고, 배열은 합집합으로, 스칼라는 Steprail의 값으로 둔다. 그래서
   데몬의 스킬 거부 규칙과 Steprail의 샌드박스가 함께 적용된다. Claude가 `--settings`를 여러 번 받을 때 합치는지는 확인하지 않았으므로 그에
   기대지 않는다.
+- **래퍼는 아는 인자만 넘긴다.** 데몬의 프로토콜 인자와 에이전트에 흔히 주는 인자(`--model`, `--effort`, `--max-turns`, `--resume`,
+  `--allowedTools`, `--append-system-prompt` 등)만 받고, 나머지는 거절한다. Claude Code의 프로세스 자신은 샌드박스 밖에서 돌기 때문이다.
+  `--debug-file`처럼 그 프로세스가 파일을 쓰는 인자도 있고, `--append-system-prompt-file`처럼 가려 둔 파일을 읽어 모델에게 넘기는 인자도 있다.
+  넓히는 인자를 하나씩 막는 목록은 Claude Code가 플래그를 더할 때마다 뒤처진다.
+- **받은 `--settings`에는 데몬의 스킬 정책만 둔다.** `skillOverrides`와 `permissions.deny`만 받고 합친다. 그 밖의 키는 Steprail의 샌드박스를
+  넓히거나, 훅처럼 샌드박스 밖에서 돈다.
+- **`--mcp-config`는 한 값으로 넘긴다.** 데몬이 준 파일을 읽어 그 서버들에 단계 도구를 더한다. Claude가 `--mcp-config`를 여러 번 받을 때
+  합치는지는 확인하지 않았다. 단계 도구는 래퍼 옆에 함께 설치한 `steprail`이고, 저장소가 없는 실행에는 붙이지 않는다. 섬길 checkout이
+  없기 때문이다.
 - **늘 `--strict-mcp-config`를 붙인다.** 소유자의 로컬 MCP 서버는 샌드박스 밖에서 소유자의 신원으로 돈다. 에이전트가 그 신원으로 다른
   시스템에 작용하지 못하게 한다는 결정을 따른 것이다. 에이전트에게 필요한 MCP 서버는 Multica의 에이전트 MCP 설정에 둔다. 데몬의
-  `--mcp-config`는 그대로 넘기고, 단계 도구 `steprail mcp`를 그 옆에 더한다.
+  `--mcp-config`는 위와 같이 단계 도구와 합쳐 넘긴다.
 - **`--setting-sources project --permission-prompts none`을 붙인다.** 소유자의 사용자 설정(허용 목록, 훅)이 실행에 섞이지 않는다.
 - **샌드박스 설정**은 이전 도구에서 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 5절).
   - `sandbox`: `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite`(쓰기 경로),
-    `filesystem.denyWrite`(`**/.git`과 가려 둔 경로), `network.allowLocalBinding`, `credentials.files`와 `credentials.envVars`의 거부.
-  - `permissions`: `blockWritesOutsideWorkingDirectories`, 거부 규칙 `Edit(**/.git/**)`와 가려 둔 경로의 `Read(...)`.
+    `filesystem.denyWrite`(`**/.git`, 가려 둔 경로, checkout 루트의 Claude 설정 파일), `network.allowLocalBinding`, `credentials.files`와
+    `credentials.envVars`의 거부.
+  - `permissions`: `blockWritesOutsideWorkingDirectories`, 거부 규칙 `Edit(**/.git/**)`, Claude 설정 파일의 `Edit(...)`, 가려 둔 경로의
+    `Read(...)`.
   - `network.allowLocalBinding`이 있어야 샌드박스 안의 `multica repo checkout`처럼 데몬의 localhost 포트를 쓰는 명령이 돈다.
 - **가려 둔 신원**은 이전 도구의 목록(셸, 클라우드, 클러스터, 컨테이너 레지스트리, 비밀 저장소, 두 에이전트 CLI의 로그인과 키)에
-  `~/.multica`를 더한 것이다.
+  `~/.multica`를 더한 것이다. 목록은 `crates/steprail-cli/src/hidden.rs`에 있다.
+- **기준 커밋은 단계 도구와 같은 방법으로 정한다.** HEAD와 `origin/HEAD`의 merge-base다. 프로젝트가 ref를 고정했어도 그렇다. 래퍼와 단계
+  도구가 같은 커밋에서 같은 계약을 읽어야 하기 때문이다.
 
 ## 실제 Multica에서 확인할 것
 

@@ -1,6 +1,6 @@
 [package]
 name = "steprail-cli"
-description = "The steprail command: the step tools' MCP server"
+description = "The steprail commands: the step tools' MCP server and the agent CLI wrappers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,10 @@ publish.workspace = true
 [[bin]]
 name = "steprail"
 path = "src/bin/steprail.rs"
+
+[[bin]]
+name = "steprail-claude"
+path = "src/bin/steprail_claude.rs"
 
 [dependencies]
 anyhow.workspace = true
