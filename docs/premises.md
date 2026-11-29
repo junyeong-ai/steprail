@@ -176,6 +176,23 @@ Multica가 Codex를 돌리는 방식은 2026-11-29 Multica 저장소의 커밋 `
 | 승인 요청 | 데몬은 명령, 파일 변경, MCP elicitation 요청을 모두 받아들이고, `item/permissions/requestApproval`에는 요청한 `network`와 `fileSystem`을 그 턴 동안 준다(`pkg/agent/codex.go`). 그래서 `approval_policy = "never"`가 아니면 에이전트가 샌드박스를 넓혀 달라고 청해 받을 수 있다 |
 | 버전 확인 | 런타임 프로필을 등록할 때 `<명령> --version`을 10초 안에 돌리고, 첫 `x.y.z`를 읽는다. 실행 중 턴이 시간을 넘기면 실행의 환경 변수를 둔 채 `--version`을 다시 돌린다. 모델 목록은 `debug models`로 읽는다 |
 
+### Codex 래퍼를 거친 app-server
+
+2026-11-29, codex-cli 0.172.0으로 이 기계에서 두 번 확인했다. Multica 데몬 대신, 데몬이 보내는 모양대로 요청을 보내는 시험 클라이언트를
+썼다(`initialize`, `initialized`, 작업 폴더를 `cwd`로 둔 `thread/start`, `turn/start` 한 번, 모든 승인 요청에 accept). 클라이언트는
+`steprail-codex app-server --listen stdio://`를 작업 폴더에서 띄웠고, 래퍼가 부르는 `multica`는 가짜 스크립트였다. 작업 폴더에는 데몬처럼
+`AGENTS.md`를 두었고, `CODEX_HOME`의 `config.toml`에는 데몬의 관리 블록(`danger-full-access`)을 두었다.
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| 스레드의 `cwd` | `thread/start`의 응답에서 `cwd`가 checkout의 루트였다. 에이전트의 `pwd`도 그랬다 |
+| 실린 안내 | 에이전트가 작업 폴더의 `AGENTS.md`와 저장소의 `AGENTS.md`에 둔 확인 문구를 둘 다 인용했다 |
+| 단계 도구 | 에이전트가 MCP 도구 `list_work_in_flight`가 있다고 답했다 |
+| 샌드박스가 막은 것 | 셸로 `~/.ssh`와 `~/.multica`를 나열하기, `~/.codex/auth.json` 읽기, 홈 쓰기, checkout의 `.git`과 `.claude/settings.json` 쓰기 |
+| 샌드박스 안에서 된 것 | checkout, 작업 폴더, 계약의 쓰기 경로에 쓰기, 이름 풀이. `AWS_ACCESS_KEY_ID`는 명령 안에서 비어 있었다 |
+
+확인하지 않은 것: 실제 Multica 데몬과 그 실행에서 단계 도구로 커밋, push, 단계 보고를 마치는 것, Linux.
+
 ## 6. 로컬 세션의 단계 도구
 
 2026-11-29, Claude Code 2.1.332(`--model haiku`)로 세션마다 한 번 확인했다. 세션은 `-p --permission-mode bypassPermissions`로 띄웠다.
