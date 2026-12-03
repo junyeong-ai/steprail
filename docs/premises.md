@@ -404,5 +404,5 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 프로젝트 설명 | 코드 | 그 프로젝트의 모든 에이전트 실행 브리프에 들어간다 |
 | 이슈 메타데이터 | 코드 | 키는 50개, 값은 문자열, 수, 참거짓이고 합쳐 8KB까지다. member와 실행 토큰 모두 쓸 수 있다. 타임라인에도 알림에도 남지 않고, 사이드바에 평문으로 보인다 |
 | Autopilot | 코드, 문서 | 일정, 웹훅, 수동으로 시작한다. `create_issue`는 이슈를 만들어 에이전트에게 맡기고, `run_only`는 이슈 없이 실행을 건다. 커스텀 런타임 프로필의 명령은 그 프로토콜 계열의 에이전트 CLI처럼 말해야 한다 |
-| 댓글 렌더링 | 코드 | 웹과 데스크톱은 GFM 표, 작업 목록, Mermaid, `html title="…"` 블록(`sandbox="allow-scripts"` iframe), `$$` 수식, `<details>`를 그린다. 모바일은 Mermaid, HTML 블록, 수식을 코드로 보인다 |
-| 알림 | 코드 | 받은편지함 목록과 OS 알림은 댓글의 첫 부분을 날 텍스트 한 줄로 보인다. 댓글 메일 알림과 모바일 푸시는 없다 |
+| 댓글 렌더링 | 코드 | 웹과 데스크톱은 GFM 표, 작업 목록, Mermaid, `html title="…"` 블록(`sandbox="allow-scripts"` iframe), `$$` 수식, `<details>`를 그린다. 모바일은 Mermaid, HTML 블록, 수식을 코드로 보인다. `<details>`와 `<summary>`는 태그만 지우고 안의 글을 그대로 보인다(`apps/mobile/lib/markdown/preprocess.ts`의 `stripHtml`) |
+| 알림 | 코드 | 받은편지함 목록과 OS 알림은 댓글의 첫 부분을 날 텍스트 한 줄로 보인다. 웹의 받은편지함 행은 댓글 원문을 Markdown 기호까지 그대로 한 줄에 말줄임한다(`inbox-detail-label.tsx`). 댓글 메일 알림과 모바일 푸시는 없다 |

@@ -9,6 +9,7 @@ mod checks;
 mod git;
 mod hidden;
 mod issue_branch;
+mod issue_comment;
 mod marker;
 mod mcp;
 mod output;

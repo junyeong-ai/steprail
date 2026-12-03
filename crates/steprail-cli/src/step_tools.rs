@@ -16,6 +16,7 @@ use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
+use crate::issue_comment;
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
     self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements,
@@ -327,10 +328,10 @@ impl StepTools {
             approver,
             note: match &self.run {
                 Some(_) => {
-                    "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다. 옮긴 사람이 이슈를 맡은 에이전트를 호출할 수 있으면, 에이전트가 그 이동으로 깨어나 이 플랜대로 일을 잇습니다."
+                    "워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다. 옮긴 사람이 이슈를 맡은 에이전트를 호출할 수 있으면, 에이전트가 그 이동으로 깨어나 이 플랜대로 일을 잇습니다."
                 }
                 None => {
-                    "이 플랜은 승인이 필요합니다. 이 플랜을 올린 사람이 아닌 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다."
+                    "이 플랜을 올린 사람이 아닌 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다."
                 }
             },
         });
@@ -407,8 +408,13 @@ impl StepTools {
                 },
                 Relation::ConflictsWith => {
                     let content = format!(
-                        "[{this}](mention://issue/{})의 플랜 리비전 {number}에, 이 이슈와 충돌할 수 있다는 내용이 있습니다.\n\n> {}\n",
-                        issue.id, related.note
+                        "{}[{this}](mention://issue/{})의 플랜 리비전 {number}에 적힌 까닭입니다.\n\n> {}\n",
+                        issue_comment::opening(
+                            &format!("{this}의 플랜이 이 이슈와 충돌할 수 있다고 적었습니다."),
+                            None
+                        ),
+                        issue.id,
+                        related.note
                     );
                     match self.multica.comment(&related.issue, None, &content) {
                         Ok(_) => write!(
@@ -1155,9 +1161,9 @@ esac
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            posted.starts_with("### 플랜 리비전 1\n")
-                && posted.contains(" approver=another_member\n")
-                && posted.contains("승인이 필요합니다"),
+            posted.starts_with("플랜을 올렸습니다(리비전 1). 승인이 필요합니다.\n\n> **승인:** 이 플랜을 올린 사람이 아닌 워크스페이스의 member가")
+                && posted.contains("\n\n### 플랜 리비전 1\n\n1. Add the form.\n")
+                && posted.contains(" approver=another_member\n"),
             "{posted}"
         );
         assert_eq!(
@@ -1312,7 +1318,8 @@ esac
         assert!(told.contains("the branches of APP-7 changed too"), "{told}");
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            report.contains("- 겹침: 진행 중인 다른 이슈의 브랜치와 함께 바꾼 경로가 있습니다.\n  - APP-7: `form.txt`\n  - 브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
+            report.contains("> **확인할 것:** 진행 중인 다른 이슈 APP-7의 브랜치와 함께 바꾼 경로가 있습니다.\n")
+                && report.contains("#### 겹침\n\n<details>\n<summary>APP-7: 함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
             "{report}"
         );
     }
@@ -1362,7 +1369,7 @@ esac
         );
         assert_eq!(
             fs::read_to_string(root.path().join("comment-issue-8.md")).unwrap(),
-            "[APP-12](mention://issue/issue-9)의 플랜 리비전 1에, 이 이슈와 충돌할 수 있다는 내용이 있습니다.\n\n> Both change the sign-in page.\n"
+            "APP-12의 플랜이 이 이슈와 충돌할 수 있다고 적었습니다.\n\n[APP-12](mention://issue/issue-9)의 플랜 리비전 1에 적힌 까닭입니다.\n\n> Both change the sign-in page.\n"
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
@@ -1486,8 +1493,9 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            posted
-                .starts_with("### 풀 리퀘스트: Add sign-in\n\n<https://example.com/app/pull/7>\n"),
+            posted.starts_with(
+                "리뷰를 요청했습니다: Add sign-in\n\n> **리뷰:** <https://example.com/app/pull/7>\n"
+            ),
             "{posted}"
         );
     }
@@ -1544,8 +1552,11 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             git(&work, &["rev-parse", "HEAD"])
         );
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
-        assert!(report.starts_with("### 단계: Add sign-in\n"), "{report}");
-        assert!(report.contains("- 검사: `tidy` 통과("), "{report}");
+        assert!(
+            report.starts_with("단계를 마쳤습니다: Add sign-in\n"),
+            "{report}"
+        );
+        assert!(report.contains("\n| `tidy` | "), "{report}");
     }
 
     #[test]
@@ -1566,7 +1577,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         );
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            report.contains("- 검사: 저장소 계약이 선언한 검사가 없습니다.\n"),
+            report.contains("#### 검사\n\n저장소 계약이 선언한 검사가 없습니다.\n"),
             "{report}"
         );
         assert!(report.contains("커밋이 1개 있습니다."), "{report}");
@@ -1631,7 +1642,7 @@ printf '{"pictures": [{"place": "home", "state": "default", "file": "home.png"}]
 
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            report.contains("- 사진: 바뀐 곳 1, 더한 곳 0, 뺀 곳 0, 같은 곳 0\n"),
+            report.contains("#### 사진\n\n바뀐 곳 1, 더한 곳 0, 뺀 곳 0, 같은 곳 0\n"),
             "{report}"
         );
         assert!(
@@ -1677,7 +1688,7 @@ printf '{"pictures": [{"place": "home", "state": "default", "file": "home.png"}]
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
             report.contains(
-                "- 사진: 사진 명령이 단계 커밋에서 실패해(종료 코드 1) 사진을 찍지 못했습니다.\n"
+                "#### 사진\n\n사진 명령이 단계 커밋에서 실패해(종료 코드 1) 사진을 찍지 못했습니다.\n"
             ),
             "{report}"
         );

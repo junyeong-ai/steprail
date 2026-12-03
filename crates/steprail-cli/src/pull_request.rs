@@ -12,6 +12,7 @@ use steprail_multica::IssueKey;
 
 use crate::checks::Passed;
 use crate::git::CommitSha;
+use crate::issue_comment::{self, Ask};
 use crate::output;
 use crate::step_report;
 use crate::timeout::{Failed, run_bounded};
@@ -140,7 +141,14 @@ pub(crate) struct PullRequestReport<'a> {
 
 impl fmt::Display for PullRequestReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "### 풀 리퀘스트: {}\n\n<{}>\n", self.title, self.url)?;
+        let ask = Ask {
+            label: "리뷰",
+            items: vec![format!("<{}>", self.url)],
+        };
+        f.write_str(&issue_comment::opening(
+            &format!("리뷰를 요청했습니다: {}", self.title),
+            Some(&ask),
+        ))?;
         writeln!(
             f,
             "- 브랜치: `{}` → `{}`, 커밋 `{}`까지",
@@ -148,10 +156,11 @@ impl fmt::Display for PullRequestReport<'_> {
             self.base_branch,
             self.head.short()
         )?;
+        f.write_str("\n#### 검사\n\n")?;
         if self.passed.is_empty() {
-            writeln!(f, "- 검사: 저장소 계약이 선언한 검사가 없습니다.")
+            writeln!(f, "저장소 계약이 선언한 검사가 없습니다.")
         } else {
-            writeln!(f, "- 검사: {}", step_report::passed_in_korean(self.passed))
+            f.write_str(&step_report::passed_table(self.passed))
         }
     }
 }
@@ -260,7 +269,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
         };
         assert_eq!(
             report.to_string(),
-            "### 풀 리퀘스트: Add sign-in\n\n<https://example.com/app/pull/7>\n\n- 브랜치: `steprail/APP-12` → `main`, 커밋 `0123456789ab`까지\n- 검사: `lint` 통과(3초)\n"
+            "리뷰를 요청했습니다: Add sign-in\n\n> **리뷰:** <https://example.com/app/pull/7>\n\n- 브랜치: `steprail/APP-12` → `main`, 커밋 `0123456789ab`까지\n\n#### 검사\n\n| 검사 | 걸린 시간 |\n| --- | --- |\n| `lint` | 3초 |\n"
         );
     }
 }

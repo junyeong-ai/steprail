@@ -18,6 +18,7 @@ use steprail_multica::{IssueId, Multica, MulticaError, ProjectResource, Reposito
 use crate::base_commit::{Base, BaseError};
 use crate::git::{Git, GitError};
 use crate::issue_branch::{self, BranchError};
+use crate::issue_comment;
 use crate::setup::{self, SetupError};
 use crate::timeout::Failed;
 
@@ -279,7 +280,10 @@ impl From<SetupError> for Refusal {
 pub(crate) fn refuse(multica: &Multica, issue: Option<&RunIssue>, refusal: &Refusal) -> ExitCode {
     eprintln!("steprail: the run was not started: {refusal}");
     if let Some(issue) = issue {
-        let comment = format!("Steprail이 이 실행을 시작하지 않았습니다.\n\n{refusal}");
+        let comment = format!(
+            "{}{refusal}",
+            issue_comment::opening("Steprail이 이 실행을 시작하지 않았습니다.", None)
+        );
         if let Err(error) = multica.comment(&issue.issue, issue.trigger_comment.as_ref(), &comment)
         {
             eprintln!("steprail: the refusal could not be posted on the issue: {error}");

@@ -12,6 +12,7 @@ use serde::Deserialize;
 use steprail_contract::Approver;
 use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
 
+use crate::issue_comment::{self, Ask};
 use crate::{marker, sha256};
 
 /// The version of the marker's form this Steprail writes and reads.
@@ -225,8 +226,8 @@ pub(crate) fn next_number(revisions: &[PlanRevision]) -> u32 {
         + 1
 }
 
-/// The first line of a plan revision's comment. The inbox shows a comment's first line, so it names
-/// the revision rather than holding the marker.
+/// The heading above a revision's plan: what a reader of the comment finds first below its opening,
+/// and where the plan starts.
 fn heading(number: u32) -> String {
     format!("### 플랜 리비전 {number}")
 }
@@ -255,8 +256,18 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
     if let Some(approval) = approval {
         let _ = write!(marker, " approver={}", approver_name(approval.approver));
     }
+    let headline = if approval.is_some() {
+        format!("플랜을 올렸습니다(리비전 {number}). 승인이 필요합니다.")
+    } else {
+        format!("플랜을 올렸습니다(리비전 {number}).")
+    };
+    let ask = approval.as_ref().map(|approval| Ask {
+        label: "승인",
+        items: vec![approval.note.to_owned()],
+    });
     let mut text = format!(
-        "{}\n\n{plan}\n\n{}",
+        "{}{}\n\n{plan}\n\n{}",
+        issue_comment::opening(&headline, ask.as_ref()),
         heading(*number),
         marker::block(KIND, &marker)
     );
@@ -275,9 +286,6 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
     }
     if let Some(previous) = previous {
         write_changes(&mut text, plan, related, previous);
-    }
-    if let Some(approval) = approval {
-        let _ = write!(text, "\n{}\n", approval.note);
     }
     text
 }
@@ -336,8 +344,9 @@ fn fence(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-/// The plan revision `comment` holds, or `None` when it holds none. Its plan is what stands above
-/// the marker block, less the heading `render` puts first.
+/// The plan revision `comment` holds, or `None` when it holds none. Its plan is what stands between
+/// the heading `render` puts above it and the marker block, or all that stands above the marker
+/// block when the heading is gone.
 fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
     let lines: Vec<&str> = comment.content.lines().collect();
     let mut blocks = marker::find(&lines, KIND).into_iter();
@@ -364,10 +373,11 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
              approver,
          }| {
             let above = &lines[..opening];
-            let plan = match above.split_first() {
-                Some((first, rest)) if *first == heading(number) => rest,
-                _ => above,
-            };
+            let heading = heading(number);
+            let plan = above
+                .iter()
+                .position(|line| *line == heading)
+                .map_or(above, |at| &above[at + 1..]);
             PlanRevision {
                 number,
                 requirements,
@@ -542,12 +552,17 @@ mod tests {
                 &[],
                 Some(NeededApproval {
                     approver: Approver::AnotherMember,
-                    note: "승인이 필요합니다.",
+                    note: "Lee가 이슈를 옮기면 승인됩니다.",
                 }),
             ),
             Some(&first),
         );
-        assert!(second.starts_with("### 플랜 리비전 2\n"), "{second}");
+        assert!(
+            second.starts_with(
+                "플랜을 올렸습니다(리비전 2). 승인이 필요합니다.\n\n> **승인:** Lee가 이슈를 옮기면 승인됩니다.\n\n### 플랜 리비전 2\n"
+            ),
+            "{second}"
+        );
         assert!(
             second.contains("#### 리비전 1에서 바뀐 것\n\n````diff\n"),
             "{second}"
@@ -567,7 +582,6 @@ mod tests {
             ),
             "{related_only}"
         );
-        assert!(second.ends_with("\n승인이 필요합니다.\n"), "{second}");
         let read = revisions(&[
             comment(
                 "c1",

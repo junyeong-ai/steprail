@@ -1,8 +1,9 @@
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::time::Duration;
 
 use crate::checks::Passed;
 use crate::git::{CommitSha, LoggedCommit};
+use crate::issue_comment::{self, Ask};
 use crate::pictures::PictureComparison;
 use steprail_multica::IssueKey;
 
@@ -71,13 +72,24 @@ pub(crate) enum Push {
 
 impl fmt::Display for StepReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "### 단계: {}", self.title)?;
+        let headline = match self.push {
+            Push::Pushed => format!("단계를 마쳤습니다: {}", self.title),
+            Push::Failed => format!(
+                "단계를 커밋했지만 원격 저장소에 올리지 못했습니다: {}",
+                self.title
+            ),
+        };
+        let ask = Ask {
+            label: "확인할 것",
+            items: self.to_check(),
+        };
+        f.write_str(&issue_comment::opening(&headline, Some(&ask)))?;
         if !self.summary.trim().is_empty() {
-            writeln!(f, "\n{}", self.summary.trim())?;
+            writeln!(f, "{}\n", self.summary.trim())?;
         }
         writeln!(
             f,
-            "\n- 커밋: `{}`, 브랜치 `{}`",
+            "- 커밋: `{}`, 브랜치 `{}`",
             self.commit.short(),
             self.branch
         )?;
@@ -88,100 +100,123 @@ impl fmt::Display for StepReport<'_> {
                 writeln!(f, "- 플랜: 리비전 {number}, 승인한 사람 {by}")?;
             }
         }
-        match self.checks {
-            Checks::NoContract => writeln!(
-                f,
-                "- 검사: 기준 커밋에 `steprail.toml`이 없어 돌린 검사가 없습니다."
-            )?,
-            Checks::Passed([]) => writeln!(f, "- 검사: 저장소 계약이 선언한 검사가 없습니다.")?,
-            Checks::Passed(passed) => writeln!(f, "- 검사: {}", passed_in_korean(passed))?,
-        }
         match self.push {
             Push::Pushed => writeln!(f, "- push: 원격 저장소에 올렸습니다.")?,
-            Push::Failed => writeln!(
-                f,
-                "- push: 원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다."
-            )?,
+            Push::Failed => writeln!(f, "- push: 올리지 못했습니다.")?,
         }
-        if !self.outside_commits.is_empty() {
-            writeln!(
-                f,
-                "- 지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 {}개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.",
-                self.outside_commits.len()
-            )?;
-            for commit in self.outside_commits.iter().take(LISTED) {
-                writeln!(f, "  - `{}` {}", commit.sha.short(), commit.subject)?;
-            }
-            if let Some(rest) = self
-                .outside_commits
-                .len()
-                .checked_sub(LISTED)
-                .filter(|rest| *rest > 0)
-            {
-                writeln!(f, "  - 그 밖에 {rest}개")?;
-            }
-        }
+        checks(f, &self.checks)?;
         overlaps(f, self.overlaps.as_ref())?;
+        outside_commits(f, self.outside_commits)?;
         match &self.pictures {
             None => Ok(()),
-            Some(Pictures::Unpictured(reason)) => writeln!(f, "- 사진: {reason}"),
+            Some(Pictures::Unpictured(reason)) => writeln!(f, "\n#### 사진\n\n{reason}"),
             Some(Pictures::Compared(comparison)) => pictures(f, comparison),
         }
     }
 }
 
-/// The paths this branch and other unfinished issues' branches both changed.
+impl StepReport<'_> {
+    /// What the people following the issue should look into: what did not go as a step should.
+    fn to_check(&self) -> Vec<String> {
+        let mut items = Vec::new();
+        if self.push == Push::Failed {
+            items.push(
+                "원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다."
+                    .to_owned(),
+            );
+        }
+        if !self.outside_commits.is_empty() {
+            items.push(format!(
+                "지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 {}개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.",
+                self.outside_commits.len()
+            ));
+        }
+        if let Some(Overlaps::Gathered { overlapping, .. }) = &self.overlaps
+            && !overlapping.is_empty()
+        {
+            let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
+            items.push(format!(
+                "진행 중인 다른 이슈 {}의 브랜치와 함께 바꾼 경로가 있습니다.",
+                keys.join(", ")
+            ));
+        }
+        items
+    }
+}
+
+/// The checks that passed, in a table.
+fn checks(f: &mut fmt::Formatter<'_>, checks: &Checks<'_>) -> fmt::Result {
+    f.write_str("\n#### 검사\n\n")?;
+    match checks {
+        Checks::NoContract => writeln!(
+            f,
+            "기준 커밋에 `steprail.toml`이 없어 돌린 검사가 없습니다."
+        ),
+        Checks::Passed([]) => writeln!(f, "저장소 계약이 선언한 검사가 없습니다."),
+        Checks::Passed(passed) => f.write_str(&passed_table(passed)),
+    }
+}
+
+/// The paths this branch and other unfinished issues' branches both changed, each issue's folded.
 fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::Result {
     let (overlapping, unknown) = match overlaps {
         None => return Ok(()),
         Some(Overlaps::Unknown) => {
-            return writeln!(f, "- 겹침: 진행 중인 다른 이슈를 읽지 못해 알 수 없습니다.");
+            return writeln!(
+                f,
+                "\n#### 겹침\n\n진행 중인 다른 이슈를 읽지 못해 알 수 없습니다."
+            );
         }
         Some(Overlaps::Gathered {
             overlapping,
             unknown,
         }) => (overlapping, *unknown),
     };
+    f.write_str("\n#### 겹침\n\n")?;
     if overlapping.is_empty() {
-        writeln!(
-            f,
-            "- 겹침: push된 다른 이슈의 브랜치와 함께 바꾼 경로가 없습니다."
-        )?;
-    } else {
-        writeln!(
-            f,
-            "- 겹침: 진행 중인 다른 이슈의 브랜치와 함께 바꾼 경로가 있습니다."
-        )?;
-        for (key, paths) in overlapping {
-            let listed: Vec<String> = paths
-                .iter()
-                .take(LISTED)
-                .map(|path| format!("`{path}`"))
-                .collect();
-            let rest = paths.len().saturating_sub(LISTED);
-            if rest > 0 {
-                writeln!(f, "  - {key}: {} 그 밖에 {rest}개", listed.join(", "))?;
-            } else {
-                writeln!(f, "  - {key}: {}", listed.join(", "))?;
-            }
-        }
+        writeln!(f, "push된 다른 이슈의 브랜치와 함께 바꾼 경로가 없습니다.")?;
+    }
+    for (key, paths) in overlapping {
+        f.write_str(&issue_comment::folded(
+            &format!("{key}: 함께 바꾼 경로 {}개", paths.len()),
+            &listed(paths, "개", |path| format!("`{path}`")),
+        ))?;
     }
     if unknown > 0 {
         writeln!(
             f,
-            "  - 브랜치를 push하지 않았거나 읽지 못한 이슈 {unknown}개는 알 수 없습니다."
+            "\n브랜치를 push하지 않았거나 읽지 못한 이슈 {unknown}개는 알 수 없습니다."
         )?;
     }
     Ok(())
 }
 
+/// The commits on the branch since the last step commit that the step tools did not make, folded.
+fn outside_commits(f: &mut fmt::Formatter<'_>, commits: &[LoggedCommit]) -> fmt::Result {
+    if commits.is_empty() {
+        return Ok(());
+    }
+    write!(
+        f,
+        "\n#### 단계 도구 밖의 커밋\n\n{}",
+        issue_comment::folded(
+            &format!("커밋 {}개", commits.len()),
+            &listed(commits, "개", |commit| format!(
+                "`{}` {}",
+                commit.sha.short(),
+                commit.subject
+            )),
+        )
+    )
+}
+
 /// The picture comparison: its counts, the pictures that differ side by side, and the places and
-/// states pictured the same.
+/// states pictured the same, folded.
 fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::Result {
     let (changed, added, removed) = comparison.counts();
     writeln!(
         f,
-        "- 사진: 바뀐 곳 {changed}, 더한 곳 {added}, 뺀 곳 {removed}, 같은 곳 {}",
+        "\n#### 사진\n\n바뀐 곳 {changed}, 더한 곳 {added}, 뺀 곳 {removed}, 같은 곳 {}",
         comparison.same.len()
     )?;
     if !comparison.differ.is_empty() {
@@ -204,36 +239,48 @@ fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::
         }
     }
     if !comparison.same.is_empty() {
-        let listed: Vec<String> = comparison
-            .same
-            .iter()
-            .take(LISTED)
-            .map(|(place, state)| format!("`{place}`(`{state}`)"))
-            .collect();
-        write!(f, "\n같은 곳: {}", listed.join(", "))?;
-        match comparison
-            .same
-            .len()
-            .checked_sub(LISTED)
-            .filter(|rest| *rest > 0)
-        {
-            Some(rest) => writeln!(f, ", 그 밖에 {rest}곳")?,
-            None => writeln!(f)?,
-        }
+        write!(
+            f,
+            "\n{}",
+            issue_comment::folded(
+                &format!("같은 곳 {}곳", comparison.same.len()),
+                &listed(&comparison.same, "곳", |(place, state)| format!(
+                    "`{place}`(`{state}`)"
+                )),
+            )
+        )?;
     }
     Ok(())
 }
 
-/// A duration as people read it in a report: `3초`, `1분 5초`, `1시간 2분`.
-/// The checks that passed, as an issue comment names them: `` `lint` 통과(3초), `test` 통과(1분) ``.
-pub(crate) fn passed_in_korean(passed: &[Passed]) -> String {
-    passed
-        .iter()
-        .map(|check| format!("`{}` 통과({})", check.name.as_ref(), elapsed(check.took)))
-        .collect::<Vec<_>>()
-        .join(", ")
+/// `items` as a Markdown list of up to [`LISTED`] entries, each as `entry` writes it, then how many
+/// more there are, counted in `unit`.
+fn listed<T>(items: &[T], unit: &str, entry: impl Fn(&T) -> String) -> String {
+    let mut text = String::new();
+    for item in items.iter().take(LISTED) {
+        let _ = writeln!(text, "- {}", entry(item));
+    }
+    if let Some(rest) = items.len().checked_sub(LISTED).filter(|rest| *rest > 0) {
+        let _ = writeln!(text, "- 그 밖에 {rest}{unit}");
+    }
+    text
 }
 
+/// The checks that passed, as a table of their names and how long each took.
+pub(crate) fn passed_table(passed: &[Passed]) -> String {
+    let mut table = "| 검사 | 걸린 시간 |\n| --- | --- |\n".to_owned();
+    for check in passed {
+        let _ = writeln!(
+            table,
+            "| `{}` | {} |",
+            check.name.as_ref(),
+            elapsed(check.took)
+        );
+    }
+    table
+}
+
+/// A duration as people read it in a report: `3초`, `1분 5초`, `1시간 2분`.
 fn elapsed(took: Duration) -> String {
     let seconds = took.as_secs();
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
@@ -289,16 +336,33 @@ mod tests {
         };
         assert_eq!(
             report.to_string(),
-            "### 단계: 로그인 화면에 오류 문구를 더한다
+            "단계를 커밋했지만 원격 저장소에 올리지 못했습니다: 로그인 화면에 오류 문구를 더한다
+
+> **확인할 것**
+> - 원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다.
+> - 지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 1개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.
 
 비밀번호가 틀리면 이유를 보여 준다.
 
 - 커밋: `0123456789ab`, 브랜치 `steprail/APP-12`
 - 플랜: 리비전 2, 승인한 사람 Lee
-- 검사: `fmt` 통과(2초), `test` 통과(1분 5초)
-- push: 원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다.
-- 지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 1개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.
-  - `fedcba987654` wip
+- push: 올리지 못했습니다.
+
+#### 검사
+
+| 검사 | 걸린 시간 |
+| --- | --- |
+| `fmt` | 2초 |
+| `test` | 1분 5초 |
+
+#### 단계 도구 밖의 커밋
+
+<details>
+<summary>커밋 1개</summary>
+
+- `fedcba987654` wip
+
+</details>
 "
         );
     }
@@ -321,12 +385,17 @@ mod tests {
             }
             .to_string()
         };
+        let no_contract = report(Checks::NoContract);
         assert!(
-            report(Checks::NoContract)
-                .contains("- 검사: 기준 커밋에 `steprail.toml`이 없어 돌린 검사가 없습니다.\n")
+            no_contract.starts_with("단계를 마쳤습니다: t\n\n- 커밋:")
+                && no_contract.ends_with(
+                    "#### 검사\n\n기준 커밋에 `steprail.toml`이 없어 돌린 검사가 없습니다.\n"
+                ),
+            "{no_contract}"
         );
         assert!(
-            report(Checks::Passed(&[])).contains("- 검사: 저장소 계약이 선언한 검사가 없습니다.\n")
+            report(Checks::Passed(&[]))
+                .ends_with("#### 검사\n\n저장소 계약이 선언한 검사가 없습니다.\n")
         );
     }
 
@@ -347,8 +416,12 @@ mod tests {
             overlaps: None,
         }
         .to_string();
-        assert_eq!(shown.matches("  - `abcdef` x\n").count(), LISTED);
-        assert!(shown.ends_with("  - 그 밖에 3개\n"), "{shown}");
+        assert_eq!(shown.matches("- `abcdef` x\n").count(), LISTED);
+        assert!(
+            shown.contains("<summary>커밋 23개</summary>")
+                && shown.contains("- 그 밖에 3개\n\n</details>\n"),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -379,7 +452,7 @@ mod tests {
         .to_string();
         assert!(
             shown.ends_with(
-                "- 사진: 바뀐 곳 0, 더한 곳 1, 뺀 곳 0, 같은 곳 1\n\n| 곳 | 상태 | 이전 | 이후 |\n| --- | --- | --- | --- |\n| `home` | `new` | 없음 | ![이후](./step/1.png) |\n\n같은 곳: `settings`(`empty`)\n"
+                "#### 사진\n\n바뀐 곳 0, 더한 곳 1, 뺀 곳 0, 같은 곳 1\n\n| 곳 | 상태 | 이전 | 이후 |\n| --- | --- | --- | --- |\n| `home` | `new` | 없음 | ![이후](./step/1.png) |\n\n<details>\n<summary>같은 곳 1곳</summary>\n\n- `settings`(`empty`)\n\n</details>\n"
             ),
             "{shown}"
         );
