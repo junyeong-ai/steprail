@@ -6,7 +6,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::step_tools::{Relating, StepError, StepTools};
+use crate::step_tools::{InFlightScope, Relating, StepError, StepTools};
 
 /// What the agent CLI reads first: the order the step tools expect.
 const INSTRUCTIONS: &str = "\
@@ -50,6 +50,20 @@ struct CreateIssue {
 struct OpenIssue {
     /// The issue's key, such as `APP-12`. Leave it out to read the issue the session is linked to.
     key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ListWorkInFlight {
+    /// Whose unfinished work to list. `project`, the default: the other unfinished issues of
+    /// the linked issue's project, with the paths their branches changed. `workspace`: the
+    /// unfinished issues of the Multica workspace, with whether their plans are approved, what
+    /// they wait on and how their last runs ended, but no paths; it needs no linked issue.
+    #[serde(default)]
+    scope: InFlightScope,
+    /// With `scope: workspace`, the projects to list, each by id or a prefix of one as `multica
+    /// project list` shows it. Leave it empty for every project you can see.
+    #[serde(default)]
+    projects: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -110,10 +124,17 @@ impl Server {
     /// Lists the other unfinished issues of the linked issue's Multica project, before you write
     /// or change the plan: each with its status, priority, assignee, blockers, latest plan
     /// revision and the paths its pushed branch changed, and the paths this checkout changed too.
-    /// Read it to find work this plan depends on or conflicts with; say so in `post_plan`.
+    /// Read it to find work this plan depends on or conflicts with; say so in `post_plan`. With
+    /// `scope: workspace`, it lists the unfinished work across projects instead, for a person who
+    /// asks what is waiting on someone: the plans not approved, the runs that stopped and the
+    /// issues waiting on others.
     #[tool]
-    async fn list_work_in_flight(&self) -> Result<String, String> {
-        self.call(StepTools::work_in_flight).await
+    async fn list_work_in_flight(
+        &self,
+        Parameters(input): Parameters<ListWorkInFlight>,
+    ) -> Result<String, String> {
+        self.call(move |tools| tools.work_in_flight(input.scope, &input.projects))
+            .await
     }
 
     /// Posts the plan as the issue's next plan revision, a comment that shows what changed from the

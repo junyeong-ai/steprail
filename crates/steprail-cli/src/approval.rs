@@ -26,6 +26,8 @@ pub(crate) struct Approved {
     pub(crate) number: u32,
     /// Who approved it, as Multica names them.
     pub(crate) by: String,
+    /// When they moved the issue out of backlog.
+    pub(crate) at: jiff::Timestamp,
 }
 
 /// Why the latest plan revision is not approved.
@@ -105,7 +107,11 @@ pub(crate) fn judge(
     if Requirements::of(&issue.description) != revision.requirements {
         return Err(Unapproved::RequirementsChanged { number });
     }
-    Ok(Approved { number, by })
+    Ok(Approved {
+        number,
+        by,
+        at: change.at,
+    })
 }
 
 /// Whether the revision's comment changed at or after the approving move. Multica keeps times to
@@ -289,10 +295,12 @@ mod tests {
         )
     }
 
+    /// The approval of revision 1 by `user`'s move at minute 3.
     fn approved_by(user: &str) -> Approved {
         Approved {
             number: 1,
             by: format!("{user}'s name"),
+            at: at(3),
         }
     }
 

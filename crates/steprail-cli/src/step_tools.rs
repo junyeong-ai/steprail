@@ -22,6 +22,7 @@ use crate::plan_revision::{
 };
 use crate::pull_request::{self, PullRequestReport, Request, Unopened};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
+use crate::work_in_flight::workspace::{self, Scope};
 use crate::work_in_flight::{self, GatherError, Plans};
 
 /// What a run waiting for an approval does.
@@ -111,6 +112,10 @@ pub(crate) enum StepError {
     RelatedToItself { key: IssueKey },
     #[error("the plan names {key} twice; name each related issue once, with one relation")]
     RelatedTwice { key: IssueKey },
+    #[error(
+        "`projects` names the projects of `scope: workspace`; the project scope is the linked issue's project"
+    )]
+    ProjectsOutsideWorkspace,
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error("cannot gather the work in flight: {0}")]
@@ -145,6 +150,18 @@ pub(crate) struct Relating {
     /// Why, for the people reading both issues: what this plan needs from it, or where the two
     /// meet.
     pub(crate) note: String,
+}
+
+/// Whose unfinished work `list_work_in_flight` lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum InFlightScope {
+    /// The other unfinished issues of the linked issue's project, with the paths their branches
+    /// changed.
+    #[default]
+    Project,
+    /// The unfinished issues of the workspace, or of the projects named, without paths.
+    Workspace,
 }
 
 /// The issue's plan revisions as `open_issue` shows them.
@@ -251,9 +268,26 @@ impl StepTools {
         ))
     }
 
+    /// The unfinished work `scope` asks for: beside the linked issue in its project, or across the
+    /// workspace, limited to the projects `projects` names when it names any.
+    pub(crate) fn work_in_flight(
+        &self,
+        scope: InFlightScope,
+        projects: &[String],
+    ) -> Result<String, StepError> {
+        match scope {
+            InFlightScope::Project if projects.is_empty() => self.project_work(),
+            InFlightScope::Project => Err(StepError::ProjectsOutsideWorkspace),
+            InFlightScope::Workspace => {
+                let scope = Scope::named(&self.multica, projects)?;
+                Ok(workspace::gather(&self.multica, scope)?.describe())
+            }
+        }
+    }
+
     /// The other unfinished issues of the linked issue's project, with their plans and what their
     /// branches changed.
-    pub(crate) fn work_in_flight(&self) -> Result<String, StepError> {
+    fn project_work(&self) -> Result<String, StepError> {
         let linked = self.linked()?;
         let base = Base::read(&self.git)?;
         let gathered = work_in_flight::gather(
@@ -1254,7 +1288,11 @@ esac
         fs::write(root.path().join("issues.json"), issues.to_string()).unwrap();
 
         fs::write(work.join("form.txt"), "my form").unwrap();
-        let listed = tools.work_in_flight().unwrap();
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(matches!(
+            tools.work_in_flight(InFlightScope::Project, &["project-3".to_owned()]),
+            Err(StepError::ProjectsOutsideWorkspace)
+        ));
         let (seven, nine) = (
             listed.find("- APP-7 ").unwrap(),
             listed.find("- APP-9 ").unwrap(),

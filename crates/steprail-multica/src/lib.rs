@@ -8,9 +8,12 @@ mod ids;
 mod run;
 
 pub use cli::{
-    Actor, AgentRun, Assignee, Blocker, Comment, Issue, Multica, MulticaError, NewIssue,
-    PostedComment, Priority, ProjectResource, Repository, RunIssue, RunStart, RunState,
-    StatusCatalog, StatusCategory, StatusChange, TimelineEntry, User,
+    Actor, AgentRun, Assignee, Blocker, Comment, Doc, Issue, IssueRun, IssueScope, Multica,
+    MulticaError, Named, NewIssue, PostedComment, Priority, Project, ProjectResource, Repository,
+    RunIssue, RunStart, RunState, StatusCatalog, StatusCategory, StatusChange, TimelineEntry, User,
+    Visibility,
 };
-pub use ids::{AgentId, CommentId, IssueId, IssueKey, ProjectId, RunId, StatusKey, UserId};
+pub use ids::{
+    AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey, UserId,
+};
 pub use run::{MissingVariable, RunContext};

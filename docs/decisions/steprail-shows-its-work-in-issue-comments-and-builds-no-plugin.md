@@ -37,11 +37,18 @@ created: 2026-11-29
 [steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)의
 플러그인 배포를 고쳤다.
 
+2026-12-03에 진행 중인 작업을 워크스페이스로 넓히면서 결정의 3번을 더했다. 메인테이너의 말과 고른 답은
+[multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
+Context에, 따진 것은 설계 기록 [workspace-work-in-flight.md](../design/workspace-work-in-flight.md)에 있다.
+
 ## Decision
 
 1. **Steprail은 플러그인을 만들지 않는다.** Steprail의 부분은 단계 도구와 래퍼다.
 2. **사람이 볼 것은 이슈 댓글로 남긴다.** 단계 보고는 검사, 커밋, push, 밖의 커밋, 사진 비교를 싣는다. 플랜 리비전도 댓글로 남기고, 새
    리비전의 댓글에는 이전 리비전과의 차이를 diff 블록으로 함께 싣는다.
+3. **여러 이슈를 가로지르는 진행 중인 작업은 Multica 문서로 보인다.** 사람이 `steprail work-in-flight`로 모은 것을 문서에 쓴다. 문서는
+   알림을 보내지 않고 버전이 남는다. 문서는 그때 모은 사본이므로, Steprail은 그것을 다시 읽어 판단하지 않는다. 문서는 워크스페이스의
+   모두가 읽으므로, 이름으로 고른 프로젝트 가운데 워크스페이스 전체에 보이는 것만 싣는다.
 
 ## Consequences
 
@@ -49,6 +56,8 @@ created: 2026-11-29
 - 단계 보고는 사람이 읽는 글이다. 패널이 읽을 기계용 형식이 없으므로, 그 형식의 계약도 없다.
 - 리뷰하는 사람은 Multica 이슈 화면의 댓글에서 플랜, 그 차이, 단계, 사진을 본다. 승인은 사람이 보드에서 이슈를 옮기는 것이므로, 이슈의
   status와 타임라인에 보인다.
+- 운영자는 워크스페이스의 진행 중인 작업을 문서 하나에서 본다. 문서는 부를 때만 다시 쓰이므로, 주기적으로 다시 쓰려면 그 사람의 기계에서
+  cron이나 launchd로 명령을 돌린다. 내용이 지난번과 같으면 쓰지 않아 버전이 쌓이지 않는다.
 
 ## Alternatives
 
@@ -57,6 +66,8 @@ created: 2026-11-29
 - **마지막 마일스톤 뒤로 미룬다.** 그동안 리비전 사이의 차이를 보일 곳이 없다.
 - **단계 도구가 사진과 승인 상태를 패널이 읽을 수 있는 곳에 옮겨 둔다.** 댓글과 플러그인 저장소는 에이전트가 실행 토큰으로 쓸 수 있다. 그래서
   패널에 보인 승인 상태를 믿을 수 없다.
+- **진행 중인 작업을 상위 이슈의 댓글이나 프로젝트 설명에 둔다.** 댓글은 구독한 사람의 받은편지함으로 가고, 프로젝트 설명은 모든 에이전트
+  실행의 브리프에 들어간다.
 
 ## What would reopen it
 

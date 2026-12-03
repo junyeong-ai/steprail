@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use steprail_multica::{
-    Actor, AgentId, Issue, IssueId, IssueKey, Multica, MulticaError, NewIssue, RunContext,
-    RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry, User,
+    Actor, AgentId, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, NewIssue,
+    RunContext, RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry, User,
 };
 
 use crate::approval::{self, Unapproved, Writer};
@@ -150,7 +150,10 @@ fn related_to(multica: &Multica, issue: &Issue) -> Result<Issue, SmokeError> {
     };
     let project = issue.project.as_ref().ok_or_else(missing)?;
     multica
-        .project_issues(project, &multica.status_catalog()?.unfinished())?
+        .issues(
+            IssueScope::Project(project),
+            &multica.status_catalog()?.unfinished(),
+        )?
         .into_iter()
         .find(|other| {
             other.title == RELATED_TITLE && other.description.contains(issue.key.as_ref())
@@ -284,7 +287,7 @@ fn run_and_judge(
     let catalog = multica.status_catalog()?;
     let issue = multica.issue(issue.as_ref())?;
     let listed = match &issue.project {
-        Some(project) => multica.project_issues(project, &catalog.unfinished())?,
+        Some(project) => multica.issues(IssueScope::Project(project), &catalog.unfinished())?,
         None => Vec::new(),
     };
     let related_timeline = multica.timeline(&beside.related)?;

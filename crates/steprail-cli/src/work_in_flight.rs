@@ -6,11 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use steprail_multica::{Assignee, Issue, IssueId, IssueKey, Multica, MulticaError};
+use steprail_multica::{Assignee, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError};
 
 use crate::git::{CommitSha, Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
+
+pub(crate) mod doc;
+pub(crate) mod workspace;
 
 /// How many issues one gathering shows, most relevant first.
 const SHOWN: usize = 20;
@@ -92,7 +95,7 @@ pub(crate) fn gather(
         return Ok(None);
     };
     let unfinished = multica.status_catalog()?.unfinished();
-    let listed = multica.project_issues(project, &unfinished)?;
+    let listed = multica.issues(IssueScope::Project(project), &unfinished)?;
     let keys = listed
         .iter()
         .map(|listed| (listed.id.clone(), listed.key.clone()))
@@ -211,7 +214,7 @@ impl InFlight {
                 None => "nobody",
                 Some(Assignee::Member(_)) => "a member",
                 Some(Assignee::Agent(_)) => "an agent",
-                Some(Assignee::Squad) => "a squad",
+                Some(Assignee::Squad(_)) => "a squad",
                 Some(Assignee::Other(_)) => "someone",
             }
         );

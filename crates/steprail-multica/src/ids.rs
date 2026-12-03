@@ -57,6 +57,14 @@ id!(
     UserId
 );
 id!(
+    /// A squad's id: a group of agents whose leader takes the work assigned to it.
+    SquadId
+);
+id!(
+    /// A Multica doc's id.
+    DocId
+);
+id!(
     /// A status's key, such as `todo`: what an issue records as its status and what
     /// `multica issue status` takes.
     StatusKey

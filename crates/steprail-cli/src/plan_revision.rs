@@ -45,7 +45,8 @@ pub(crate) enum Relation {
 }
 
 impl Relation {
-    const fn name(self) -> &'static str {
+    /// How a plan revision's marker names it.
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::DependsOn => "depends_on",
             Self::ConflictsWith => "conflicts_with",
@@ -53,7 +54,7 @@ impl Relation {
     }
 
     /// How a plan revision names it to people.
-    const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::DependsOn => "기대는 이슈",
             Self::ConflictsWith => "충돌할 수 있는 이슈",

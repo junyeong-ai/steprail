@@ -1,7 +1,7 @@
 //! What the `steprail` binaries do: the step tools, the MCP server an agent CLI starts at the root
-//! of a checkout in a local session or a Multica run; the wrappers, the commands custom runtime
-//! profiles name, which prepare a run and become its agent CLI in a sandbox; and the smoke test of
-//! a Multica deployment.
+//! of a checkout in a local session or a Multica run; the work in flight of a workspace, for the
+//! people who follow it; the wrappers, the commands custom runtime profiles name, which prepare a
+//! run and become its agent CLI in a sandbox; and the smoke test of a Multica deployment.
 
 mod approval;
 mod base_commit;
@@ -27,11 +27,14 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use jiff::tz::TimeZone;
 use rmcp::ServiceExt;
-use steprail_multica::{MissingVariable, Multica, RunContext};
+use steprail_multica::{DocId, MissingVariable, Multica, RunContext};
 
 use crate::git::Git;
 use crate::step_tools::StepTools;
+use crate::work_in_flight::doc::{self, Target, Written};
+use crate::work_in_flight::workspace::{self, Scope};
 
 /// Why the step tools stopped serving, or never started.
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +72,66 @@ pub async fn serve_step_tools() -> Result<(), ServeError> {
         .map_err(|error| ServeError::Start(error.into()))?;
     session.waiting().await.map_err(ServeError::Session)?;
     Ok(())
+}
+
+/// What `steprail work-in-flight` is asked to gather, and where it puts it.
+#[derive(Debug, clap::Args)]
+pub struct WorkInFlightArgs {
+    /// A project to gather, by id or a prefix of one as `multica project list` shows it; repeat
+    /// it for more. Without one, every project you can see, and the issues in none.
+    #[arg(long = "project", value_name = "ID")]
+    projects: Vec<String>,
+    /// Write it to a new Multica doc, which everyone in the workspace can read, and print the
+    /// doc's id. Needs `--project`.
+    #[arg(long, conflicts_with = "doc")]
+    new_doc: bool,
+    /// Rewrite the Multica doc an earlier `--new-doc` made, unless it already says the same.
+    /// Needs `--project`.
+    #[arg(long, value_name = "ID")]
+    doc: Option<String>,
+}
+
+/// Why `steprail work-in-flight` showed nothing.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct WorkInFlightError(Box<dyn Error + Send + Sync>);
+
+/// Gathers the work in flight of the workspace, as far as the member signed in to Multica can see
+/// it: the plans waiting on an approval, the runs that stopped, the issues waiting on others, and
+/// the unfinished issues by project. Returns it as Markdown, or writes it to a Multica doc and
+/// returns what it did, each ending with a newline.
+///
+/// # Errors
+///
+/// Returns why it could not be gathered or written.
+pub fn work_in_flight(args: &WorkInFlightArgs) -> Result<String, WorkInFlightError> {
+    gather_work_in_flight(args).map_err(WorkInFlightError)
+}
+
+fn gather_work_in_flight(args: &WorkInFlightArgs) -> Result<String, Box<dyn Error + Send + Sync>> {
+    let multica = Multica::from_env();
+    let zone = TimeZone::system();
+    let scope = Scope::named(&multica, &args.projects)?;
+    let target = match (&args.doc, args.new_doc) {
+        (Some(id), _) => Target::Existing(DocId::from(id.as_str())),
+        (None, true) => Target::New,
+        (None, false) => {
+            let viewer = multica.signed_in_user()?;
+            let work = workspace::gather(&multica, scope)?;
+            return Ok(doc::render(&work, &viewer, &zone));
+        }
+    };
+    Ok(match doc::write(&multica, scope, &target, &zone)? {
+        Written::Created(id) => {
+            format!(
+                "Wrote the work in flight to a new doc, {id}; pass `--doc {id}` to rewrite it.\n"
+            )
+        }
+        Written::Updated(id) => format!("Rewrote doc {id}.\n"),
+        Written::Unchanged(id) => {
+            format!("Doc {id} already says the same, so it was not written.\n")
+        }
+    })
 }
 
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,

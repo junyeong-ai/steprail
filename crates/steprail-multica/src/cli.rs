@@ -6,7 +6,9 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use serde::Deserialize;
 
-use crate::ids::{AgentId, CommentId, IssueId, IssueKey, ProjectId, RunId, StatusKey, UserId};
+use crate::ids::{
+    AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey, UserId,
+};
 use crate::run::RunContext;
 
 /// The `multica` CLI, signed in as its environment says. In a run it reads the run token, the
@@ -64,6 +66,15 @@ pub struct NewIssue<'a> {
     pub assignee: Option<&'a AgentId>,
     /// The status it starts in, or Multica's default when `None`.
     pub status: Option<&'a StatusKey>,
+}
+
+/// Which issues a listing reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueScope<'a> {
+    /// The issues of one project.
+    Project(&'a ProjectId),
+    /// The issues of every project the signed-in identity can see.
+    Workspace,
 }
 
 /// An issue, as much of it as Steprail reads.
@@ -133,7 +144,7 @@ pub enum Assignee {
     /// A Multica agent.
     Agent(AgentId),
     /// A squad, whose leader agent takes the work.
-    Squad,
+    Squad(SquadId),
     /// A kind this Steprail does not know, by its name.
     Other(String),
 }
@@ -255,6 +266,65 @@ pub struct User {
     pub id: UserId,
     /// Their name.
     pub name: String,
+}
+
+/// One run of an issue, as `multica issue runs` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueRun {
+    /// The agent that runs it.
+    pub agent: AgentId,
+    /// Where it is.
+    pub state: RunState,
+    /// When it was queued.
+    pub created_at: jiff::Timestamp,
+    /// When it finished, if it has.
+    pub completed_at: Option<jiff::Timestamp>,
+    /// Why it failed, as Multica classifies it, or else the error it reported.
+    pub failure: Option<String>,
+}
+
+/// A member, an agent or a squad, by the name Multica shows for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named<Id> {
+    /// Its id.
+    pub id: Id,
+    /// Its name.
+    pub name: String,
+}
+
+/// A project, as much of it as Steprail reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    /// Its id.
+    pub id: ProjectId,
+    /// Its title.
+    pub title: String,
+    /// Who can see it.
+    pub visibility: Visibility,
+}
+
+/// Who can see a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Visibility {
+    /// Every member of the workspace.
+    Workspace,
+    /// Only the members it is shared with.
+    Private,
+    /// A visibility this Steprail does not know, by its name.
+    Other(String),
+}
+
+/// A Multica doc.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doc {
+    /// Its id.
+    pub id: DocId,
+    /// Its title.
+    pub title: String,
+    /// Its revision, which a write names to replace exactly this content.
+    pub revision: u64,
+    /// Its content, in Markdown.
+    pub content: String,
 }
 
 /// Whether a status change may start the issue's assigned agent's run, as Multica decides it.
@@ -466,15 +536,15 @@ impl Multica {
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 
-    /// The issues of `project` in one of `statuses`, in Multica's board order. No status lists
+    /// The issues within `scope` in one of `statuses`, in Multica's board order. No status lists
     /// nothing.
     ///
     /// # Errors
     ///
     /// Returns why the CLI gave no usable answer.
-    pub fn project_issues(
+    pub fn issues(
         &self,
-        project: &ProjectId,
+        scope: IssueScope<'_>,
         statuses: &[StatusKey],
     ) -> Result<Vec<Issue>, MulticaError> {
         if statuses.is_empty() {
@@ -485,11 +555,11 @@ impl Multica {
         let mut issues = Vec::new();
         loop {
             let offset = issues.len().to_string();
-            let args = [
-                "issue",
-                "list",
-                "--project",
-                project.as_ref(),
+            let mut args = vec!["issue", "list"];
+            if let IssueScope::Project(project) = scope {
+                args.extend(["--project", project.as_ref()]);
+            }
+            args.extend([
                 "--status",
                 statuses.as_str(),
                 "--output",
@@ -498,7 +568,7 @@ impl Multica {
                 LISTED_ISSUES,
                 "--offset",
                 offset.as_str(),
-            ];
+            ]);
             let stdout = self.call(&args, None, None)?.stdout;
             let (page, more) =
                 parse_issue_page(&stdout).map_err(|error| error.into_multica(&args))?;
@@ -592,6 +662,126 @@ impl Multica {
         let args = ["user", "profile", "get", "--output", "json"];
         let stdout = self.call(&args, None, None)?.stdout;
         parse_user(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Every run of `issue`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn issue_runs(&self, issue: &IssueId) -> Result<Vec<IssueRun>, MulticaError> {
+        let args = ["issue", "runs", issue.as_ref(), "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_issue_runs(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The workspace's members, guests included.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn members(&self) -> Result<Vec<Named<UserId>>, MulticaError> {
+        let args = ["workspace", "member", "list", "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_members(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The workspace's agents that are not archived.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn agents(&self) -> Result<Vec<Named<AgentId>>, MulticaError> {
+        let args = ["agent", "list", "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_named(&stdout, AgentId).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The workspace's squads that are not archived.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn squads(&self) -> Result<Vec<Named<SquadId>>, MulticaError> {
+        let args = ["squad", "list", "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_named(&stdout, SquadId).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The workspace's projects that are not archived, as far as the signed-in identity can see.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn projects(&self) -> Result<Vec<Project>, MulticaError> {
+        let args = ["project", "list", "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_projects(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The project `project` names: its id, or a prefix of one as `multica project list` shows,
+    /// archived or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer, such as a prefix no project or many projects
+    /// start with.
+    pub fn project(&self, project: &str) -> Result<Project, MulticaError> {
+        let args = ["project", "get", project, "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        json::<ListedProject>(&stdout)
+            .map(Project::from)
+            .map_err(|error| error.into_multica(&args))
+    }
+
+    /// The doc `id` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn doc(&self, id: &DocId) -> Result<Doc, MulticaError> {
+        let args = ["doc", "get", id.as_ref(), "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_doc(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Creates a doc titled `title` holding `content`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not create it.
+    pub fn create_doc(&self, title: &str, content: &str) -> Result<Doc, MulticaError> {
+        let args = [
+            "doc",
+            "create",
+            "--title",
+            title,
+            "--content-stdin",
+            "--output",
+            "json",
+        ];
+        let stdout = self.call(&args, None, Some(content))?.stdout;
+        parse_doc(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Replaces the content of the doc `id` names, as long as it is still at `revision`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not, such as a write made since `revision`.
+    pub fn update_doc(&self, id: &DocId, revision: u64, content: &str) -> Result<(), MulticaError> {
+        let revision = revision.to_string();
+        let args = [
+            "doc",
+            "update",
+            id.as_ref(),
+            "--base-revision",
+            revision.as_str(),
+            "--content-stdin",
+            "--output",
+            "json",
+        ];
+        self.call(&args, None, Some(content)).map(drop)
     }
 
     /// Moves `issue` to `status`.
@@ -852,14 +1042,124 @@ fn parse_agent_runs(text: &str) -> Result<Vec<AgentRun>, ParseError> {
         .map(|run| AgentRun {
             id: RunId(run.id),
             issue: present(run.issue_id).map(IssueId),
-            state: match run.status.as_str() {
-                "completed" => RunState::Completed,
-                "failed" => RunState::Failed,
-                "cancelled" => RunState::Cancelled,
-                _ => RunState::InFlight(run.status),
-            },
+            state: run_state(run.status),
         })
         .collect())
+}
+
+fn run_state(status: String) -> RunState {
+    match status.as_str() {
+        "completed" => RunState::Completed,
+        "failed" => RunState::Failed,
+        "cancelled" => RunState::Cancelled,
+        _ => RunState::InFlight(status),
+    }
+}
+
+#[derive(Deserialize)]
+struct ListedIssueRun {
+    agent_id: String,
+    status: String,
+    created_at: String,
+    completed_at: Option<String>,
+    failure_reason: Option<String>,
+    error: Option<String>,
+}
+
+fn parse_issue_runs(text: &str) -> Result<Vec<IssueRun>, ParseError> {
+    let runs: Vec<ListedIssueRun> = json(text)?;
+    runs.into_iter()
+        .map(|run| {
+            Ok(IssueRun {
+                agent: AgentId(run.agent_id),
+                created_at: timestamp(&run.created_at, || "a run's `created_at`".to_owned())?,
+                completed_at: present(run.completed_at)
+                    .map(|at| timestamp(&at, || "a run's `completed_at`".to_owned()))
+                    .transpose()?,
+                failure: present(run.failure_reason).or_else(|| present(run.error)),
+                state: run_state(run.status),
+            })
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct ListedMember {
+    user_id: String,
+    name: String,
+}
+
+fn parse_members(text: &str) -> Result<Vec<Named<UserId>>, ParseError> {
+    let members: Vec<ListedMember> = json(text)?;
+    Ok(members
+        .into_iter()
+        .map(|member| Named {
+            id: UserId(member.user_id),
+            name: member.name,
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct ListedNamed {
+    id: String,
+    name: String,
+}
+
+fn parse_named<Id>(text: &str, id: fn(String) -> Id) -> Result<Vec<Named<Id>>, ParseError> {
+    let listed: Vec<ListedNamed> = json(text)?;
+    Ok(listed
+        .into_iter()
+        .map(|named| Named {
+            id: id(named.id),
+            name: named.name,
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct ListedProject {
+    id: String,
+    title: String,
+    visibility: String,
+}
+
+impl From<ListedProject> for Project {
+    fn from(project: ListedProject) -> Self {
+        Self {
+            id: ProjectId(project.id),
+            title: project.title,
+            visibility: match project.visibility.as_str() {
+                "workspace" => Visibility::Workspace,
+                "private" => Visibility::Private,
+                _ => Visibility::Other(project.visibility),
+            },
+        }
+    }
+}
+
+fn parse_projects(text: &str) -> Result<Vec<Project>, ParseError> {
+    let projects: Vec<ListedProject> = json(text)?;
+    Ok(projects.into_iter().map(Project::from).collect())
+}
+
+#[derive(Deserialize)]
+struct ListedDoc {
+    id: String,
+    title: String,
+    revision: u64,
+    #[serde(default)]
+    content: String,
+}
+
+fn parse_doc(text: &str) -> Result<Doc, ParseError> {
+    let doc: ListedDoc = json(text)?;
+    Ok(Doc {
+        id: DocId(doc.id),
+        title: doc.title,
+        revision: doc.revision,
+        content: doc.content,
+    })
 }
 
 fn parse_run_issue(text: &str, run: &RunId) -> Result<Option<RunIssue>, RunIssueError> {
@@ -935,7 +1235,7 @@ fn issue_from(issue: ListedIssue) -> Result<Issue, ParseError> {
         (Some(kind), Some(assignee)) => Some(match kind.as_str() {
             "member" => Assignee::Member(UserId(assignee)),
             "agent" => Assignee::Agent(AgentId(assignee)),
-            "squad" => Assignee::Squad,
+            "squad" => Assignee::Squad(SquadId(assignee)),
             _ => Assignee::Other(kind),
         }),
         _ => None,
@@ -1377,7 +1677,7 @@ mod tests {
             (&issues[1].priority, &issues[1].assignee),
             (
                 &Priority::Other("someday".to_owned()),
-                &Some(Assignee::Squad)
+                &Some(Assignee::Squad(SquadId::from("squad-1")))
             )
         );
         assert!(Priority::Urgent < Priority::Low && Priority::Low < Priority::None);
@@ -1649,6 +1949,70 @@ mod tests {
         assert_eq!(
             error,
             ParseError("a `github_repo` resource has no `url`".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_issue_s_runs_say_where_they_are_and_why_one_failed() {
+        let listing = r#"[
+            {"agent_id": "agent-1", "status": "failed", "created_at": "2026-12-03T07:00:00Z",
+             "completed_at": "2026-12-03T07:05:00Z", "failure_reason": "agent_error.process_failure",
+             "error": "exit status 1"},
+            {"agent_id": "agent-1", "status": "cancelled", "created_at": "2026-12-03T06:00:00Z",
+             "completed_at": null, "error": "cancelled by a member"},
+            {"agent_id": "agent-2", "status": "waiting_local_directory",
+             "created_at": "2026-12-03T05:00:00Z", "completed_at": null, "error": null}
+        ]"#;
+        let runs = parse_issue_runs(listing).unwrap();
+        let seen: Vec<(&RunState, Option<&str>)> = runs
+            .iter()
+            .map(|run| (&run.state, run.failure.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (&RunState::Failed, Some("agent_error.process_failure")),
+                (&RunState::Cancelled, Some("cancelled by a member")),
+                (
+                    &RunState::InFlight("waiting_local_directory".to_owned()),
+                    None
+                ),
+            ]
+        );
+        assert_eq!(runs[1].completed_at, None);
+    }
+
+    #[test]
+    fn a_project_says_who_can_see_it() {
+        let listing = r#"[
+            {"id": "p1", "title": "App", "visibility": "workspace"},
+            {"id": "p2", "title": "Infra", "visibility": "private"},
+            {"id": "p3", "title": "Later", "visibility": "team"}
+        ]"#;
+        let visibility: Vec<Visibility> = parse_projects(listing)
+            .unwrap()
+            .into_iter()
+            .map(|project| project.visibility)
+            .collect();
+        assert_eq!(
+            visibility,
+            [
+                Visibility::Workspace,
+                Visibility::Private,
+                Visibility::Other("team".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_doc_keeps_the_revision_a_write_must_name() {
+        let doc = parse_doc(
+            r##"{"id": "doc-1", "title": "Work in flight", "revision": 7, "content": "# Work"}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            (doc.id.as_ref(), doc.revision, doc.content.as_str()),
+            ("doc-1", 7, "# Work")
         );
     }
 }
