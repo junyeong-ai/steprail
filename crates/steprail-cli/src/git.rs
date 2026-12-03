@@ -190,16 +190,17 @@ impl Git {
     /// The commits HEAD has that `base` does not, newest first.
     pub(crate) fn commits_since(&self, base: &CommitSha) -> Result<Vec<LoggedCommit>, GitError> {
         let range = format!("{base}..HEAD");
-        let format = "--format=%H%x1f%s%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Plan-Revision,valueonly,separator=%x1d)%x1e";
-        let args = ["log", format, &range];
+        // Records end with NUL, which no commit message holds; the subject comes last, so
+        // whatever it holds stays in it.
+        let format = "--format=%H%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Plan-Revision,valueonly,separator=%x1d)%x1f%s";
+        let args = ["log", "-z", format, &range];
         let listing = text(&args, self.success(&args)?)?;
         listing
-            .split('\x1e')
-            .map(|record| record.trim_start_matches('\n'))
+            .split('\0')
             .filter(|record| !record.is_empty())
             .map(|record| {
-                let fields: Vec<&str> = record.split('\x1f').collect();
-                let [sha, subject, issues, plan_revisions] = fields.as_slice() else {
+                let fields: Vec<&str> = record.splitn(4, '\x1f').collect();
+                let [sha, issues, plan_revisions, subject] = fields.as_slice() else {
                     return Err(GitError::Output {
                         command: args.join(" "),
                         reason: format!("printed a record without its four fields: {record:?}"),
@@ -550,6 +551,56 @@ mod tests {
             .git_dirs()
             .unwrap();
         assert_eq!(dirs, [common.join("worktrees/work"), common]);
+    }
+
+    #[test]
+    fn the_commits_since_a_base_keep_their_subject_whole_and_their_trailers() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        git(dir, &["init", "--quiet", "--initial-branch=main"]);
+        let commit = |message: &str| {
+            git(
+                dir,
+                &[
+                    "-c",
+                    "user.name=Someone",
+                    "-c",
+                    "user.email=someone@example.com",
+                    "commit",
+                    "--quiet",
+                    "--allow-empty",
+                    "--message",
+                    message,
+                ],
+            );
+        };
+        commit("start");
+        let repository = Git::discover(dir).unwrap();
+        let base = repository.head().unwrap();
+        commit("Add the form\n\nSteprail-Issue: issue-9\nSteprail-Plan-Revision: comment-1");
+        commit("odd \u{1f} subject | with a pipe");
+        let logged = repository.commits_since(&base).unwrap();
+        let read: Vec<(&str, &[String], Option<&str>)> = logged
+            .iter()
+            .map(|commit| {
+                (
+                    commit.subject.as_str(),
+                    commit.issues.as_slice(),
+                    commit.plan_revision.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("odd \u{1f} subject | with a pipe", &[][..], None),
+                (
+                    "Add the form",
+                    &["issue-9".to_owned()][..],
+                    Some("comment-1")
+                ),
+            ]
+        );
     }
 
     #[test]
