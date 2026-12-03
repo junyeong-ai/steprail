@@ -120,6 +120,17 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 - `--mcp-config`로 띄운 MCP 서버는 샌드박스 밖에서 돌았다.
 - 임시 폴더는 샌드박스 안에서도 쓸 수 있었다. 그래서 "샌드박스 밖" 쓰기를 시험할 때는 임시 폴더가 아닌 경로를 쓴다.
 
+2026-12-03, Claude Code 2.1.335로 샌드박스 안에서 `multica` CLI v0.14.0(Go 1.27.4)을 돌려, 공개 CA의 인증서를 쓰는 HTTPS Multica
+서버에서 이슈를 읽었다. `-p --permission-mode bypassPermissions --setting-sources project`로 띄웠고, 샌드박스 설정은 래퍼의 것 가운데
+`enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `network.allowLocalBinding`이었다. 실행마다 한 번이다.
+
+- 이 설정만으로는 `tls: failed to verify certificate: x509: OSStatus -26276`으로 실패했다. macOS의 Go는 인증서 검증을 시스템의
+  인증서 신뢰 서비스(`com.apple.trustd.agent`)에 맡기는데, 샌드박스가 그 서비스를 막았다.
+- `enableWeakerNetworkIsolation: true`를 더하자 이슈를 읽었다. Claude Code에 번들된 프로필 생성 코드에서 읽으면, 이 키는 샌드박스
+  프로필에 그 서비스의 `mach-lookup` 허용 한 줄을 더한다. Claude Code는 이 키를 MITM 프록시와 사설 CA를 쓸 때 필요한 것으로 설명하지만,
+  공개 CA의 인증서에도 필요했다.
+- 2026-11-29의 확인과 7절의 실행은 HTTP로 띄운 로컬 Multica를 썼다. 그래서 이 차이가 드러나지 않았다.
+
 Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permissions`, `sandboxing`)로만 확인한 것은 다음과 같다.
 
 - 샌드박스는 셸 명령만 가둔다. 파일 도구, MCP 서버, 훅은 샌드박스 밖에서 돈다.
@@ -164,6 +175,9 @@ Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permission
 | MCP 서버의 환경 | Codex는 stdio MCP 서버에 `PATH`, `HOME`, `LANG`, `TMPDIR`, 인증서 변수 같은 16개만 넘겼다. `MULTICA_*`는 넘기지 않았고, `mcp_servers.<이름>.env_vars=[…]`에 적은 이름은 넘겼다 |
 | `AGENTS.md`를 읽는 범위 | 저장소 루트에서 시작하면 저장소의 `AGENTS.md`만 실렸다. 그 위 폴더에 표지 파일을 두고 `-c project_root_markers=["<표지>"]`를 주자 그 폴더의 `AGENTS.md`도 함께 실렸다 |
 | 프로젝트의 `.codex/config.toml` | 저장소의 `.codex/config.toml`에 둔 `developer_instructions`는, 그 경로를 신뢰한다고 `-c projects.…trust_level`로 적어도 모델 입력에 나타나지 않았다. 이 파일을 Codex가 언제 읽는지는 정하지 못했다 |
+
+2026-12-03, codex-cli 0.173.0의 `codex sandbox`에서 래퍼와 같은 권한 프로필(네트워크 켬)로 `multica` CLI v0.14.0을 돌렸다. CLI는 HTTPS
+Multica 서버의 인증서를 검증하고 이슈를 읽었다. Claude Code의 샌드박스와 달리 인증서 신뢰 서비스를 따로 열 필요가 없었다.
 
 Multica가 Codex를 돌리는 방식은 2026-11-29 Multica 저장소의 커밋 `ad746a6`에서 읽었다(코드).
 
@@ -229,7 +243,7 @@ Multica에는 같은 사람으로 로그인했다.
 | 실린 하네스 | 실행 | checkout의 루트에서 띄운 실행에 저장소의 `CLAUDE.md`, 규칙, 스킬, `SessionStart` 훅이 실렸다. 작업 폴더의 Multica 브리프와 Multica의 스킬도 함께 실렸다. 에이전트가 각 확인 문구와 스킬 이름을 인용했다 |
 | 준비 명령 | 실행 | 샌드박스 밖에서 checkout의 루트에서 돌았고, 출력은 작업 폴더의 `steprail-setup.log`에 남았다 |
 | 샌드박스가 막은 것 | 실행 | 셸로 홈 폴더에 쓰기, Write 도구로 작업 폴더 밖에 쓰기, worktree의 git 디렉터리와 공통 git 디렉터리에 쓰기가 "Operation not permitted"로 막혔다. git 디렉터리는 `**/.git`만 막았을 때는 쓰였다. 래퍼가 실제 경로를 `denyWrite`에 넣은 뒤에 막혔다 |
-| 샌드박스 안에서 된 것 | 실행 | 쓰기 경로 `~/.config` 아래에 쓰기, 저장소의 시험 스크립트, 에이전트의 `multica` CLI가 됐다. `multica` CLI는 `~/.multica`를 가렸어도 실행 토큰으로 이슈를 읽고 댓글을 썼다 |
+| 샌드박스 안에서 된 것 | 실행 | 쓰기 경로 `~/.config` 아래에 쓰기, 저장소의 시험 스크립트, 에이전트의 `multica` CLI가 됐다. `multica` CLI는 `~/.multica`를 가렸어도 실행 토큰으로 이슈를 읽고 댓글을 썼다. Multica 서버는 HTTP였다. HTTPS 서버의 인증서 검증은 5절에 있다 |
 | 단계 도구 | 실행 | 에이전트가 `finish_step`을 불러 검사, 커밋, push, 단계 보고까지 마쳤다. 커밋에는 `Steprail-Issue`와 `Steprail-Run`이 붙었고, 단계 보고의 `author_type`은 `agent`였다. 검사가 실패한 실행에서는 커밋하지 않고 출력을 돌려주었다 |
 | 커밋의 신원과 트레일러 | 실행 | 작성자와 커미터는 Multica가 worktree 설정에 넣은 `multica-identity.config`의 신원이었다. 데몬이 bare 캐시에 둔 `prepare-commit-msg` 훅이 워크스페이스 설정에 따라 `Co-authored-by: multica-agent <github@multica.ai>`를 더했다 |
 | 실행 목록 | 실행 | `multica agent tasks`는 `issue_id`를 채웠고, 댓글로 시작된 실행에는 `trigger_comment_id`도 채웠다. `trigger_thread_id`는 비어 있었다 |

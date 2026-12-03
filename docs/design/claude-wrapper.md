@@ -94,11 +94,14 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 - **`--setting-sources project --permission-prompts none`을 붙인다.** 소유자의 사용자 설정(허용 목록, 훅)이 실행에 섞이지 않는다.
 - **샌드박스 설정**은 이전 도구에서 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 5절).
   - `sandbox`: `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite`(쓰기 경로),
-    `filesystem.denyWrite`(`**/.git`, 가려 둔 경로, checkout 루트의 Claude 설정 파일), `network.allowLocalBinding`, `credentials.files`와
-    `credentials.envVars`의 거부.
+    `filesystem.denyWrite`(`**/.git`, 가려 둔 경로, checkout 루트의 Claude 설정 파일), `network.allowLocalBinding`,
+    `enableWeakerNetworkIsolation`, `credentials.files`와 `credentials.envVars`의 거부.
   - `permissions`: `blockWritesOutsideWorkingDirectories`, 거부 규칙 `Edit(**/.git/**)`, Claude 설정 파일의 `Edit(...)`, 가려 둔 경로의
     `Read(...)`.
   - `network.allowLocalBinding`이 있어야 샌드박스 안의 `multica repo checkout`처럼 데몬의 localhost 포트를 쓰는 명령이 돈다.
+  - `enableWeakerNetworkIsolation`이 있어야 macOS의 샌드박스 안에서 에이전트의 `multica` CLI 같은 Go 프로그램이 HTTPS 서버의 인증서를
+    검증한다. 이 키는 시스템의 인증서 신뢰 서비스(`com.apple.trustd.agent`)를 연다. Claude Code는 그 서비스로 데이터가 나갈 수 있다고
+    경고한다. 그러나 샌드박스의 네트워크는 이미 열려 있으므로, 그 서비스로 새로 닿는 곳은 없다.
 - **가려 둔 신원**은 이전 도구의 목록(셸, 클라우드, 클러스터, 컨테이너 레지스트리, 비밀 저장소, 두 에이전트 CLI의 로그인과 키)에
   `~/.multica`를 더한 것이다. 목록은 `crates/steprail-cli/src/hidden.rs`에 있다.
 - **기준 커밋은 단계 도구와 같은 방법으로 정한다.** HEAD와 `origin/HEAD`의 merge-base다. 프로젝트가 ref를 고정했어도 그렇다. 래퍼와 단계

@@ -249,7 +249,10 @@ fn unreadable(flag: &'static str, reason: String) -> Refusal {
 /// hidden identities. The file tools write only in the start folder and the workdir, and not in a
 /// git directory or the agent CLI settings, which a next session may run outside the sandbox.
 /// Commands may reach services on localhost, such as the daemon `multica repo checkout` asks or a
-/// test database. A machine where the sandbox cannot start runs no session.
+/// test database, and on macOS the system's certificate trust service, without which a Go program
+/// such as the `multica` CLI cannot verify an HTTPS server; the network is open to commands anyway,
+/// so that service reaches nothing they could not. A machine where the sandbox cannot start runs no
+/// session.
 fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
     let start = super::utf8("the start folder", prepared.start())?;
     let agent_cli_settings: Vec<(String, String)> = AGENT_CLI_SETTINGS
@@ -301,6 +304,7 @@ fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
             "enabled": true,
             "failIfUnavailable": true,
             "allowUnsandboxedCommands": false,
+            "enableWeakerNetworkIsolation": true,
             "filesystem": {"allowWrite": allow_write, "denyWrite": deny_write},
             "network": {"allowLocalBinding": true},
             "credentials": {
@@ -598,6 +602,7 @@ esac
         );
         let settings: Value =
             serde_json::from_str(given[4].strip_prefix("--settings=").unwrap()).unwrap();
+        assert_eq!(settings["sandbox"]["enableWeakerNetworkIsolation"], true);
         assert_eq!(
             settings["sandbox"]["filesystem"]["allowWrite"],
             json!(["~/.cache/tool"])
