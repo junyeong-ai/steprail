@@ -24,8 +24,4 @@
 
 ## 마일스톤
 
-### 6. PR
-
-에이전트가 일을 리뷰에 넘길 때, 단계 도구가 PR 전에 돌 검사를 돌리고 저장소 계약의 `[pull_request]` 명령으로 PR을 열거나 고친 뒤 이슈에
-남긴다. Steprail은 PR을 병합하지 않는다. 설계는 [pull-requests.md](pull-requests.md)다. 구현은 끝났고, GitHub 저장소에 이어진 Multica에서
-PR이 이슈에 이어지는지와 안내서의 `gh` 예시를 확인하는 일이 남았다.
+남은 마일스톤은 없다.

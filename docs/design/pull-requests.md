@@ -1,6 +1,6 @@
 # 풀 리퀘스트
 
-상태: 구현, 2026-11-29. 6번 마일스톤이다. GitHub에서의 확인이 남아 있다(아래의 확인할 것). 만든 것은
+상태: 구현, 2026-11-29. 6번 마일스톤이다. 만든 것은
 [architecture.md](../architecture.md)가 말한다. 범위는
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md)의
 Decision 2가 정한다. 단계 도구가 저장소 계약이 선언한 명령으로 PR을 만들고, 로컬 세션과 Multica 실행에서 똑같이 쓴다. 기대는 Multica의
@@ -77,10 +77,8 @@ Multica 프로젝트는 저장소의 ref를 고정할 수 있다. ref는 브랜�
 - PR 명령이 읽는 환경 변수 다섯이 공개 계약이 된다. 계약의 문서에 적는다.
 - 트레일러는 바뀌지 않는다.
 
-## 확인할 것
+## 확인한 것
 
-단계 도구 쪽은 로컬 Multica에서 확인했다([premises.md](../premises.md)의 12절). GitHub 저장소에 이어진 Multica에서 다음을 확인한다.
-
-- 이슈 브랜치 `steprail/<이슈 키>`의 PR이 Multica 이슈에 이어지는지.
-- 안내서의 `gh` 명령 예시가 PR을 열고, 다시 부르면 같은 PR을 고치고, 두 번 모두 주소를 마지막 줄에 내는지.
-- 실행에서 데몬 소유자의 `gh` 로그인으로 PR이 열리는지.
+단계 도구 쪽은 로컬 Multica에서([premises.md](../premises.md)의 12절), GitHub 저장소에서의 PR은 팀이 운영하는 Multica에서(10절)
+확인했다. 안내서의 `gh` 예시는 PR을 열고 다시 부르면 같은 PR을 고쳤고, PR은 데몬 소유자의 `gh` 로그인으로 열렸다. 그 배포에는 GitHub
+연동이 없어서 Multica가 PR을 이슈에 잇지 않았고, 이슈의 PR 댓글이 유일한 연결이었다. 연동이 있을 때 잇는 것은 코드로만 읽었다.
