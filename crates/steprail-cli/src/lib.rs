@@ -15,6 +15,7 @@ mod pictures;
 mod plan_revision;
 mod pull_request;
 mod setup;
+mod sha256;
 mod smoke;
 mod step_report;
 mod step_tools;

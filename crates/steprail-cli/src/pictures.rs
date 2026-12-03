@@ -8,19 +8,19 @@
 //! does not bound what such code can do outside the sandbox, which the sandbox decision accepts.
 
 use std::collections::BTreeMap;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use sha2::{Digest, Sha256};
 use steprail_contract::{ManifestError, PictureManifest, PicturesCommand};
 
 use crate::base_commit::Base;
 use crate::git::Git;
 use crate::output;
 use crate::setup::{self, SetupError};
+use crate::sha256;
 use crate::timeout::{Failed, run_bounded};
 
 /// The largest image taken.
@@ -310,7 +310,7 @@ fn read(dir: &Path, side: Side) -> Result<Vec<Taken>, Unpictured> {
             let format = Format::of(&bytes)
                 .ok_or_else(|| refused("is not a PNG, JPEG or WebP image".to_owned()))?;
             Ok(Taken {
-                sha256: sha256(&bytes),
+                sha256: sha256::hex(&bytes),
                 place: picture.place,
                 state: picture.state,
                 format,
@@ -348,14 +348,6 @@ fn regular_file(dir: &Path, relative: &str) -> Result<(PathBuf, Vec<u8>), String
         return Err("is larger than 10 MiB".to_owned());
     }
     Ok((path, bytes))
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
 }
 
 fn tail(log: &mut fs::File) -> String {
@@ -479,7 +471,7 @@ mod tests {
         let taken = read(dir.path(), Side::Step).unwrap();
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].format, Format::Png);
-        assert_eq!(taken[0].sha256, sha256(PNG));
+        assert_eq!(taken[0].sha256, sha256::hex(PNG));
     }
 
     #[test]

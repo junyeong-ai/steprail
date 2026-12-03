@@ -9,9 +9,10 @@ use std::fmt::Write as _;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 use steprail_contract::Approver;
 use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
+
+use crate::sha256;
 
 /// The version of the marker's form this Steprail writes and reads.
 const VERSION: u32 = 0;
@@ -29,12 +30,7 @@ pub(crate) struct Requirements(String);
 
 impl Requirements {
     pub(crate) fn of(description: &str) -> Self {
-        let digest = Sha256::digest(description.as_bytes());
-        let mut hex = String::with_capacity(64);
-        for byte in digest {
-            let _ = write!(hex, "{byte:02x}");
-        }
-        Self(hex)
+        Self(sha256::hex(description.as_bytes()))
     }
 }
 
