@@ -12,16 +12,13 @@ use serde::Deserialize;
 use steprail_contract::Approver;
 use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
 
-use crate::sha256;
+use crate::{marker, sha256};
 
 /// The version of the marker's form this Steprail writes and reads.
 const VERSION: u32 = 0;
-/// The line after a plan that opens its marker block. A plan holding it could end itself early.
-const OPENING: &str = "```steprail";
-/// How the marker, the one line inside the block, starts.
-const MARKER: &str = "plan-revision ";
-/// The line that closes the marker block.
-const CLOSING: &str = "```";
+/// The kind of the marker that follows a plan. Its block ends the plan, so a plan holding the
+/// block's opening line could end itself early.
+const KIND: &str = "plan-revision";
 
 /// The digest of an issue's description when a plan revision was posted: the requirements the plan
 /// answers. An approval lapses when the description no longer matches it.
@@ -135,7 +132,8 @@ pub(crate) enum PlanError {
     )]
     BlankNote,
     #[error(
-        "the plan holds `{OPENING}`, which opens the code block the step tools mark a plan revision with"
+        "the plan holds `{}`, which opens the code block the step tools mark a plan revision with",
+        marker::OPENING
     )]
     Reserved,
     #[error(
@@ -197,7 +195,7 @@ pub(crate) fn plan_text(plan: &str) -> Result<&str, PlanError> {
     let plan = plan.trim();
     if plan.is_empty() {
         Err(PlanError::Blank)
-    } else if plan.contains(OPENING) {
+    } else if plan.contains(marker::OPENING) {
         Err(PlanError::Reserved)
     } else {
         Ok(plan)
@@ -258,8 +256,9 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         let _ = write!(marker, " approver={}", approver_name(approval.approver));
     }
     let mut text = format!(
-        "{}\n\n{plan}\n\n{OPENING}\n{MARKER}{marker}\n{CLOSING}\n",
-        heading(*number)
+        "{}\n\n{plan}\n\n{}",
+        heading(*number),
+        marker::block(KIND, &marker)
     );
     if !related.is_empty() {
         text.push_str("\n#### 관련 작업\n\n");
@@ -341,13 +340,12 @@ fn fence(text: &str) -> String {
 /// the marker block, less the heading `render` puts first.
 fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
     let lines: Vec<&str> = comment.content.lines().collect();
-    let mut blocks = lines.windows(2).enumerate().filter_map(|(opening, pair)| {
-        (pair[0] == OPENING)
-            .then(|| pair[1].strip_prefix(MARKER))
-            .flatten()
-            .map(|fields| (opening, fields))
-    });
-    let (opening, fields) = blocks.next()?;
+    let mut blocks = marker::find(&lines, KIND).into_iter();
+    let marker::Found {
+        opening,
+        fields,
+        closed,
+    } = blocks.next()?;
     let malformed = |reason: &str| PlanError::Malformed {
         comment: comment.id.clone(),
         reason: reason.to_owned(),
@@ -355,7 +353,7 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
     if blocks.next().is_some() {
         return Some(Err(malformed("it holds more than one marker block")));
     }
-    if lines.get(opening + 2) != Some(&CLOSING) {
+    if !closed {
         return Some(Err(malformed("its marker block is not closed")));
     }
     Some(fields_of(fields, comment).map(
@@ -390,11 +388,7 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
         comment: comment.id.clone(),
         reason,
     };
-    let field = |key: &str| {
-        fields
-            .split_whitespace()
-            .find_map(|field| field.strip_prefix(key)?.strip_prefix('='))
-    };
+    let field = |key: &str| marker::field(fields, key);
     let value =
         |key: &str| field(key).ok_or_else(|| malformed(format!("its marker has no `{key}`")));
     let version: u32 = value("version")?
@@ -621,7 +615,7 @@ mod tests {
 
         for (broken, reason) in [
             (
-                posted.replace(&format!("{digest}\n{CLOSING}\n"), digest),
+                posted.replace(&format!("{digest}\n```\n"), digest),
                 "its marker block is not closed",
             ),
             (
@@ -682,7 +676,7 @@ mod tests {
     fn a_plan_is_refused_when_blank_or_holding_a_marker() {
         assert!(matches!(plan_text(" \n "), Err(PlanError::Blank)));
         assert!(matches!(
-            plan_text(&format!("step\n{OPENING}\nmore")),
+            plan_text(&format!("step\n{}\nmore", marker::OPENING)),
             Err(PlanError::Reserved)
         ));
         assert_eq!(plan_text("\n step \n").unwrap(), "step");

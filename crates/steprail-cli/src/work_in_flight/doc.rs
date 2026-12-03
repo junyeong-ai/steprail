@@ -18,13 +18,13 @@ use super::workspace::{
     WorkspaceWork,
 };
 use crate::approval::Unapproved;
-use crate::sha256;
+use crate::{marker, sha256};
 
 /// The title of a doc this writes.
 const TITLE: &str = "진행 중인 작업";
-const OPENING: &str = "```steprail";
-const MARKER: &str = "work-in-flight ";
-const CLOSING: &str = "```";
+/// The kind of the marker that ends a doc this writes.
+const KIND: &str = "work-in-flight";
+/// The version of that marker's form.
 const VERSION: u32 = 0;
 
 /// Where a gathering is written.
@@ -87,8 +87,9 @@ pub(crate) fn write(
     let body = body(&work, &viewer, zone);
     let digest = sha256::hex(body.as_bytes());
     let content = format!(
-        "{}{body}\n{OPENING}\n{MARKER}version={VERSION} digest={digest}\n{CLOSING}\n",
-        heading(&work, zone)
+        "{}{body}\n{}",
+        heading(&work, zone),
+        marker::block(KIND, &format!("version={VERSION} digest={digest}"))
     );
     match target {
         Target::New => Ok(Written::Created(multica.create_doc(TITLE, &content)?.id)),
@@ -288,16 +289,10 @@ fn local(at: Timestamp, zone: &TimeZone) -> String {
 /// The digest the marker at the end of `content` records, when it ends with one.
 fn digest_in(content: &str) -> Option<&str> {
     let lines: Vec<&str> = content.trim_end().lines().collect();
-    let [.., opening, fields, closing] = lines.as_slice() else {
-        return None;
-    };
-    if *opening != OPENING || *closing != CLOSING {
-        return None;
-    }
-    fields
-        .strip_prefix(MARKER)?
-        .split_whitespace()
-        .find_map(|field| field.strip_prefix("digest="))
+    let last = marker::find(&lines, KIND).pop()?;
+    (last.closed && last.opening + 3 == lines.len())
+        .then(|| marker::field(last.fields, "digest"))
+        .flatten()
 }
 
 /// A titled table of `entries`, or nothing when there are none.
