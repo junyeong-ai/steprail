@@ -436,7 +436,8 @@ fn unapproved_reason(reason: &Unapproved) -> String {
         Unapproved::NotForWork { to, .. } => {
             format!("옮겨 간 status가 일을 시작하지 않습니다(`{to}`)")
         }
-        Unapproved::ByWriter { .. } => "리비전을 올린 사람이 직접 옮겼습니다".to_owned(),
+        Unapproved::ByWriter { .. } => "단계 도구가 쓰는 신원이 직접 옮겼습니다".to_owned(),
+        Unapproved::ByAuthor { .. } => "리비전을 올린 사람이 직접 옮겼습니다".to_owned(),
         Unapproved::NotByMember { .. } => "member가 아닌 쪽이 옮겼습니다".to_owned(),
         Unapproved::Edited { by, .. } => {
             format!(

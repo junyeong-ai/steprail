@@ -450,7 +450,13 @@ fn judge(
         },
         Checked {
             what: "a member's move out of backlog approves a run's plan",
-            failure: match approval::judge(timeline, &revisions, issue, catalog, &Writer::Agent) {
+            failure: match approval::judge(
+                timeline,
+                &revisions,
+                issue,
+                catalog,
+                Some(&Writer::Agent),
+            ) {
                 Ok(_) => None,
                 Err(unapproved) => Some(unapproved.to_string()),
             },
@@ -462,7 +468,7 @@ fn judge(
                 &revisions,
                 issue,
                 catalog,
-                &Writer::Member(me.id.clone()),
+                Some(&Writer::Member(me.id.clone())),
             ) {
                 Err(Unapproved::ByWriter { .. }) => None,
                 other => Some(format!("judged {other:?}")),

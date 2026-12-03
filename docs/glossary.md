@@ -67,7 +67,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 플랜 리비전 | plan revision | `PlanRevision` | One version of the plan an issue's work follows: a comment the step tools post on the issue, carrying the relations it names and what changed from the version before. A newer one replaces it. | |
 | 관계 | relation | `Relation`, `related=` | What a plan revision says of another issue: it depends on it (`depends_on`), which the step tools record as a blocker of this issue, or it may conflict with it (`conflicts_with`), which they tell that issue in a comment. Each is recorded once, by the revision that first names it. | |
 | 요구사항 | requirements | `Requirements` | What an issue's description says the work must do. A plan revision records the SHA-256 digest of the description it answers, and an approval lapses when the description no longer matches it. | |
-| 승인 | approval | `approval` | A member's move of an issue out of `backlog` into a status that is not finished, read from the timeline, made after the plan revision it approves and by someone other than the identity the step tools write as. It lapses when that plan revision's comment or the issue's description changes after it, or when the issue goes back to backlog. Nothing an agent can write counts as one. | |
+| 승인 | approval | `approval` | A member's move of an issue out of `backlog` into a status that is not finished, read from the timeline, made after the plan revision it approves, by a member who did not post that revision and is not the identity the step tools write as. It lapses when that plan revision's comment or the issue's description changes after it, or when the issue goes back to backlog. Nothing an agent can write counts as one. | |
 
 ## What the check reads
 

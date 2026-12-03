@@ -10,12 +10,12 @@ use std::fmt::Write as _;
 use jiff::Timestamp;
 use steprail_contract::Approver;
 use steprail_multica::{
-    Actor, AgentId, Assignee, Blocker, Issue, IssueRun, IssueScope, Multica, MulticaError, Named,
-    Project, ProjectId, RunState, SquadId, StatusCatalog, UserId,
+    AgentId, Assignee, Blocker, Issue, IssueRun, IssueScope, Multica, MulticaError, Named, Project,
+    ProjectId, RunState, SquadId, StatusCatalog, UserId,
 };
 
 use super::SHOWN;
-use crate::approval::{self, Approved, Unapproved, Writer};
+use crate::approval::{self, Approved, Unapproved};
 use crate::plan_revision::{self, NamedRelation};
 
 /// How many issues, the most recently active first, a gathering reads the timeline and runs of.
@@ -174,7 +174,9 @@ pub(crate) fn gather(multica: &Multica, scope: Scope) -> Result<WorkspaceWork, M
     })
 }
 
-/// The issue's latest plan revision, judged as the step tools judge it before committing a step.
+/// The issue's latest plan revision, judged as the step tools judge it before committing a step,
+/// short of the rule only the session that commits can apply: that its own identity did not make
+/// the approving move.
 fn latest_revision(multica: &Multica, issue: &Issue, catalog: &StatusCatalog) -> LatestRevision {
     let timeline = match multica.timeline(&issue.id) {
         Ok(timeline) => timeline,
@@ -190,11 +192,7 @@ fn latest_revision(multica: &Multica, issue: &Issue, catalog: &StatusCatalog) ->
     let approval = match latest.approver {
         None => ApprovalState::NotNeeded,
         Some(Approver::AnotherMember) => {
-            let writer = match &latest.comment.author {
-                Actor::Member { user, .. } => Writer::Member(user.clone()),
-                Actor::Agent(_) | Actor::System | Actor::Other(_) => Writer::Agent,
-            };
-            match approval::judge(&timeline, &revisions, issue, catalog, &writer) {
+            match approval::judge(&timeline, &revisions, issue, catalog, None) {
                 Ok(approved) => ApprovalState::Approved(approved),
                 Err(unapproved) => ApprovalState::Unapproved(unapproved),
             }

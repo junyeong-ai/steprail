@@ -50,10 +50,11 @@ pub struct Approval {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Approver {
-    /// A member of the Multica workspace other than the identity the step tools write as: in a
-    /// local session, anyone but the person who opened it; in a Multica run, any member, since
-    /// the run writes as its agent. They approve by moving the issue out of `backlog` into a
-    /// status that is not finished, after the plan revision was posted.
+    /// A member of the Multica workspace who did not post the plan revision and is not the
+    /// identity the step tools write as: in a local session, anyone but the person who opened it;
+    /// in a Multica run, which writes as its agent, any member but one who posted the revision
+    /// from a local session. They approve by moving the issue out of `backlog` into a status that
+    /// is not finished, after the plan revision was posted.
     AnotherMember,
 }
 

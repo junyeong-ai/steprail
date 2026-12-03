@@ -706,7 +706,11 @@ impl StepTools {
         };
         let catalog = self.multica.status_catalog()?;
         Ok(approval::judge(
-            timeline, revisions, issue, &catalog, &writer,
+            timeline,
+            revisions,
+            issue,
+            &catalog,
+            Some(&writer),
         ))
     }
 

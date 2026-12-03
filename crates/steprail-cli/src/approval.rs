@@ -43,6 +43,8 @@ pub(crate) enum Unapproved {
     NotForWork { number: u32, to: StatusKey },
     /// The last move out of backlog was made by the identity the step tools write as.
     ByWriter { number: u32 },
+    /// The last move out of backlog was made by the member who posted the revision.
+    ByAuthor { number: u32 },
     /// The last move out of backlog was made by an agent or by Multica.
     NotByMember { number: u32, by: Actor },
     /// The revision's comment changed after the approving move.
@@ -57,7 +59,7 @@ pub(crate) fn judge(
     revisions: &[PlanRevision],
     issue: &Issue,
     catalog: &StatusCatalog,
-    writer: &Writer,
+    writer: Option<&Writer>,
 ) -> Result<Approved, Unapproved> {
     let Some(revision) = revisions.last() else {
         return Err(Unapproved::NoRevision);
@@ -89,12 +91,16 @@ pub(crate) fn judge(
             to: change.to.clone(),
         });
     }
-    let by = match (&change.by, writer) {
-        (Actor::Member { user, .. }, Writer::Member(writer)) if user == writer => {
+    let by = match &change.by {
+        Actor::Member { user, .. } if writer == Some(&Writer::Member(user.clone())) => {
             return Err(Unapproved::ByWriter { number });
         }
-        (Actor::Member { user, name }, _) => name.clone().unwrap_or_else(|| user.to_string()),
-        (other, _) => {
+        Actor::Member { user, .. } if matches!(&revision.comment.author, Actor::Member { user: author, .. } if author == user) =>
+        {
+            return Err(Unapproved::ByAuthor { number });
+        }
+        Actor::Member { user, name } => name.clone().unwrap_or_else(|| user.to_string()),
+        other => {
             return Err(Unapproved::NotByMember {
                 number,
                 by: other.clone(),
@@ -142,6 +148,10 @@ impl fmt::Display for Unapproved {
             Self::ByWriter { number } => write!(
                 f,
                 "plan revision {number} is not approved: the issue was last moved out of backlog by the person this session writes to Multica as, which an agent could do too; a member other than them must move it"
+            ),
+            Self::ByAuthor { number } => write!(
+                f,
+                "plan revision {number} is not approved: the issue was last moved out of backlog by the member who posted it, and a plan is approved by someone other than its author; a member other than them must move it"
             ),
             Self::NotByMember { number, by } => write!(
                 f,
@@ -193,9 +203,18 @@ mod tests {
         })
     }
 
-    /// A timeline whose plan revision is posted at minute 1 and edited at `edited`, followed by
-    /// `changes`, with the revisions read from it.
+    /// A timeline whose plan revision is posted by a run's agent at minute 1 and edited at
+    /// `edited`, followed by `changes`, with the revisions read from it.
     fn timeline(
+        edited: u32,
+        changes: Vec<TimelineEntry>,
+    ) -> (Vec<TimelineEntry>, Vec<PlanRevision>) {
+        timeline_by(agent(), edited, changes)
+    }
+
+    /// The same, the revision posted by `author`.
+    fn timeline_by(
+        author: Actor,
         edited: u32,
         changes: Vec<TimelineEntry>,
     ) -> (Vec<TimelineEntry>, Vec<PlanRevision>) {
@@ -213,7 +232,7 @@ mod tests {
             moved(member("lee"), "backlog", "todo", 0),
             TimelineEntry::Comment(Comment {
                 id: CommentId::from("revision-1"),
-                author: Actor::Agent(AgentId::from("agent-1")),
+                author,
                 parent: None,
                 content,
                 created_at: at(1),
@@ -291,7 +310,7 @@ mod tests {
             &revisions,
             &issue(status, description),
             &catalog(),
-            writer,
+            Some(writer),
         )
     }
 
@@ -321,6 +340,43 @@ mod tests {
             judged(1, by_the_owner, "in_progress", &Writer::Agent),
             Ok(approved_by("kim")),
             "a run writes as its agent, so the daemon owner approves"
+        );
+    }
+
+    #[test]
+    fn the_member_who_posted_a_plan_does_not_approve_it_whoever_continues_the_work() {
+        let judged_as = |mover: &str, writer: Option<&Writer>| {
+            let (entries, revisions) = timeline_by(
+                member("kim"),
+                1,
+                vec![parked(), moved(member(mover), "backlog", "todo", 3)],
+            );
+            judge(
+                &entries,
+                &revisions,
+                &issue("todo", DESCRIPTION),
+                &catalog(),
+                writer,
+            )
+        };
+        assert_eq!(
+            judged_as("kim", Some(&Writer::Agent)),
+            Err(Unapproved::ByAuthor { number: 1 }),
+            "a run continuing the local session that posted it"
+        );
+        assert_eq!(
+            judged_as("kim", None),
+            Err(Unapproved::ByAuthor { number: 1 }),
+            "the work in flight, which knows no session"
+        );
+        assert_eq!(
+            judged_as("kim", Some(&person())),
+            Err(Unapproved::ByWriter { number: 1 }),
+            "the local session that posted it"
+        );
+        assert_eq!(
+            judged_as("lee", Some(&Writer::Agent)),
+            Ok(approved_by("lee"))
         );
     }
 
@@ -411,7 +467,13 @@ mod tests {
             assert_eq!(judged, Err(expected));
         }
         assert_eq!(
-            judge(&[], &[], &issue("todo", DESCRIPTION), &catalog(), &person()),
+            judge(
+                &[],
+                &[],
+                &issue("todo", DESCRIPTION),
+                &catalog(),
+                Some(&person())
+            ),
             Err(Unapproved::NoRevision)
         );
     }

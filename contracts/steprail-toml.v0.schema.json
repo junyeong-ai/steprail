@@ -23,7 +23,7 @@
       "oneOf": [
         {
           "const": "another_member",
-          "description": "A member of the Multica workspace other than the identity the step tools write as: in a\nlocal session, anyone but the person who opened it; in a Multica run, any member, since\nthe run writes as its agent. They approve by moving the issue out of `backlog` into a\nstatus that is not finished, after the plan revision was posted.",
+          "description": "A member of the Multica workspace who did not post the plan revision and is not the\nidentity the step tools write as: in a local session, anyone but the person who opened it;\nin a Multica run, which writes as its agent, any member but one who posted the revision\nfrom a local session. They approve by moving the issue out of `backlog` into a status that\nis not finished, after the plan revision was posted.",
           "type": "string"
         }
       ]
