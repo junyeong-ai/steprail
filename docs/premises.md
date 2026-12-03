@@ -131,6 +131,11 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
   공개 CA의 인증서에도 필요했다.
 - 2026-11-29의 확인과 7절의 실행은 HTTP로 띄운 로컬 Multica를 썼다. 그래서 이 차이가 드러나지 않았다.
 
+같은 날 같은 방식으로 샌드박스 안에서 `git init`을 돌렸다. 작업 폴더 안에서는 `denyWrite`가 없어도 실패했다. Claude Code가 git 훅 쓰기를
+늘 막기 때문이다. 임시 폴더(`$TMPDIR`)에서는 `denyWrite`가 없을 때 됐고, 래퍼의 `**/.git`을 더하자 실패했다. 그래서 Claude 래퍼의 실행에서
+명령은 작업 폴더에도 임시 폴더에도 git 저장소를 만들지 못한다. 10절의 실행에서도 에이전트가 `.git` 디렉터리를 만들지 못해 저장소의 준비
+스크립트를 돌리지 못했다고 단계 보고에 적었다.
+
 Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permissions`, `sandboxing`)로만 확인한 것은 다음과 같다.
 
 - 샌드박스는 셸 명령만 가둔다. 파일 도구, MCP 서버, 훅은 샌드박스 밖에서 돈다.
