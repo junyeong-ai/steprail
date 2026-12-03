@@ -116,8 +116,8 @@ impl Server {
             .await
     }
 
-    /// Reads a Multica issue, with its status, description, latest plan revision and recent
-    /// comments, and links the session to it on its branch `steprail/<issue key>`: the one someone
+    /// Reads a Multica issue, with its status, description, base branch, latest plan revision and
+    /// recent comments, and links the session to it on its branch `steprail/<issue key>`: the one someone
     /// pushed, brought into the local branch, else the local one, else a new one from the current
     /// commit. Without a key it reads the issue the session is linked to. In a Multica run, that is
     /// the run's issue and no other.

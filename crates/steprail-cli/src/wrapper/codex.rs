@@ -555,6 +555,10 @@ mod tests {
                 root: checkout.clone(),
                 git_dirs: vec![checkout.join(".git")],
                 base: crate::base_commit::Base {
+                    branch: crate::base_branch::BaseBranch::Default {
+                        name: "main".to_owned(),
+                        unfollowed: None,
+                    },
                     commit: crate::git::CommitSha::from_hex("0123"),
                     contract: Some(
                         steprail_contract::RepoContract::parse(

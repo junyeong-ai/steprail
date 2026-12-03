@@ -133,23 +133,17 @@ impl Git {
         }
     }
 
-    /// The commit HEAD's branch started from on the remote's default branch: the merge base of HEAD
-    /// and `origin/HEAD`, or `None` when `origin/HEAD` is not set.
-    pub(crate) fn base_commit(&self) -> Result<Option<CommitSha>, GitError> {
-        let args = ["rev-parse", "--verify", "--quiet", REMOTE_HEAD];
+    /// The commit HEAD's branch started from on the remote's `base_branch`, as last fetched: their
+    /// merge base.
+    pub(crate) fn base_commit(&self, base_branch: &str) -> Result<CommitSha, GitError> {
+        let reference = remote_ref(base_branch);
+        let args = ["merge-base", "HEAD", &reference];
         let output = self.call(&args, None)?;
         match output.status.code() {
-            Some(0) => {}
-            Some(1) => return Ok(None),
-            _ => return Err(failed(&args, &output)),
-        }
-        let args = ["merge-base", "HEAD", REMOTE_HEAD];
-        let output = self.call(&args, None)?;
-        match output.status.code() {
-            Some(0) => sha(&args, output).map(Some),
+            Some(0) => sha(&args, output),
             Some(1) => Err(GitError::Output {
                 command: args.join(" "),
-                reason: "found no commit HEAD shares with origin/HEAD".to_owned(),
+                reason: format!("found no commit HEAD shares with {reference}"),
             }),
             _ => Err(failed(&args, &output)),
         }
@@ -255,20 +249,44 @@ impl Git {
         self.head()
     }
 
-    /// The remote's default branch, as `origin/HEAD` names it, such as `main`.
-    pub(crate) fn default_branch(&self) -> Result<String, GitError> {
-        let args = ["symbolic-ref", "--short", REMOTE_HEAD];
-        let printed = text(&args, self.success(&args)?)?;
-        let named = printed.trim();
-        named
-            .strip_prefix(REMOTE)
-            .and_then(|rest| rest.strip_prefix('/'))
+    /// The remote's default branch as the last fetch recorded it, such as `main`: the fetched
+    /// branch `origin/HEAD` points to. `None` when `origin/HEAD` is missing, is a plain ref rather
+    /// than a pointer, as in some checkouts a daemon prepares, or points to a branch no longer
+    /// fetched.
+    pub(crate) fn fetched_default_branch(&self) -> Result<Option<String>, GitError> {
+        let args = ["symbolic-ref", "--quiet", REMOTE_HEAD];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(None),
+            _ => return Err(failed(&args, &output)),
+        }
+        let printed = text(&args, output)?;
+        let target = printed.trim();
+        let Some(branch) = target
+            .strip_prefix(&remote_ref(""))
             .filter(|branch| !branch.is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| GitError::Output {
+        else {
+            return Err(GitError::Output {
                 command: args.join(" "),
-                reason: format!("printed {named:?}, which is not a branch of {REMOTE}"),
+                reason: format!("printed {target:?}, which is not a branch of {REMOTE}"),
+            });
+        };
+        Ok(self.has_fetched_branch(branch)?.then(|| branch.to_owned()))
+    }
+
+    /// The remote's default branch as the remote names it now, or `None` when it names none, as an
+    /// empty repository does.
+    pub(crate) fn remote_default_branch(&self) -> Result<Option<String>, GitError> {
+        let args = ["ls-remote", "--symref", REMOTE, "HEAD"];
+        let listed = text(&args, self.success(&args)?)?;
+        Ok(listed
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("ref: refs/heads/")?
+                    .strip_suffix("\tHEAD")
             })
+            .map(str::to_owned))
     }
 
     /// The commit HEAD is at.
@@ -285,8 +303,16 @@ impl Git {
 
     /// Whether the repository has a local `branch`.
     pub(crate) fn has_local_branch(&self, branch: &str) -> Result<bool, GitError> {
-        let reference = format!("refs/heads/{branch}");
-        let args = ["show-ref", "--verify", "--quiet", &reference];
+        self.has_ref(&format!("refs/heads/{branch}"))
+    }
+
+    /// Whether the repository has the tag `name`.
+    pub(crate) fn has_tag(&self, name: &str) -> Result<bool, GitError> {
+        self.has_ref(&format!("refs/tags/{name}"))
+    }
+
+    fn has_ref(&self, reference: &str) -> Result<bool, GitError> {
+        let args = ["show-ref", "--verify", "--quiet", reference];
         let output = self.call(&args, None)?;
         match output.status.code() {
             Some(0) => Ok(true),
@@ -369,10 +395,14 @@ impl Git {
             .map(drop)
     }
 
-    /// Whether the local `branch` holds commits the remote's default branch lacks.
-    pub(crate) fn has_own_commits(&self, branch: &str) -> Result<bool, GitError> {
+    /// Whether the local `branch` holds commits the remote's `base_branch`, as last fetched, lacks.
+    pub(crate) fn has_own_commits(
+        &self,
+        branch: &str,
+        base_branch: &str,
+    ) -> Result<bool, GitError> {
         let local = format!("refs/heads/{branch}");
-        Ok(!self.is_ancestor(&local, REMOTE_HEAD)?)
+        Ok(!self.is_ancestor(&local, &remote_ref(base_branch))?)
     }
 
     /// The branches the remote has whose names start with `prefix`, asking the remote rather than
@@ -389,18 +419,26 @@ impl Git {
             .collect())
     }
 
-    /// Fetches every branch of the remote whose name starts with `prefix` into its remote-tracking
-    /// ref.
-    pub(crate) fn fetch_branches(&self, prefix: &str) -> Result<(), GitError> {
-        let refspec = format!("+refs/heads/{prefix}*:{}*", remote_ref(prefix));
-        self.success(&["fetch", "--quiet", REMOTE, &refspec])
-            .map(drop)
+    /// Fetches the remote's branches `patterns` name, each a branch or a glob ending in `*`, into
+    /// their remote-tracking refs, in one fetch.
+    pub(crate) fn fetch_branches(&self, patterns: &[&str]) -> Result<(), GitError> {
+        let refspecs: Vec<String> = patterns
+            .iter()
+            .map(|pattern| format!("+refs/heads/{pattern}:{}", remote_ref(pattern)))
+            .collect();
+        let mut args = vec!["fetch", "--quiet", REMOTE];
+        args.extend(refspecs.iter().map(String::as_str));
+        self.success(&args).map(drop)
     }
 
-    /// The paths the remote's `branch`, as last fetched, changed since it left the default
-    /// branch.
-    pub(crate) fn changed_on(&self, branch: &str) -> Result<Vec<String>, GitError> {
-        let range = format!("{REMOTE_HEAD}...{}", remote_ref(branch));
+    /// The paths the remote's `branch`, as last fetched, changed since it left the remote's
+    /// `base_branch`.
+    pub(crate) fn changed_on(
+        &self,
+        branch: &str,
+        base_branch: &str,
+    ) -> Result<Vec<String>, GitError> {
+        let range = format!("{}...{}", remote_ref(base_branch), remote_ref(branch));
         self.paths(&["diff", "--name-only", "-z", &range])
     }
 

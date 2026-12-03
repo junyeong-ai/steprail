@@ -11,7 +11,8 @@ use steprail_multica::{
     Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError,
 };
 
-use crate::git::{CommitSha, Git, GitError};
+use crate::base_commit::Base;
+use crate::git::{Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
 
@@ -110,12 +111,13 @@ pub(crate) enum Plans {
 }
 
 /// The unfinished issues of `issue`'s project other than it, with what their branches changed
-/// beside what this checkout changed since `base`, or `None` for an issue in no project.
+/// since they left the base branch beside what this checkout changed since `base`, or `None` for
+/// an issue in no project.
 pub(crate) fn gather(
     multica: &Multica,
     git: &Git,
     issue: &Issue,
-    base: &CommitSha,
+    base: &Base,
     plans: Plans,
 ) -> Result<Option<WorkInFlight>, GatherError> {
     let Some(project) = &issue.project else {
@@ -131,16 +133,17 @@ pub(crate) fn gather(
         .into_iter()
         .filter(|other| other.id != issue.id)
         .collect();
-    let own: BTreeSet<String> = git.changed_since(base)?.into_iter().collect();
-    let pushed =
-        issue_branch::fetch_pushed(git).map(|keys| keys.into_iter().collect::<BTreeSet<_>>());
+    let base_branch = base.branch.name();
+    let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
+    let pushed = issue_branch::fetch_pushed(git, base_branch)
+        .map(|keys| keys.into_iter().collect::<BTreeSet<_>>());
     let mut gathered: Vec<InFlight> = others
         .into_iter()
         .map(|other| {
             let paths = match &pushed {
                 Err(error) => Paths::Unknown(error.to_string()),
                 Ok(keys) if !keys.contains(other.key.as_ref()) => Paths::NotPushed,
-                Ok(_) => match issue_branch::changed_paths(git, other.key.as_ref()) {
+                Ok(_) => match issue_branch::changed_paths(git, other.key.as_ref(), base_branch) {
                     Ok(changed) => Paths::Changed(changed),
                     Err(error) => Paths::Unknown(error.to_string()),
                 },

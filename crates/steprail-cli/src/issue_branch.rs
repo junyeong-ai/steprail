@@ -17,9 +17,10 @@ pub(crate) fn key_of(branch: &str) -> Option<&str> {
     branch.strip_prefix(PREFIX).filter(|key| !key.is_empty())
 }
 
-/// The keys of the issues whose branches the remote has, fetched so that their changes can be
-/// read with [`changed_paths`].
-pub(crate) fn fetch_pushed(git: &Git) -> Result<Vec<String>, GitError> {
+/// The keys of the issues whose branches the remote has, fetched with `base_branch` so that their
+/// changes can be read with [`changed_paths`]. A base branch older than theirs would count what it
+/// gained since as their changes.
+pub(crate) fn fetch_pushed(git: &Git, base_branch: &str) -> Result<Vec<String>, GitError> {
     let keys: Vec<String> = git
         .remote_branches(PREFIX)?
         .iter()
@@ -27,25 +28,30 @@ pub(crate) fn fetch_pushed(git: &Git) -> Result<Vec<String>, GitError> {
         .map(str::to_owned)
         .collect();
     if !keys.is_empty() {
-        git.fetch_branches(PREFIX)?;
+        git.fetch_branches(&[&format!("{PREFIX}*"), base_branch])?;
     }
     Ok(keys)
 }
 
-/// The paths the pushed branch of the issue `key` changed since it left the default branch.
-pub(crate) fn changed_paths(git: &Git, key: &str) -> Result<Vec<String>, GitError> {
-    git.changed_on(&format!("{PREFIX}{key}"))
+/// The paths the pushed branch of the issue `key` changed since it left `base_branch`.
+pub(crate) fn changed_paths(
+    git: &Git,
+    key: &str,
+    base_branch: &str,
+) -> Result<Vec<String>, GitError> {
+    git.changed_on(&format!("{PREFIX}{key}"), base_branch)
 }
 
 /// Whose checkout the branch is followed in, which decides what happens to a local branch that
 /// was never pushed and holds no commit of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Checkout {
+pub(crate) enum Checkout<'a> {
     /// A person's, where the branch is theirs and stays where they made it.
     Person,
-    /// A Multica run's, which the daemon checks out at the default branch. A branch with nothing
-    /// to continue is made again there, rather than left at an older base commit.
-    Run,
+    /// A Multica run's, which the daemon checks out where the project pins its repository, or on
+    /// the remote's default branch. A branch holding nothing the base branch lacks is made again
+    /// there, rather than left at an older base commit.
+    Run { base_branch: &'a str },
 }
 
 /// How the checkout came to be on the issue's branch.
@@ -101,12 +107,16 @@ pub(crate) enum BranchError {
 pub(crate) fn follow(
     git: &Git,
     key: &IssueKey,
-    checkout: Checkout,
+    checkout: Checkout<'_>,
 ) -> Result<Followed, BranchError> {
     follow_branch(git, name(key), checkout)
 }
 
-fn follow_branch(git: &Git, branch: String, checkout: Checkout) -> Result<Followed, BranchError> {
+fn follow_branch(
+    git: &Git,
+    branch: String,
+    checkout: Checkout<'_>,
+) -> Result<Followed, BranchError> {
     let current = git.current_branch()?;
     let on_it = current.as_deref() == Some(branch.as_str());
     let local = on_it || git.has_local_branch(&branch)?;
@@ -135,7 +145,12 @@ fn follow_branch(git: &Git, branch: String, checkout: Checkout) -> Result<Follow
     if on_it {
         return Ok(Followed::Stayed);
     }
-    if local && (checkout == Checkout::Person || git.has_own_commits(&branch)?) {
+    let kept = local
+        && match checkout {
+            Checkout::Person => true,
+            Checkout::Run { base_branch } => git.has_own_commits(&branch, base_branch)?,
+        };
+    if kept {
         git.switch(&branch)?;
         return Ok(Followed::Switched);
     }
@@ -208,7 +223,7 @@ mod tests {
 
     const BRANCH: &str = "steprail/APP-12";
 
-    fn follow(git: &Git, checkout: Checkout) -> Result<Followed, BranchError> {
+    fn follow(git: &Git, checkout: Checkout<'_>) -> Result<Followed, BranchError> {
         follow_branch(git, BRANCH.to_owned(), checkout)
     }
 
@@ -249,6 +264,10 @@ mod tests {
     fn the_paths_a_pushed_branch_and_this_checkout_changed_are_read_from_git() {
         let root = tempfile::tempdir().unwrap();
         let [ours, theirs] = <[_; 2]>::try_from(clones(root.path(), 2)).unwrap();
+        std::fs::write(theirs.join("later.txt"), "on main after our clone").unwrap();
+        git(&theirs, &["add", "later.txt"]);
+        commit(&theirs, "later on main");
+        git(&theirs, &["push", "--quiet", "origin", "main"]);
         git(
             &theirs,
             &["switch", "--quiet", "--create", "steprail/APP-7"],
@@ -259,10 +278,10 @@ mod tests {
         git(&theirs, &["push", "--quiet", "origin", "steprail/APP-7"]);
 
         let mine = Git::discover(&ours).unwrap();
-        assert_eq!(fetch_pushed(&mine).unwrap(), ["APP-7"]);
-        assert_eq!(changed_paths(&mine, "APP-7").unwrap(), ["form.txt"]);
+        assert_eq!(fetch_pushed(&mine, "main").unwrap(), ["APP-7"]);
+        assert_eq!(changed_paths(&mine, "APP-7", "main").unwrap(), ["form.txt"]);
 
-        let base = mine.base_commit().unwrap().unwrap();
+        let base = mine.base_commit("main").unwrap();
         std::fs::write(ours.join("committed.txt"), "x").unwrap();
         git(&ours, &["add", "committed.txt"]);
         commit(&ours, "my step");
@@ -294,7 +313,13 @@ mod tests {
 
         git(&checkout, &["switch", "--quiet", "main"]);
         assert_eq!(
-            follow(&repository, Checkout::Run).unwrap(),
+            follow(
+                &repository,
+                Checkout::Run {
+                    base_branch: "main"
+                }
+            )
+            .unwrap(),
             Followed::Created {
                 from: Some("main".to_owned())
             }
@@ -307,7 +332,13 @@ mod tests {
         commit(&checkout, "an unpushed step");
         git(&checkout, &["switch", "--quiet", "main"]);
         assert_eq!(
-            follow(&repository, Checkout::Run).unwrap(),
+            follow(
+                &repository,
+                Checkout::Run {
+                    base_branch: "main"
+                }
+            )
+            .unwrap(),
             Followed::Switched
         );
         assert_eq!(

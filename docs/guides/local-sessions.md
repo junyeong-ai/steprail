@@ -38,8 +38,13 @@ Claude Code의 기본값에 맡기지 않고 하루로 둔다. 래퍼도 실행�
 claude mcp add-json steprail '{"command":"steprail","args":["mcp"],"timeout":86400000}'
 ```
 
-단계 도구는 기준 커밋을 HEAD와 `origin/HEAD`의 merge-base로 정한다. clone한 저장소에는 `origin/HEAD`가 있다. 없으면
-`git remote set-head origin --auto`로 만든다.
+단계 도구는 기준 커밋을 HEAD와 기준 브랜치의 merge-base로 정한다. 기준 브랜치는 이슈의 Multica 프로젝트가 저장소 자원에 고정한
+브랜치이고, 고정한 것이 없거나 브랜치가 아니면 원격의 기본 브랜치다. 기본 브랜치는 `origin/HEAD`가 가리키는 브랜치이고, `origin/HEAD`가
+없거나 지금은 없는 브랜치를 가리키면 단계 도구가 원격에 묻는다. 기준 브랜치를 이 checkout이 아직 가져오지 않았으면 단계 도구가 가져온다.
+
+- 프로젝트가 저장소 자원을 여럿 두고 그중에 ref를 고정한 것이 있으면, 어느 것이 이 checkout인지 알 수 없어 기본 브랜치를 쓴다.
+- `open_issue`와 `create_issue`의 답이 기준 브랜치와 그렇게 정한 까닭을 알린다. 이슈 브랜치는 지금 있던 커밋에서 만들어지므로, 기준
+  브랜치 위에서 만들려면 먼저 그 브랜치로 옮긴다.
 
 ## 검사 선언하기
 
@@ -71,7 +76,7 @@ run = "npm run test:e2e"
 timeout = "30m"
 when = "pull_request"
 ```
-기준 커밋에서 읽으므로, 브랜치에서 고친 `steprail.toml`은 그 변경이 기본 브랜치에 들어간 뒤 그 커밋에서 시작한 브랜치부터 적용된다.
+기준 커밋에서 읽으므로, 브랜치에서 고친 `steprail.toml`은 그 변경이 기준 브랜치에 들어간 뒤 그 커밋에서 시작한 브랜치부터 적용된다.
 
 ## 사진 선언하기
 
@@ -122,7 +127,7 @@ fi
 | `STEPRAIL_PULL_REQUEST_BODY_FILE` | 에이전트가 쓴 본문(Markdown)을 담은 파일 |
 | `STEPRAIL_ISSUE_KEY` | 이슈 키, 예컨대 `APP-12` |
 | `STEPRAIL_ISSUE_BRANCH` | 이슈 브랜치 `steprail/<이슈 키>` |
-| `STEPRAIL_BASE_BRANCH` | 원격의 기본 브랜치, 예컨대 `main` |
+| `STEPRAIL_BASE_BRANCH` | 기준 브랜치, 예컨대 `main`이나 프로젝트가 고정한 `develop` |
 
 - 단계 도구는 모든 검사를 돌리고 브랜치를 push한 뒤에 명령을 돌린다. 커밋하지 않은 변경이 있거나, 검사나 push가 실패하면 명령을 돌리지
   않는다.

@@ -4,6 +4,7 @@
 //! run and become its agent CLI in a sandbox; and the smoke test of a Multica deployment.
 
 mod approval;
+mod base_branch;
 mod base_commit;
 mod checks;
 mod git;

@@ -135,7 +135,8 @@ impl PullRequestCommand {
     pub const ISSUE_KEY_VARIABLE: &str = "STEPRAIL_ISSUE_KEY";
     /// The variable that holds the issue branch, the pull request's head.
     pub const ISSUE_BRANCH_VARIABLE: &str = "STEPRAIL_ISSUE_BRANCH";
-    /// The variable that holds the remote's default branch, the pull request's base.
+    /// The variable that holds the base branch, the pull request's base: the branch the issue's
+    /// project pins its repository to, or else the remote's default branch.
     pub const BASE_BRANCH_VARIABLE: &str = "STEPRAIL_BASE_BRANCH";
 }
 
