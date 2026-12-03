@@ -48,6 +48,10 @@ id!(
     CommentId
 );
 id!(
+    /// A timeline activity's id, such as a status change's.
+    ActivityId
+);
+id!(
     /// A project's id.
     ProjectId
 );

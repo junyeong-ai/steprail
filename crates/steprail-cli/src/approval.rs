@@ -5,7 +5,7 @@
 use std::fmt;
 
 use steprail_multica::{
-    Actor, Issue, StatusCatalog, StatusChange, StatusKey, TimelineEntry, UserId,
+    ActivityId, Actor, Issue, StatusCatalog, StatusChange, StatusKey, TimelineEntry, UserId,
 };
 
 use crate::plan_revision::{PlanRevision, Requirements};
@@ -24,10 +24,21 @@ pub(crate) enum Writer {
 pub(crate) struct Approved {
     /// The revision's number.
     pub(crate) number: u32,
-    /// Who approved it, as Multica names them.
-    pub(crate) by: String,
+    /// The member who approved it.
+    pub(crate) user: UserId,
+    /// Their name, as Multica shows it, when it gives one.
+    pub(crate) name: Option<String>,
     /// When they moved the issue out of backlog.
     pub(crate) at: jiff::Timestamp,
+    /// The timeline activity that records the move.
+    pub(crate) activity: ActivityId,
+}
+
+impl Approved {
+    /// Who approved it, as people read it: their name, or else their user id.
+    pub(crate) fn by(&self) -> &str {
+        self.name.as_deref().unwrap_or(self.user.as_ref())
+    }
 }
 
 /// Why the latest plan revision is not approved.
@@ -91,7 +102,7 @@ pub(crate) fn judge(
             to: change.to.clone(),
         });
     }
-    let by = match &change.by {
+    let (user, name) = match &change.by {
         Actor::Member { user, .. } if writer == Some(&Writer::Member(user.clone())) => {
             return Err(Unapproved::ByWriter { number });
         }
@@ -99,7 +110,7 @@ pub(crate) fn judge(
         {
             return Err(Unapproved::ByAuthor { number });
         }
-        Actor::Member { user, name } => name.clone().unwrap_or_else(|| user.to_string()),
+        Actor::Member { user, name } => (user.clone(), name.clone()),
         other => {
             return Err(Unapproved::NotByMember {
                 number,
@@ -107,17 +118,23 @@ pub(crate) fn judge(
             });
         }
     };
+    let approved = Approved {
+        number,
+        user,
+        name,
+        at: change.at,
+        activity: change.id.clone(),
+    };
     if edited_after(revision, change) {
-        return Err(Unapproved::Edited { number, by });
+        return Err(Unapproved::Edited {
+            number,
+            by: approved.by().to_owned(),
+        });
     }
     if Requirements::of(&issue.description) != revision.requirements {
         return Err(Unapproved::RequirementsChanged { number });
     }
-    Ok(Approved {
-        number,
-        by,
-        at: change.at,
-    })
+    Ok(approved)
 }
 
 /// Whether the revision's comment changed at or after the approving move. Multica keeps times to
@@ -219,6 +236,7 @@ mod tests {
 
     fn moved(by: Actor, from: &str, to: &str, minute: u32) -> TimelineEntry {
         TimelineEntry::StatusChanged(StatusChange {
+            id: ActivityId::from(format!("move-{minute}").as_str()),
             by,
             from: StatusKey::from(from),
             to: StatusKey::from(to),
@@ -343,8 +361,10 @@ mod tests {
     fn approved_by(user: &str) -> Approved {
         Approved {
             number: 1,
-            by: format!("{user}'s name"),
+            user: UserId::from(user),
+            name: Some(format!("{user}'s name")),
             at: at(3),
+            activity: ActivityId::from("move-3"),
         }
     }
 

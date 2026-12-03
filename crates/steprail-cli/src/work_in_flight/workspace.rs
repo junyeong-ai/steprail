@@ -608,7 +608,8 @@ impl Tracked {
                                 let _ = write!(
                                     text,
                                     ", approved by {} at {}.",
-                                    approved.by, approved.at
+                                    approved.by(),
+                                    approved.at
                                 );
                             }
                             ApprovalState::Unapproved(_) => text.push_str(", not approved."),

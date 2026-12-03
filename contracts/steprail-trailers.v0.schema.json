@@ -1,18 +1,60 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The git trailers the step tools add to every commit they make, so git keeps which Multica issue\na commit belongs to, which plan revision it was made under when the issue has one, and which\nMultica run made it when one did. Git places and parses them\n(`git commit --trailer`, `git log --format=%(trailers:key=…)`), so a reader looks a trailer up\nby its key and never by its place in the message.",
+  "dependentRequired": {
+    "Steprail-Approval": [
+      "Steprail-Plan-Revision",
+      "Steprail-Approved-By",
+      "Steprail-Approved-At"
+    ],
+    "Steprail-Approved-At": [
+      "Steprail-Plan-Revision",
+      "Steprail-Approved-By",
+      "Steprail-Approval"
+    ],
+    "Steprail-Approved-By": [
+      "Steprail-Plan-Revision",
+      "Steprail-Approved-At",
+      "Steprail-Approval"
+    ],
+    "Steprail-Plan-Revision": [
+      "Steprail-Plan-Revision-Number"
+    ],
+    "Steprail-Plan-Revision-Number": [
+      "Steprail-Plan-Revision"
+    ]
+  },
+  "description": "The git trailers the step tools add to every commit they make, so git keeps which Multica issue\na commit belongs to, which plan revision it was made under when the issue has one, who approved\nthat revision when the repository requires approval, and which Multica run made it when one\ndid. Each Multica object is named by its id, which never changes, and the issue, the revision\nand the approval also by what people read without Multica. They are the message's last\nparagraph, which git parses (`git log --format=%(trailers:key=…)`), so a reader looks a trailer\nup by its key and never by its place in the message.",
   "properties": {
+    "Steprail-Approval": {
+      "description": "The id of the timeline activity that approved it: the member's move of the issue out of\nbacklog.",
+      "type": "string"
+    },
+    "Steprail-Approved-At": {
+      "description": "When they approved it, in RFC 3339.",
+      "format": "date-time",
+      "type": "string"
+    },
+    "Steprail-Approved-By": {
+      "description": "The member who approved it: `Name <user id>`, or `<user id>` when Multica gives no name.",
+      "type": "string"
+    },
     "Steprail-Issue": {
-      "description": "The id of the Multica issue the commit belongs to. The id, not the key people read, since\nthe id never changes.",
+      "description": "The id of the Multica issue the commit belongs to.",
       "format": "uuid",
       "type": "string"
     },
+    "Steprail-Issue-Key": {
+      "description": "The issue's key when the commit was made, such as `APP-12`.",
+      "type": "string"
+    },
     "Steprail-Plan-Revision": {
-      "description": "The id of the comment holding the plan revision the commit was made under: the issue's\nlatest when the commit was made. A commit on an issue with no plan revision has none.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "description": "The id of the comment holding the plan revision.",
+      "type": "string"
+    },
+    "Steprail-Plan-Revision-Number": {
+      "description": "The plan revision's number on the issue, from 1.",
+      "pattern": "^[1-9][0-9]*$",
+      "type": "string"
     },
     "Steprail-Run": {
       "description": "The id of the Multica run that made the commit. A commit a person's local session made has\nnone.",
@@ -23,7 +65,8 @@
     }
   },
   "required": [
-    "Steprail-Issue"
+    "Steprail-Issue",
+    "Steprail-Issue-Key"
   ],
   "title": "Steprail commit trailers",
   "type": "object"

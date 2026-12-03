@@ -4,7 +4,10 @@ use std::num::NonZeroU32;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use steprail_contract::{Approver, CheckWhen, PicturesCommand, RepoContract, StepTrailers};
+use steprail_contract::{
+    ApprovalTrailers, Approver, ApprovingMember, CheckWhen, PicturesCommand, PlanRevisionTrailers,
+    RepoContract, StepTrailers,
+};
 use steprail_multica::{
     Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
     RunStart, StatusKey, TimelineEntry,
@@ -532,13 +535,7 @@ impl StepTools {
             Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
         };
 
-        let trailers = StepTrailers {
-            issue: linked.issue.id.to_string(),
-            plan_revision: revisions
-                .last()
-                .map(|revision| revision.comment.id.to_string()),
-            run: linked.run.as_ref().map(ToString::to_string),
-        };
+        let trailers = step_trailers(&linked, revisions.last(), approved.as_ref());
         let message = match summary.trim() {
             "" => title.to_owned(),
             body => format!("{title}\n\n{body}"),
@@ -1006,9 +1003,35 @@ fn plan_line<'a>(
         },
         Some(approved) => Plan::Approved {
             number: approved.number,
-            by: &approved.by,
+            by: approved.by(),
         },
     })
+}
+
+/// The trailers of a step commit on the linked issue, made under `revision` when the issue has
+/// one, with the `approved` judgment when the repository contract requires approval.
+fn step_trailers(
+    linked: &Linked,
+    revision: Option<&PlanRevision>,
+    approved: Option<&Approved>,
+) -> StepTrailers {
+    StepTrailers {
+        issue: linked.issue.id.to_string(),
+        issue_key: linked.issue.key.to_string(),
+        plan_revision: revision.map(|revision| PlanRevisionTrailers {
+            comment: revision.comment.id.to_string(),
+            number: revision.number,
+            approval: approved.map(|approved| ApprovalTrailers {
+                by: ApprovingMember {
+                    name: approved.name.clone(),
+                    user: approved.user.to_string(),
+                },
+                at: approved.at,
+                activity: approved.activity.to_string(),
+            }),
+        }),
+        run: linked.run.as_ref().map(ToString::to_string),
+    }
 }
 
 /// The base branch `branch` holds, or why it cannot be told, as one sentence.
@@ -1071,7 +1094,7 @@ fn describe_plan(text: &mut String, plan: &Planned) {
                     writeln!(text, "Approval: the repository needs none for its plans.")
                 }
                 ApprovalState::Judged(Ok(approved)) => {
-                    writeln!(text, "Approval: approved by {}.", approved.by)
+                    writeln!(text, "Approval: approved by {}.", approved.by())
                 }
                 ApprovalState::Judged(Err(unapproved)) => {
                     writeln!(text, "Approval: not yet; {unapproved}.")
@@ -1351,8 +1374,9 @@ esac
             moved("lee", "backlog", "todo", 3),
         ]);
         tools.finish_step("Add the form", "").unwrap();
-        assert!(
-            git(&work, &["log", "-1", "--format=%b"]).contains("Steprail-Plan-Revision: comment-1"),
+        assert_eq!(
+            git(&work, &["log", "-1", "--format=%(trailers:only,unfold)"]),
+            "Steprail-Issue: issue-9\nSteprail-Issue-Key: APP-12\nSteprail-Plan-Revision: comment-1\nSteprail-Plan-Revision-Number: 1\nSteprail-Approved-By: LEE <lee>\nSteprail-Approved-At: 2026-11-29T10:03:00Z\nSteprail-Approval: move-3\n\n"
         );
         assert!(
             fs::read_to_string(root.path().join("comment.md"))
@@ -1492,6 +1516,25 @@ esac
                 && listed.contains("This issue waits on:\n\n- WEB-3 \"Login page\": `todo`, priority none, assigned to nobody. In no project.\n")
                 && listed.ends_with("\nMultica shows no unfinished issue outside this issue's project waiting on it.\n"),
             "{listed}"
+        );
+    }
+
+    #[test]
+    fn a_step_commit_keeps_its_trailers_whatever_its_summary_or_the_trailer_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        git(&work, &["config", "trailer.ifexists", "replace"]);
+        git(&work, &["config", "trailer.ifmissing", "doNothing"]);
+        fs::write(work.join("form.txt"), "form").unwrap();
+        tools
+            .finish_step(
+                "Add the form",
+                "Adds the form.\n\nSteprail-Issue: forged\nSteprail-Approved-By: Boss <boss>",
+            )
+            .unwrap();
+        assert_eq!(
+            git(&work, &["log", "-1", "--format=%(trailers:only,unfold)"]),
+            "Steprail-Issue: issue-9\nSteprail-Issue-Key: APP-12\n\n"
         );
     }
 
@@ -1828,7 +1871,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         assert!(told.contains("Checks passed: tidy ("), "{told}");
         assert_eq!(
             git(&work, &["log", "-1", "--format=%s%n%n%b"]),
-            "Add sign-in\n\nThe form posts to the session endpoint.\n\nSteprail-Issue: issue-9\n\n"
+            "Add sign-in\n\nThe form posts to the session endpoint.\n\nSteprail-Issue: issue-9\nSteprail-Issue-Key: APP-12\n\n"
         );
         assert_eq!(
             git(&work, &["rev-parse", "origin/steprail/APP-12"]),

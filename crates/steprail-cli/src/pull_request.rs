@@ -277,7 +277,7 @@ impl<'a> PlanState<'a> {
             (Some(number), None) => Self::NotNeeded { number },
             (Some(number), Some(Ok(approved))) => Self::Approved {
                 number,
-                by: &approved.by,
+                by: approved.by(),
             },
         }
     }

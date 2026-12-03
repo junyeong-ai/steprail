@@ -384,7 +384,7 @@ fn plan_cell(tracked: &Tracked) -> String {
                 let mut text = match approval {
                     ApprovalState::NotNeeded => format!("리비전 {number}"),
                     ApprovalState::Approved(approved) => {
-                        format!("리비전 {number}, 승인한 사람 {}", cell(&approved.by))
+                        format!("리비전 {number}, 승인한 사람 {}", cell(approved.by()))
                     }
                     ApprovalState::Unapproved(_) => format!("리비전 {number}, 승인되지 않음"),
                 };

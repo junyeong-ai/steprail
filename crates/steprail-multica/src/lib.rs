@@ -14,6 +14,7 @@ pub use cli::{
     TimelineEntry, User, Visibility,
 };
 pub use ids::{
-    AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey, UserId,
+    ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
+    UserId,
 };
 pub use run::{MissingVariable, RunContext};

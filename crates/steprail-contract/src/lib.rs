@@ -13,5 +13,5 @@ pub use repo_contract::{
     Approval, Approver, Check, CheckWhen, ContractError, Evidence, PicturesCommand,
     PullRequestCommand, RepoContract, SetupCommand, Writable,
 };
-pub use trailers::StepTrailers;
+pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};
 pub use values::{Name, Run, Timeout, WritablePath};

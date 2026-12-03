@@ -7,7 +7,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use serde::Deserialize;
 
 use crate::ids::{
-    AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey, UserId,
+    ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
+    UserId,
 };
 use crate::run::RunContext;
 
@@ -242,6 +243,8 @@ pub enum TimelineEntry {
 /// A change of an issue's status, from its timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusChange {
+    /// The timeline activity that records it.
+    pub id: ActivityId,
     /// Who changed it.
     pub by: Actor,
     /// The status it left.
@@ -1433,6 +1436,7 @@ fn parse_timeline(text: &str) -> Result<Vec<TimelineEntry>, ParseError> {
                     )));
                 };
                 read.push(TimelineEntry::StatusChanged(StatusChange {
+                    id: ActivityId(entry.id),
                     by: actor(&entry.actor_type, &entry.actor_id, entry.actor_name)?,
                     from: StatusKey(from),
                     to: StatusKey(to),
@@ -1833,18 +1837,21 @@ mod tests {
                     deleted: false,
                 }),
                 TimelineEntry::StatusChanged(StatusChange {
+                    id: ActivityId("e2".to_owned()),
                     by: Actor::Agent(AgentId("a1".to_owned())),
                     from: status("todo"),
                     to: status("backlog"),
                     at: at("2026-11-29T10:03:00Z"),
                 }),
                 TimelineEntry::StatusChanged(StatusChange {
+                    id: ActivityId("e3".to_owned()),
                     by: member("u2", Some("Lee")),
                     from: status("backlog"),
                     to: status("todo"),
                     at: at("2026-11-29T10:04:00Z"),
                 }),
                 TimelineEntry::StatusChanged(StatusChange {
+                    id: ActivityId("e4".to_owned()),
                     by: Actor::System,
                     from: status("todo"),
                     to: status("done"),
@@ -1890,6 +1897,7 @@ mod tests {
         )
         .unwrap();
         let change = |from: &str, to: &str| StatusChange {
+            id: ActivityId("e1".to_owned()),
             by: member("u1", None),
             from: status(from),
             to: status(to),

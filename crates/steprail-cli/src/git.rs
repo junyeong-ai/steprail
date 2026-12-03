@@ -228,21 +228,19 @@ impl Git {
             .collect()
     }
 
-    /// Stages every change and commits it with `message` and `trailers`, through the repository's
-    /// hooks.
+    /// Stages every change and commits it with `message` and then `trailers` as the message's last
+    /// paragraph, through the repository's hooks. The trailers are written into the message rather
+    /// than through `--trailer`, so the repository's `trailer.*` settings cannot drop or merge
+    /// them, and lines at the end of `message` that look like trailers stay in the body.
     pub(crate) fn commit_all(
         &self,
         message: &str,
         trailers: &[String],
     ) -> Result<CommitSha, GitError> {
         self.success(&["add", "--all"])?;
-        let trailers: Vec<String> = trailers
-            .iter()
-            .map(|trailer| format!("--trailer={trailer}"))
-            .collect();
-        let mut args = vec!["commit", "--file=-"];
-        args.extend(trailers.iter().map(String::as_str));
-        let output = self.call(&args, Some(message))?;
+        let message = format!("{}\n\n{}\n", message.trim_end(), trailers.join("\n"));
+        let args = ["commit", "--file=-"];
+        let output = self.call(&args, Some(&message))?;
         if !output.status.success() {
             return Err(failed(&args, &output));
         }

@@ -481,7 +481,9 @@ fn judge(
 
 #[cfg(test)]
 mod tests {
-    use steprail_multica::{Blocker, Comment, CommentId, StatusCategory, StatusChange, UserId};
+    use steprail_multica::{
+        ActivityId, Blocker, Comment, CommentId, StatusCategory, StatusChange, UserId,
+    };
 
     use super::*;
 
@@ -505,6 +507,7 @@ mod tests {
 
     fn moved(by: Actor, from: &str, to: &str, second: u32) -> TimelineEntry {
         TimelineEntry::StatusChanged(StatusChange {
+            id: ActivityId::from(format!("move-{second}").as_str()),
             by,
             from: StatusKey::from(from),
             to: StatusKey::from(to),
