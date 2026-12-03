@@ -102,6 +102,9 @@ pub struct Issue {
     pub stage: Option<u32>,
     /// The issues it waits on, finished or not.
     pub blockers: Vec<Blocker>,
+    /// The issues waiting on it, finished or not, or `None` when Multica did not say: it says only
+    /// for an issue read by itself, and not when it could not read them.
+    pub dependents: Option<Vec<Dependent>>,
     /// When something last happened on it, when Multica says.
     pub last_activity_at: Option<jiff::Timestamp>,
 }
@@ -162,6 +165,19 @@ pub struct Blocker {
     pub closed: bool,
     /// Whether it was set by hand (`--blocked-by`) or comes from an earlier stage.
     pub by_stage: bool,
+}
+
+/// An issue that waits on another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependent {
+    /// Its id.
+    pub issue: IssueId,
+    /// Its key.
+    pub key: IssueKey,
+    /// Its title.
+    pub title: String,
+    /// Whether it is finished or dropped.
+    pub closed: bool,
 }
 
 /// Who did something Multica records, as its `actor_type` and `actor_id` (or `author_type` and
@@ -1190,9 +1206,12 @@ struct ListedIssue {
     stage: Option<u32>,
     #[serde(default)]
     blocked_by: Vec<ListedBlocker>,
+    /// Only an issue read by itself has it.
+    blocking: Option<Vec<ListedBlocker>>,
     last_activity_at: Option<String>,
 }
 
+/// The issue at the other end of a wait, as `blocked_by` and `blocking` list it.
 #[derive(Deserialize)]
 struct ListedBlocker {
     id: String,
@@ -1266,6 +1285,17 @@ fn issue_from(issue: ListedIssue) -> Result<Issue, ParseError> {
                 by_stage: blocker.via == "stage",
             })
             .collect(),
+        dependents: issue.blocking.map(|blocking| {
+            blocking
+                .into_iter()
+                .map(|dependent| Dependent {
+                    issue: IssueId(dependent.id),
+                    key: IssueKey(dependent.identifier),
+                    title: dependent.title,
+                    closed: dependent.closed,
+                })
+                .collect()
+        }),
         last_activity_at,
         id: IssueId(id),
         key: IssueKey(key),
@@ -1609,6 +1639,7 @@ mod tests {
                 parent: None,
                 stage: None,
                 blockers: Vec::new(),
+                dependents: None,
                 last_activity_at: None,
             })
         );
@@ -1626,6 +1657,30 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn an_issue_read_by_itself_names_the_issues_waiting_on_it_and_a_listed_one_does_not() {
+        let detail = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo",
+            "blocked_by": [], "blocking": [{"id": "issue-20", "identifier": "WEB-3", "title": "Login page", "status": "todo", "via": "manual", "closed": false},
+                                           {"id": "issue-21", "identifier": "WEB-4", "title": "Old page", "status": "done", "via": "manual", "closed": true}]}"#;
+        let read = parse_issue(detail).unwrap().dependents.unwrap();
+        let dependents: Vec<(&str, &str, bool)> = read
+            .iter()
+            .map(|dependent| {
+                (
+                    dependent.issue.as_ref(),
+                    dependent.key.as_ref(),
+                    dependent.closed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            dependents,
+            [("issue-20", "WEB-3", false), ("issue-21", "WEB-4", true)]
+        );
+        let unread = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "blocked_by": []}"#;
+        assert_eq!(parse_issue(unread).unwrap().dependents, None);
     }
 
     fn member(user: &str, name: Option<&str>) -> Actor {

@@ -26,7 +26,7 @@ use crate::pull_request::{
 };
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
-use crate::work_in_flight::{self, GatherError, Plans};
+use crate::work_in_flight::{self, GatherError, Plans, WorkInFlight};
 
 /// What a run waiting for an approval does.
 const RUN_WAITS: &str = " End this run once nothing else is left: after a member approves the plan, the next run continues on this branch.";
@@ -289,7 +289,8 @@ impl StepTools {
     }
 
     /// The other unfinished issues of the linked issue's project, with their plans and what their
-    /// branches changed.
+    /// branches changed, then the unfinished issues outside the project that a blocker ties to it,
+    /// with their plans.
     fn project_work(&self) -> Result<String, StepError> {
         let linked = self.linked()?;
         let base = Base::read(&self.git)?;
@@ -300,10 +301,17 @@ impl StepTools {
             &base.commit,
             Plans::Read,
         )?;
-        Ok(gathered.map_or_else(
-            || "The issue is in no project, so no other work is in flight beside it.\n".to_owned(),
-            |gathered| gathered.describe(),
-        ))
+        let tied = work_in_flight::tied(&self.multica, &linked.issue, gathered.as_ref());
+        let mut text = gathered.as_ref().map_or_else(
+            || {
+                "The issue is in no project, so no other issue of its project is in flight.\n"
+                    .to_owned()
+            },
+            WorkInFlight::describe,
+        );
+        text.push('\n');
+        text.push_str(&tied.describe());
+        Ok(text)
     }
 
     /// Posts `plan` as the issue's next plan revision, with what changed from the latest one and
@@ -1108,13 +1116,16 @@ mod tests {
 
     use super::*;
 
-    /// A `multica` that answers `issue get` with APP-12, or with APP-7 or APP-8 when asked for
-    /// one, keeps the comment it is given, apart for another issue's, and refuses a blocker other
-    /// than APP-7.
+    /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
+    /// one, else with APP-7 or APP-8 when asked for one, refuses `issue-41`, and answers anything
+    /// else with APP-12. It keeps the comment it is given, apart for another issue's, and refuses a
+    /// blocker other than APP-7.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 case "$1 $2" in
   "issue get")
+    [ -f "$(dirname "$0")/get-$3.json" ] && { cat "$(dirname "$0")/get-$3.json"; exit 0; }
     case "$3" in
+      issue-41) echo "issue not found" >&2; exit 1 ;;
       APP-7|APP-8) printf '{"id": "issue-%s", "identifier": "%s", "title": "Form", "description": null, "status": "todo", "project_id": "project-3"}' "${3#APP-}" "$3" ;;
       *) printf '%s' '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}' ;;
     esac ;;
@@ -1367,6 +1378,71 @@ esac
             report.contains("> **확인할 것:** 진행 중인 다른 이슈 APP-7의 브랜치와 함께 바꾼 경로가 있습니다.\n")
                 && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
             "{report}"
+        );
+    }
+
+    #[test]
+    fn the_work_in_flight_shows_the_issues_outside_the_project_a_blocker_ties_to_this_one() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(root.path(), "version = 0\n");
+        let write = |name: &str, value: &serde_json::Value| {
+            fs::write(root.path().join(name), value.to_string()).unwrap();
+        };
+        let tie = |id: &str, key: &str, title: &str, closed: bool| serde_json::json!({"id": id, "identifier": key, "title": title, "status": "todo", "via": "manual", "closed": closed});
+        let listed = |id: &str, key: &str| serde_json::json!({"id": id, "identifier": key, "title": key, "status": "todo", "project_id": "project-3"});
+        write(
+            "issues.json",
+            &serde_json::json!({"issues": [listed("issue-7", "APP-7"), listed("issue-9", "APP-12")], "has_more": false}),
+        );
+        write(
+            "get-APP-12.json",
+            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "project_id": "project-3",
+                "blocked_by": [tie("issue-7", "APP-7", "Form", false), tie("issue-30", "API-2", "Accounts API", false), tie("issue-31", "API-1", "Old API", true), tie("issue-50", "APP-30", "Moved in", false)],
+                "blocking": [tie("issue-40", "WEB-3", "Login page", false), tie("issue-41", "WEB-9", "Gone", false), tie("issue-42", "WEB-1", "Old page", true)]}),
+        );
+        write(
+            "get-issue-30.json",
+            &serde_json::json!({"id": "issue-30", "identifier": "API-2", "title": "Accounts API", "status": "in_progress", "priority": "high",
+                "assignee_type": "agent", "assignee_id": "agent-1", "project_id": "project-5"}),
+        );
+        write(
+            "get-issue-50.json",
+            &serde_json::json!({"id": "issue-50", "identifier": "APP-30", "title": "Moved in", "status": "todo", "project_id": "project-3"}),
+        );
+        write(
+            "get-issue-40.json",
+            &serde_json::json!({"id": "issue-40", "identifier": "WEB-3", "title": "Login page", "status": "todo", "project_id": null}),
+        );
+
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(
+            listed.contains("\nThis issue waits on:\n\n- API-2 \"Accounts API\": `in_progress`, priority high, assigned to an agent. In project `project-5`.\n  It has no plan revision.\n")
+                && listed.contains("\nWaiting on this issue:\n\n- WEB-3 \"Login page\": `todo`, priority none, assigned to nobody. In no project.\n  It has no plan revision.\n\n- WEB-9 \"Gone\" could not be read: ")
+                && listed.matches("- APP-7 ").count() == 1
+                && !listed.contains("API-1")
+                && !listed.contains("WEB-1")
+                && !listed.contains("APP-30"),
+            "{listed}"
+        );
+
+        fs::remove_file(root.path().join("get-APP-12.json")).unwrap();
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(
+            listed.contains("\nMultica shows no unfinished issue outside this issue's project that it waits on.\n\nMultica did not say which issues wait on this one, so they are not shown.\n"),
+            "{listed}"
+        );
+
+        write(
+            "get-APP-12.json",
+            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "project_id": null,
+                "blocked_by": [tie("issue-40", "WEB-3", "Login page", false)], "blocking": []}),
+        );
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(
+            listed.starts_with("The issue is in no project, so no other issue of its project is in flight.\n\nOutside this issue's project, a blocker ties it to these unfinished issues.")
+                && listed.contains("This issue waits on:\n\n- WEB-3 \"Login page\": `todo`, priority none, assigned to nobody. In no project.\n")
+                && listed.ends_with("\nMultica shows no unfinished issue outside this issue's project waiting on it.\n"),
+            "{listed}"
         );
     }
 

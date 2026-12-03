@@ -281,6 +281,7 @@ mod tests {
             parent: None,
             stage: None,
             blockers: Vec::new(),
+            dependents: None,
             last_activity_at: None,
         }
     }

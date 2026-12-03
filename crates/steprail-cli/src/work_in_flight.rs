@@ -1,12 +1,15 @@
 //! The work in flight: the unfinished issues of an issue's project, each with what its branch
-//! changed and, when asked, its latest plan revision. Gathered only when a step tool needs it,
-//! since it reads Multica and the remote once per call. Who works on what is Multica's
-//! assignment; nothing here is kept between calls.
+//! changed and, when asked, its latest plan revision, and the unfinished issues outside the project
+//! that a blocker ties to it. Gathered only when a step tool needs it, since it reads Multica and
+//! the remote once per call. Who works on what is Multica's assignment; nothing here is kept
+//! between calls.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use steprail_multica::{Assignee, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError};
+use steprail_multica::{
+    Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError,
+};
 
 use crate::git::{CommitSha, Git, GitError};
 use crate::issue_branch;
@@ -64,6 +67,30 @@ pub(crate) enum Paths {
     NotPushed,
     /// The remote could not be read.
     Unknown(String),
+}
+
+/// The unfinished issues outside an issue's project that a blocker ties to it, each read by itself
+/// with its latest plan revision. What their branches changed is not shown, since they may be in
+/// another repository.
+#[derive(Debug)]
+pub(crate) struct Tied {
+    /// Those the issue waits on.
+    pub(crate) blockers: Vec<TiedIssue>,
+    /// Those waiting on the issue, or `None` when Multica did not say which issues wait on it.
+    pub(crate) dependents: Option<Vec<TiedIssue>>,
+}
+
+/// An issue a blocker ties to the one the work in flight is gathered beside.
+#[derive(Debug)]
+pub(crate) enum TiedIssue {
+    /// Outside that issue's project, with its latest plan revision.
+    Outside { issue: Box<Issue>, plan: LatestPlan },
+    /// It could not be read, so whether it is outside the project is not known either.
+    Unreadable {
+        key: IssueKey,
+        title: String,
+        error: String,
+    },
 }
 
 /// Why the work in flight could not be gathered.
@@ -165,6 +192,48 @@ pub(crate) fn gather(
     }))
 }
 
+/// The unfinished issues outside `issue`'s project that it waits on or that wait on it, or every
+/// such issue when it is in no project. An issue `project` already lists is in the project and is
+/// not read again.
+pub(crate) fn tied(multica: &Multica, issue: &Issue, project: Option<&WorkInFlight>) -> Tied {
+    let read = |id: &IssueId, key: &IssueKey, title: &str| {
+        if project.is_some_and(|project| project.keys.contains_key(id)) {
+            return None;
+        }
+        match multica.issue(id.as_ref()) {
+            Ok(other) if issue.project.is_some() && other.project == issue.project => None,
+            Ok(other) => Some(TiedIssue::Outside {
+                plan: latest_plan(multica, &other),
+                issue: Box::new(other),
+            }),
+            Err(error) => Some(TiedIssue::Unreadable {
+                key: key.clone(),
+                title: title.to_owned(),
+                error: error.to_string(),
+            }),
+        }
+    };
+    Tied {
+        blockers: issue
+            .blockers
+            .iter()
+            .filter(|blocker| !blocker.closed)
+            .filter_map(|blocker| read(&blocker.issue, &blocker.key, &blocker.title))
+            .collect(),
+        dependents: issue.dependents.as_ref().map(|dependents| {
+            dependents
+                .iter()
+                .filter(|dependent| !dependent.closed)
+                .filter_map(
+                    |Dependent {
+                         issue, key, title, ..
+                     }| read(issue, key, title),
+                )
+                .collect()
+        }),
+    }
+}
+
 fn latest_plan(multica: &Multica, issue: &Issue) -> LatestPlan {
     let timeline = match multica.timeline(&issue.id) {
         Ok(timeline) => timeline,
@@ -203,21 +272,7 @@ impl WorkInFlight {
 impl InFlight {
     fn describe(&self, keys: &BTreeMap<IssueId, IssueKey>, text: &mut String) {
         let issue = &self.issue;
-        let _ = write!(
-            text,
-            "\n- {} \"{}\": `{}`, priority {}, assigned to {}.",
-            issue.key,
-            issue.title,
-            issue.status,
-            issue.priority,
-            match &issue.assignee {
-                None => "nobody",
-                Some(Assignee::Member(_)) => "a member",
-                Some(Assignee::Agent(_)) => "an agent",
-                Some(Assignee::Squad(_)) => "a squad",
-                Some(Assignee::Other(_)) => "someone",
-            }
-        );
+        describe_issue(issue, text);
         if let Some(parent) = &issue.parent {
             let _ = match keys.get(parent) {
                 Some(key) => write!(text, " A sub-issue of {key}"),
@@ -242,7 +297,7 @@ impl InFlight {
         }
         text.push('\n');
         self.describe_paths(text);
-        self.describe_plan(text);
+        describe_plan(&self.plan, &issue.key, text);
     }
 
     fn describe_paths(&self, text: &mut String) {
@@ -288,28 +343,108 @@ impl InFlight {
             );
         }
     }
+}
 
-    fn describe_plan(&self, text: &mut String) {
-        let issue = &self.issue;
-        match &self.plan {
-            LatestPlan::NotRead => {}
-            LatestPlan::None => text.push_str("  It has no plan revision.\n"),
-            LatestPlan::Unreadable(error) => {
-                let _ = writeln!(text, "  Its plan revisions cannot be read: {error}");
+impl Tied {
+    /// The tied issues as the agent reads them before writing a plan.
+    pub(crate) fn describe(&self) -> String {
+        let dependents = self.dependents.as_deref();
+        if self.blockers.is_empty() && dependents.is_some_and(<[TiedIssue]>::is_empty) {
+            return "Multica shows no unfinished issue outside this issue's project that waits on it or that it waits on.\n"
+                .to_owned();
+        }
+        let mut sections = Vec::new();
+        if !self.blockers.is_empty() || dependents.is_some_and(|dependents| !dependents.is_empty())
+        {
+            sections.push(
+                "Outside this issue's project, a blocker ties it to these unfinished issues. What their branches changed is not shown, since they may be in another repository.\n"
+                    .to_owned(),
+            );
+        }
+        sections.push(if self.blockers.is_empty() {
+            "Multica shows no unfinished issue outside this issue's project that it waits on.\n"
+                .to_owned()
+        } else {
+            listed("This issue waits on:\n", &self.blockers)
+        });
+        sections.push(match dependents {
+            None => "Multica did not say which issues wait on this one, so they are not shown.\n"
+                .to_owned(),
+            Some([]) => {
+                "Multica shows no unfinished issue outside this issue's project waiting on it.\n"
+                    .to_owned()
             }
-            LatestPlan::Latest(revision) => {
-                let plan: String = revision.plan.chars().take(PLAN_SHOWN).collect();
-                let _ = writeln!(text, "  Plan revision {}:", revision.number);
-                for line in plan.lines() {
-                    let _ = writeln!(text, "    {line}");
-                }
-                if revision.plan.chars().count() > PLAN_SHOWN {
-                    let _ = writeln!(
-                        text,
-                        "    … (the first {PLAN_SHOWN} characters; the whole plan is on {})",
-                        issue.key
-                    );
-                }
+            Some(dependents) => listed("Waiting on this issue:\n", dependents),
+        });
+        sections.join("\n")
+    }
+}
+
+/// `heading` followed by `tied`, one issue after another.
+fn listed(heading: &str, tied: &[TiedIssue]) -> String {
+    let mut text = heading.to_owned();
+    for tied in tied {
+        tied.describe(&mut text);
+    }
+    text
+}
+
+impl TiedIssue {
+    fn describe(&self, text: &mut String) {
+        match self {
+            Self::Outside { issue, plan } => {
+                describe_issue(issue, text);
+                let _ = match &issue.project {
+                    Some(project) => writeln!(text, " In project `{project}`."),
+                    None => writeln!(text, " In no project."),
+                };
+                describe_plan(plan, &issue.key, text);
+            }
+            Self::Unreadable { key, title, error } => {
+                let _ = writeln!(text, "\n- {key} \"{title}\" could not be read: {error}");
+            }
+        }
+    }
+}
+
+/// An issue's line: its key, title, status, priority and assignee, after a blank line.
+fn describe_issue(issue: &Issue, text: &mut String) {
+    let _ = write!(
+        text,
+        "\n- {} \"{}\": `{}`, priority {}, assigned to {}.",
+        issue.key,
+        issue.title,
+        issue.status,
+        issue.priority,
+        match &issue.assignee {
+            None => "nobody",
+            Some(Assignee::Member(_)) => "a member",
+            Some(Assignee::Agent(_)) => "an agent",
+            Some(Assignee::Squad(_)) => "a squad",
+            Some(Assignee::Other(_)) => "someone",
+        }
+    );
+}
+
+/// An issue's latest plan revision, indented under its line.
+fn describe_plan(plan: &LatestPlan, key: &IssueKey, text: &mut String) {
+    match plan {
+        LatestPlan::NotRead => {}
+        LatestPlan::None => text.push_str("  It has no plan revision.\n"),
+        LatestPlan::Unreadable(error) => {
+            let _ = writeln!(text, "  Its plan revisions cannot be read: {error}");
+        }
+        LatestPlan::Latest(revision) => {
+            let plan: String = revision.plan.chars().take(PLAN_SHOWN).collect();
+            let _ = writeln!(text, "  Plan revision {}:", revision.number);
+            for line in plan.lines() {
+                let _ = writeln!(text, "    {line}");
+            }
+            if revision.plan.chars().count() > PLAN_SHOWN {
+                let _ = writeln!(
+                    text,
+                    "    … (the first {PLAN_SHOWN} characters; the whole plan is on {key})"
+                );
             }
         }
     }

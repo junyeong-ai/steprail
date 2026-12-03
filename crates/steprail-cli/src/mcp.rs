@@ -15,7 +15,8 @@ record each step of the work there.
 1. Link the session to an issue before you change files: open_issue with the issue's key, or \
 create_issue once the requirements are clear. A session on a branch `steprail/<issue key>`, or in a \
 Multica run, is already linked; open_issue without a key reads its issue.
-2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project. \
+2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project \
+and the work a blocker ties to this issue. \
 Post the plan with post_plan before the first step, and again whenever it changes, naming the issues \
 it depends on or conflicts with. When the \
 repository requires approval of its plans, no step commits until a member approves the latest \
@@ -55,7 +56,8 @@ struct OpenIssue {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ListWorkInFlight {
     /// Whose unfinished work to list. `project`, the default: the other unfinished issues of
-    /// the linked issue's project, with the paths their branches changed. `workspace`: the
+    /// the linked issue's project, with the paths their branches changed, and the unfinished issues
+    /// outside it that the linked issue waits on or that wait on it. `workspace`: the
     /// unfinished issues of the Multica workspace, with whether their plans are approved, what
     /// they wait on and how their last runs ended, but no paths; it needs no linked issue.
     #[serde(default)]
@@ -124,6 +126,8 @@ impl Server {
     /// Lists the other unfinished issues of the linked issue's Multica project, before you write
     /// or change the plan: each with its status, priority, assignee, blockers, latest plan
     /// revision and the paths its pushed branch changed, and the paths this checkout changed too.
+    /// Then the unfinished issues outside the project that the linked issue waits on or that wait
+    /// on it, which may be another repository's work, with their latest plan revisions.
     /// Read it to find work this plan depends on or conflicts with; say so in `post_plan`. With
     /// `scope: workspace`, it lists the unfinished work across projects instead, for a person who
     /// asks what is waiting on someone: the plans not approved, the runs that stopped and the

@@ -559,6 +559,7 @@ mod tests {
             parent: None,
             stage: None,
             blockers: Vec::new(),
+            dependents: None,
             last_activity_at: None,
         };
         judge(
@@ -594,6 +595,7 @@ mod tests {
             parent: None,
             stage: None,
             blockers,
+            dependents: None,
             last_activity_at: None,
         }
     }
