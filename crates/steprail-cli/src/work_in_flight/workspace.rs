@@ -10,8 +10,8 @@ use std::fmt::Write as _;
 use jiff::Timestamp;
 use steprail_contract::Approver;
 use steprail_multica::{
-    AgentId, Assignee, Blocker, Issue, IssueRun, IssueScope, Multica, MulticaError, Named, Project,
-    ProjectId, RunState, SquadId, StatusCatalog, UserId,
+    AgentId, Assignee, Blocker, Issue, IssueId, IssueRun, IssueScope, Multica, MulticaError, Named,
+    Project, ProjectId, RunState, SquadId, StatusCatalog, UserId,
 };
 
 use super::SHOWN;
@@ -326,6 +326,19 @@ impl WorkspaceWork {
         self.listed(Tracked::stopped_run)
     }
 
+    /// How many of the issues read in full have a timeline or runs Multica did not give, so their
+    /// plans or runs are not known.
+    pub(crate) fn unreadable(&self) -> usize {
+        self.issues()
+            .filter(|(_, tracked)| tracked.unreadable())
+            .count()
+    }
+
+    /// Whether `issue` is one of the unfinished issues gathered.
+    pub(crate) fn holds(&self, issue: &IssueId) -> bool {
+        self.issues().any(|(_, tracked)| tracked.issue.id == *issue)
+    }
+
     /// The issues that wait on an unfinished issue, with the issues they wait on.
     pub(crate) fn blocked(&self) -> Vec<Listed<'_, Vec<&Blocker>>> {
         self.listed(|tracked| {
@@ -374,6 +387,13 @@ impl WorkspaceWork {
                 text,
                 "The plans and runs of the {} least recently active issues were not read.",
                 self.unread
+            );
+        }
+        let unreadable = self.unreadable();
+        if unreadable > 0 {
+            let _ = writeln!(
+                text,
+                "The plans or runs of {unreadable} issues could not be read; each says why."
             );
         }
         list(
@@ -509,6 +529,20 @@ impl Tracked {
             } if matches!(run.state, RunState::Failed | RunState::Cancelled) => Some(run.as_ref()),
             _ => None,
         }
+    }
+
+    /// Whether its timeline or its runs could not be read.
+    fn unreadable(&self) -> bool {
+        matches!(
+            &self.detail,
+            Detail::Read {
+                revision: LatestRevision::Unreadable(_),
+                ..
+            } | Detail::Read {
+                runs: Runs::Unreadable(_),
+                ..
+            }
+        )
     }
 
     /// The unfinished issues it waits on.

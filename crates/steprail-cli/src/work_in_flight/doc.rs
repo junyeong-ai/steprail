@@ -131,6 +131,20 @@ fn body(work: &WorkspaceWork, viewer: &User, zone: &TimeZone) -> String {
         stopped.len(),
         work.issues().count()
     );
+    if work.unread > 0 {
+        let _ = writeln!(
+            body,
+            "- 최근 활동이 늦은 이슈 {}건은 플랜과 실행을 읽지 않았습니다.",
+            work.unread
+        );
+    }
+    let unreadable = work.unreadable();
+    if unreadable > 0 {
+        let _ = writeln!(
+            body,
+            "- 이슈 {unreadable}건은 플랜이나 실행을 읽지 못했습니다. 표에 \"읽을 수 없음\"으로 보입니다."
+        );
+    }
     let _ = writeln!(
         body,
         "- 모은 사람: {}. 이 사람이 볼 수 있는 이슈만 담습니다.",
@@ -149,14 +163,7 @@ fn body(work: &WorkspaceWork, viewer: &User, zone: &TimeZone) -> String {
         "- 시각은 모두 UTC{} 기준입니다.",
         work.at.to_zoned_datetime(zone.clone()).strftime("%:z")
     );
-    if work.unread > 0 {
-        let _ = writeln!(
-            body,
-            "- 최근 활동이 늦은 이슈 {}건은 플랜과 실행을 읽지 않았습니다.",
-            work.unread
-        );
-    }
-    waiting(&mut body, &unapproved, &stopped, &work.blocked(), &time);
+    waiting(&mut body, work, &unapproved, &stopped, &time);
     by_project(&mut body, work, &time);
     body
 }
@@ -165,9 +172,9 @@ fn body(work: &WorkspaceWork, viewer: &User, zone: &TimeZone) -> String {
 /// table when there are any.
 fn waiting(
     body: &mut String,
+    work: &WorkspaceWork,
     unapproved: &[Listed<'_, (u32, &Unapproved)>],
     stopped: &[Listed<'_, &IssueRun>],
-    blocked: &[Listed<'_, Vec<&Blocker>>],
     time: &impl Fn(Timestamp) -> String,
 ) {
     table(
@@ -203,12 +210,12 @@ fn waiting(
         body,
         "다른 이슈를 기다리는 이슈",
         &["이슈", "프로젝트", "기다리는 이슈"],
-        blocked,
+        &work.blocked(),
         |entry| {
             let waits: Vec<String> = entry
                 .fact
                 .iter()
-                .map(|blocker| blocker_cell(blocker))
+                .map(|blocker| blocker_cell(blocker, work.holds(&blocker.issue)))
                 .collect();
             vec![
                 issue_cell(&entry.tracked.issue),
@@ -334,18 +341,20 @@ fn issue_cell(issue: &Issue) -> String {
     )
 }
 
-fn blocker_cell(blocker: &Blocker) -> String {
-    format!(
-        "[{}](mention://issue/{}) {}{}",
-        blocker.key,
-        blocker.issue,
-        cell(&blocker.title),
-        if blocker.by_stage {
-            " (앞 단계)"
-        } else {
-            ""
-        }
-    )
+/// A blocker by its key, with its title only when it is one of the issues gathered: one gathered
+/// from elsewhere may sit in a project that not everyone reading can see, and Multica does not
+/// say whether it does.
+fn blocker_cell(blocker: &Blocker, gathered: bool) -> String {
+    let mut text = format!("[{}](mention://issue/{})", blocker.key, blocker.issue);
+    if gathered {
+        let _ = write!(text, " {}", cell(&blocker.title));
+    } else {
+        text.push_str(" (여기 모으지 않은 이슈)");
+    }
+    if blocker.by_stage {
+        text.push_str(" (앞 단계)");
+    }
+    text
 }
 
 fn group_cell(grouping: &Grouping) -> String {
@@ -558,6 +567,36 @@ mod tests {
             write(&multica, app(&multica), &doc, &zone),
             Err(DocError::NotWritten(id)) if id == DocId::from("doc-1")
         ));
+    }
+
+    #[test]
+    fn an_issue_gathered_from_elsewhere_shows_no_title_and_what_was_not_read_is_counted() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let multica = fake_multica(root);
+        let mut waiting = issue(1, Some("p-app"), "todo", 5);
+        waiting["blocked_by"] = json!([
+            {"id": "issue-9", "identifier": "APP-9", "title": "Secret plan", "closed": false, "via": "manual"},
+            {"id": "issue-2", "identifier": "APP-2", "title": "Work 2", "closed": false, "via": "manual"},
+        ]);
+        write_json(
+            root,
+            "issues.json",
+            &json!({"issues": [waiting, issue(2, Some("p-app"), "todo", 4)], "has_more": false}),
+        );
+        fs::write(root.join("timeline-issue-2.json"), "not JSON").unwrap();
+
+        let work = workspace::gather(&multica, app(&multica)).unwrap();
+        let viewer = multica.signed_in_user().unwrap();
+        let shown = render(&work, &viewer, &TimeZone::UTC);
+
+        assert!(
+            shown.contains("| [APP-1](mention://issue/issue-1) Work 1 | App | [APP-9](mention://issue/issue-9) (여기 모으지 않은 이슈)<br>[APP-2](mention://issue/issue-2) Work 2 |")
+                && !shown.contains("Secret plan")
+                && shown.contains("- 이슈 1건은 플랜이나 실행을 읽지 못했습니다.")
+                && shown.contains("| 읽을 수 없음 |"),
+            "{shown}"
+        );
     }
 
     #[test]

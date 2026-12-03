@@ -85,7 +85,8 @@ pub struct WorkInFlightArgs {
     /// doc's id. Needs `--project`.
     #[arg(long, conflicts_with = "doc")]
     new_doc: bool,
-    /// Rewrite the Multica doc an earlier `--new-doc` made, unless it already says the same.
+    /// Rewrite the Multica doc an earlier `--new-doc` made, unless it was written from the same
+    /// facts.
     /// Needs `--project`.
     #[arg(long, value_name = "ID")]
     doc: Option<String>,
@@ -129,7 +130,7 @@ fn gather_work_in_flight(args: &WorkInFlightArgs) -> Result<String, Box<dyn Erro
         }
         Written::Updated(id) => format!("Rewrote doc {id}.\n"),
         Written::Unchanged(id) => {
-            format!("Doc {id} already says the same, so it was not written.\n")
+            format!("Doc {id} was written from the same facts, so it was not rewritten.\n")
         }
     })
 }
