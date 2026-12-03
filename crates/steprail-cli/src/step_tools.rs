@@ -1339,7 +1339,7 @@ esac
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
             report.contains("> **확인할 것:** 진행 중인 다른 이슈 APP-7의 브랜치와 함께 바꾼 경로가 있습니다.\n")
-                && report.contains("#### 겹침\n\n<details>\n<summary>APP-7: 함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
+                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
             "{report}"
         );
     }

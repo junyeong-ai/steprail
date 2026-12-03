@@ -32,7 +32,9 @@ pub(crate) fn opening(headline: &str, ask: Option<&Ask<'_>>) -> String {
     text
 }
 
-/// `content` folded under `summary`, ending with a newline.
+/// `content` folded under `summary`, ending with a newline. `summary` stands in raw HTML, where
+/// Multica's web renders no Markdown and turns an issue key into link syntax it then shows as
+/// text, so it holds plain words and no issue key.
 pub(crate) fn folded(summary: &str, content: &str) -> String {
     format!(
         "<details>\n<summary>{summary}</summary>\n\n{}\n\n</details>\n",

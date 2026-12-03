@@ -177,10 +177,14 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
         writeln!(f, "push된 다른 이슈의 브랜치와 함께 바꾼 경로가 없습니다.")?;
     }
     for (key, paths) in overlapping {
-        f.write_str(&issue_comment::folded(
-            &format!("{key}: 함께 바꾼 경로 {}개", paths.len()),
-            &listed(paths, "개", |path| format!("`{path}`")),
-        ))?;
+        write!(
+            f,
+            "{key}\n\n{}\n",
+            issue_comment::folded(
+                &format!("함께 바꾼 경로 {}개", paths.len()),
+                &listed(paths, "개", |path| format!("`{path}`")),
+            )
+        )?;
     }
     if unknown > 0 {
         writeln!(
