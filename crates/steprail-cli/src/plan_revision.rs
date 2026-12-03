@@ -40,6 +40,8 @@ pub(crate) enum Relation {
     DependsOn,
     /// The two plans or their changes may not fit together.
     ConflictsWith,
+    /// This work may be the same as that issue's, which came first. People decide whether it is.
+    Duplicates,
 }
 
 impl Relation {
@@ -48,6 +50,7 @@ impl Relation {
         match self {
             Self::DependsOn => "depends_on",
             Self::ConflictsWith => "conflicts_with",
+            Self::Duplicates => "duplicates",
         }
     }
 
@@ -56,11 +59,12 @@ impl Relation {
         match self {
             Self::DependsOn => "기대는 이슈",
             Self::ConflictsWith => "충돌할 수 있는 이슈",
+            Self::Duplicates => "중복일 수 있는 이슈",
         }
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        [Self::DependsOn, Self::ConflictsWith]
+        [Self::DependsOn, Self::ConflictsWith, Self::Duplicates]
             .into_iter()
             .find(|relation| relation.name() == name)
     }
@@ -91,6 +95,8 @@ pub(crate) struct NamedRelation {
 
 /// A plan revision about to be posted.
 pub(crate) struct Draft<'a> {
+    /// The key of the issue it is posted on.
+    pub(crate) key: &'a IssueKey,
     pub(crate) number: u32,
     pub(crate) requirements: &'a Requirements,
     pub(crate) plan: &'a str,
@@ -233,9 +239,11 @@ fn heading(number: u32) -> String {
 }
 
 /// The comment holding `draft`: its plan and marker block, the issues it relates to, what changed
-/// from `previous`, and how it is approved when it needs approval.
+/// from `previous`, how to close the issue when it duplicates another, and how it is approved when
+/// it needs approval.
 pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> String {
     let Draft {
+        key,
         number,
         requirements,
         plan,
@@ -256,18 +264,41 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
     if let Some(approval) = approval {
         let _ = write!(marker, " approver={}", approver_name(approval.approver));
     }
-    let headline = if approval.is_some() {
-        format!("플랜을 올렸습니다(리비전 {number}). 승인이 필요합니다.")
-    } else {
-        format!("플랜을 올렸습니다(리비전 {number}).")
-    };
-    let ask = approval.as_ref().map(|approval| Ask {
-        label: "승인",
-        items: vec![approval.note.to_owned()],
-    });
+    let originals: Vec<&IssueKey> = related
+        .iter()
+        .filter(|related| related.relation == Relation::Duplicates)
+        .map(|related| &related.key)
+        .collect();
+    let mut headline = format!("플랜을 올렸습니다(리비전 {number}).");
+    if approval.is_some() {
+        headline.push_str(" 승인이 필요합니다.");
+    }
+    if !originals.is_empty() {
+        headline.push_str(" 다른 이슈와 같은 일일 수 있습니다.");
+    }
+    let asks = [
+        Ask {
+            label: "중복",
+            items: originals
+                .iter()
+                .map(|original| {
+                    format!(
+                        "이 이슈의 일은 {original}의 일과 같을 수 있습니다. 같은 일이면 이슈 메뉴의 '중복으로 표시'를 쓰거나 다음 명령으로 이 이슈를 닫습니다: `multica issue status {key} cancelled --duplicate-of {original}`"
+                    )
+                })
+                .collect(),
+        },
+        Ask {
+            label: "승인",
+            items: approval
+                .iter()
+                .map(|approval| approval.note.to_owned())
+                .collect(),
+        },
+    ];
     let mut text = format!(
         "{}{}\n\n{plan}\n\n{}",
-        issue_comment::opening(&headline, ask.as_ref()),
+        issue_comment::opening(&headline, &asks),
         heading(*number),
         marker::block(KIND, &marker)
     );
@@ -469,6 +500,8 @@ struct Fields {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use steprail_multica::Actor;
 
     use super::*;
@@ -488,6 +521,8 @@ mod tests {
 
     const PLAN: &str = "1. Add the sign-in route.\n2. Test it:\n\n```sh\ncargo test\n```";
 
+    static KEY: LazyLock<IssueKey> = LazyLock::new(|| IssueKey::from("APP-12"));
+
     fn draft<'a>(
         number: u32,
         requirements: &'a Requirements,
@@ -496,6 +531,7 @@ mod tests {
         approval: Option<NeededApproval<'a>>,
     ) -> Draft<'a> {
         Draft {
+            key: &KEY,
             number,
             requirements,
             plan,
@@ -616,6 +652,38 @@ mod tests {
             read.iter().map(|revision| revision.approver).collect();
         assert_eq!(approvers, [None, Some(Approver::AnotherMember)]);
         assert_eq!(next_number(&read), 3);
+    }
+
+    #[test]
+    fn a_revision_naming_a_duplicate_says_how_to_close_the_issue_before_how_to_approve_it() {
+        let requirements = Requirements::of("");
+        let duplicates = [related("API-2", Relation::Duplicates)];
+        let posted = render(
+            &draft(
+                1,
+                &requirements,
+                PLAN,
+                &duplicates,
+                Some(NeededApproval {
+                    approver: Approver::AnotherMember,
+                    note: "Lee가 이슈를 옮기면 승인됩니다.",
+                }),
+            ),
+            None,
+        );
+        assert!(
+            posted.starts_with(
+                "플랜을 올렸습니다(리비전 1). 승인이 필요합니다. 다른 이슈와 같은 일일 수 있습니다.\n\n> **중복:** 이 이슈의 일은 API-2의 일과 같을 수 있습니다. 같은 일이면 이슈 메뉴의 '중복으로 표시'를 쓰거나 다음 명령으로 이 이슈를 닫습니다: `multica issue status APP-12 cancelled --duplicate-of API-2`\n\n> **승인:** Lee가 이슈를 옮기면 승인됩니다.\n\n### 플랜 리비전 1\n"
+            ),
+            "{posted}"
+        );
+        assert!(
+            posted.contains("\n- 중복일 수 있는 이슈 [API-2](mention://issue/id-of-API-2): "),
+            "{posted}"
+        );
+        let read = revisions(&[comment("c1", &posted, false)]).unwrap();
+        assert_eq!(read[0].related, [named("API-2", Relation::Duplicates)]);
+        assert_eq!(read[0].plan, PLAN);
     }
 
     #[test]

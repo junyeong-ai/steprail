@@ -741,6 +741,7 @@ esac
     ) -> Value {
         let content = plan_revision::render(
             &Draft {
+                key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(""),
                 plan: "1. Add it.",

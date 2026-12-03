@@ -148,10 +148,12 @@ pub(crate) struct Relating {
     pub(crate) issue: String,
     /// `depends_on` when this work can go on only after that issue is finished: the step tools
     /// make this issue wait on it. `conflicts_with` when the two plans or their changes may not
-    /// fit together: the step tools tell that issue.
+    /// fit together: the step tools tell that issue. `duplicates` when this work may be the same
+    /// as that issue's, which came first: the step tools tell that issue, and people decide
+    /// whether to close this one as its duplicate.
     pub(crate) relation: Relation,
-    /// Why, for the people reading both issues: what this plan needs from it, or where the two
-    /// meet.
+    /// Why, for the people reading both issues: what this plan needs from it, where the two
+    /// meet, or what makes them the same work.
     pub(crate) note: String,
 }
 
@@ -347,6 +349,7 @@ impl StepTools {
         });
         let content = plan_revision::render(
             &Draft {
+                key: &linked.issue.key,
                 number,
                 requirements: &Requirements::of(&linked.issue.description),
                 plan,
@@ -389,7 +392,8 @@ impl StepTools {
     }
 
     /// Records in Multica the relations plan revision `number` names that the revision before it
-    /// did not: a dependency as a blocker of `issue`, a conflict as a comment on the other issue.
+    /// did not: a dependency as a blocker of `issue`, a conflict or a duplicate as a comment on the
+    /// other issue.
     /// What could not be recorded is told, not refused, since the revision is already posted. A
     /// dropped dependency's blocker stays, since a person may have made the same one by hand.
     fn record_relations(
@@ -403,6 +407,15 @@ impl StepTools {
         let mut told = String::new();
         for related in plan_revision::new_relations(related, previous) {
             let other = &related.key;
+            let tell_other = |headline: &str| {
+                let content = format!(
+                    "{}[{this}](mention://issue/{})의 플랜 리비전 {number}에 적힌 까닭입니다.\n\n> {}\n",
+                    issue_comment::opening(headline, &[]),
+                    issue.id,
+                    related.note
+                );
+                self.multica.comment(&related.issue, None, &content)
+            };
             let _ = match related.relation {
                 Relation::DependsOn => match self.multica.add_blocker(&issue.id, other) {
                     Ok(()) => write!(
@@ -416,21 +429,29 @@ impl StepTools {
                     ),
                     Err(error) => write!(told, " Could not make {this} wait on {other}: {error}"),
                 },
-                Relation::ConflictsWith => {
-                    let content = format!(
-                        "{}[{this}](mention://issue/{})의 플랜 리비전 {number}에 적힌 까닭입니다.\n\n> {}\n",
-                        issue_comment::opening(
-                            &format!("{this}의 플랜이 이 이슈와 충돌할 수 있다고 적었습니다."),
-                            None
-                        ),
-                        issue.id,
-                        related.note
+                Relation::ConflictsWith => match tell_other(&format!(
+                    "{this}의 플랜이 이 이슈와 충돌할 수 있다고 적었습니다."
+                )) {
+                    Ok(_) => write!(
+                        told,
+                        " Told {other} on its issue that this plan may conflict with it."
+                    ),
+                    Err(error) => write!(told, " Could not tell {other} on its issue: {error}"),
+                },
+                Relation::Duplicates => {
+                    let _ = write!(
+                        told,
+                        " This plan names {other} as possibly the same work. People decide whether it is: the plan revision tells them how to close {this} as its duplicate.{}",
+                        if self.run.is_some() {
+                            ""
+                        } else {
+                            " Ask the person whether to go on before the next step."
+                        }
                     );
-                    match self.multica.comment(&related.issue, None, &content) {
-                        Ok(_) => write!(
-                            told,
-                            " Told {other} on its issue that this plan may conflict with it."
-                        ),
+                    match tell_other(&format!(
+                        "{this}의 플랜이 이 이슈와 같은 일일 수 있다고 적었습니다."
+                    )) {
+                        Ok(_) => write!(told, " Told {other} on its issue."),
                         Err(error) => write!(told, " Could not tell {other} on its issue: {error}"),
                     }
                 }
@@ -1469,6 +1490,41 @@ esac
     }
 
     #[test]
+    fn a_duplicate_is_told_to_the_original_and_left_for_people_to_close() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(root.path(), "version = 0\n");
+        let told = tools
+            .post_plan(
+                "1. Add the form.",
+                &[relating(
+                    "APP-8",
+                    Relation::Duplicates,
+                    "Both add the sign-in form.",
+                )],
+            )
+            .unwrap();
+        assert!(
+            told.contains("This plan names APP-8 as possibly the same work.")
+                && told.contains("Ask the person whether to go on")
+                && told.contains("Told APP-8 on its issue."),
+            "{told}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("comment-issue-8.md")).unwrap(),
+            "APP-12의 플랜이 이 이슈와 같은 일일 수 있다고 적었습니다.\n\n[APP-12](mention://issue/issue-9)의 플랜 리비전 1에 적힌 까닭입니다.\n\n> Both add the sign-in form.\n"
+        );
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            posted.starts_with("플랜을 올렸습니다(리비전 1). 다른 이슈와 같은 일일 수 있습니다.\n\n> **중복:** 이 이슈의 일은 APP-8의 일과 같을 수 있습니다. 같은 일이면 이슈 메뉴의 '중복으로 표시'를 쓰거나 다음 명령으로 이 이슈를 닫습니다: `multica issue status APP-12 cancelled --duplicate-of APP-8`\n\n### 플랜 리비전 1\n")
+                && posted.contains(" related=APP-8:duplicates\n```\n"),
+            "{posted}"
+        );
+        assert!(
+            !root.path().join("update-args").exists() && !root.path().join("status-args").exists()
+        );
+    }
+
+    #[test]
     fn a_plan_records_each_relation_in_multica_once() {
         let root = tempfile::tempdir().unwrap();
         let (_, tools) = checkout(root.path(), "version = 0\n");
@@ -1587,6 +1643,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         ));
         let revision = plan_revision::render(
             &Draft {
+                key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(""),
                 plan: "1. Add the form.",

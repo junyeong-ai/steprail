@@ -282,7 +282,7 @@ pub(crate) fn refuse(multica: &Multica, issue: Option<&RunIssue>, refusal: &Refu
     if let Some(issue) = issue {
         let comment = format!(
             "{}{refusal}",
-            issue_comment::opening("Steprail이 이 실행을 시작하지 않았습니다.", None)
+            issue_comment::opening("Steprail이 이 실행을 시작하지 않았습니다.", &[])
         );
         if let Err(error) = multica.comment(&issue.issue, issue.trigger_comment.as_ref(), &comment)
         {

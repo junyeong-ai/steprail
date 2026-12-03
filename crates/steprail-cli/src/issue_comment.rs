@@ -12,21 +12,23 @@ pub(crate) struct Ask<'a> {
     pub(crate) items: Vec<String>,
 }
 
-/// The opening of a comment: its plain `headline`, then `ask` when anyone must act, ending with
-/// a blank line for the body to follow.
-pub(crate) fn opening(headline: &str, ask: Option<&Ask<'_>>) -> String {
+/// The opening of a comment: its plain `headline`, then each of `asks` that holds anything as a
+/// quote of its own, ending with a blank line for the body to follow.
+pub(crate) fn opening(headline: &str, asks: &[Ask<'_>]) -> String {
     let mut text = format!("{headline}\n\n");
-    match ask.map(|ask| (ask.label, ask.items.as_slice())) {
-        None | Some((_, [])) => {}
-        Some((label, [item])) => {
-            let _ = write!(text, "> **{label}:** {item}\n\n");
-        }
-        Some((label, items)) => {
-            let _ = writeln!(text, "> **{label}**");
-            for item in items {
-                let _ = writeln!(text, "> - {item}");
+    for Ask { label, items } in asks {
+        match items.as_slice() {
+            [] => {}
+            [item] => {
+                let _ = write!(text, "> **{label}:** {item}\n\n");
             }
-            text.push('\n');
+            items => {
+                let _ = writeln!(text, "> **{label}**");
+                for item in items {
+                    let _ = writeln!(text, "> - {item}");
+                }
+                text.push('\n');
+            }
         }
     }
     text
@@ -48,22 +50,26 @@ mod tests {
 
     #[test]
     fn the_headline_comes_first_and_what_to_do_follows_it_as_a_quote() {
-        assert_eq!(opening("Did it.", None), "Did it.\n\n");
+        assert_eq!(opening("Did it.", &[]), "Did it.\n\n");
         let one = Ask {
             label: "승인",
             items: vec!["Move it.".to_owned()],
         };
         assert_eq!(
-            opening("Did it.", Some(&one)),
+            opening("Did it.", std::slice::from_ref(&one)),
             "Did it.\n\n> **승인:** Move it.\n\n"
         );
         let two = Ask {
             label: "확인할 것",
             items: vec!["One.".to_owned(), "Two.".to_owned()],
         };
+        let none = Ask {
+            label: "중복",
+            items: Vec::new(),
+        };
         assert_eq!(
-            opening("Did it.", Some(&two)),
-            "Did it.\n\n> **확인할 것**\n> - One.\n> - Two.\n\n"
+            opening("Did it.", &[two, none, one]),
+            "Did it.\n\n> **확인할 것**\n> - One.\n> - Two.\n\n> **승인:** Move it.\n\n"
         );
         assert_eq!(
             folded("Paths", "- `a`\n- `b`\n"),

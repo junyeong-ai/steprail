@@ -90,7 +90,7 @@ impl fmt::Display for StepReport<'_> {
             label: "확인할 것",
             items: self.to_check(),
         };
-        f.write_str(&issue_comment::opening(&headline, Some(&ask)))?;
+        f.write_str(&issue_comment::opening(&headline, &[ask]))?;
         if !self.summary.trim().is_empty() {
             writeln!(f, "{}\n", self.summary.trim())?;
         }

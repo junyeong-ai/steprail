@@ -243,6 +243,7 @@ mod tests {
     ) -> (Vec<TimelineEntry>, Vec<PlanRevision>) {
         let content = plan_revision::render(
             &plan_revision::Draft {
+                key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(DESCRIPTION),
                 plan: "1. Add the form.",

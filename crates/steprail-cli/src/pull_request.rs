@@ -336,7 +336,7 @@ impl fmt::Display for PullRequestReport<'_> {
         };
         f.write_str(&issue_comment::opening(
             &format!("리뷰를 요청했습니다: {}", self.title),
-            Some(&ask),
+            &[ask],
         ))?;
         writeln!(
             f,
@@ -622,6 +622,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
     fn reported(step: &CommitSha, base: &CommitSha) -> Vec<TimelineEntry> {
         let revision = plan_revision::render(
             &plan_revision::Draft {
+                key: &IssueKey::from("APP-12"),
                 number: 2,
                 requirements: &plan_revision::Requirements::of(""),
                 plan: "1. Add the form.",

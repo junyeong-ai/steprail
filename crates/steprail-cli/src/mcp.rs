@@ -18,7 +18,7 @@ Multica run, is already linked; open_issue without a key reads its issue.
 2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project \
 and the work a blocker ties to this issue. \
 Post the plan with post_plan before the first step, and again whenever it changes, naming the issues \
-it depends on or conflicts with. When the \
+it depends on, conflicts with or duplicates. When the \
 repository requires approval of its plans, no step commits until a member approves the latest \
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
 run.
@@ -73,8 +73,8 @@ struct PostPlan {
     /// The plan for the issue's work, in Markdown: the steps it takes, in order, and how each is
     /// checked.
     plan: String,
-    /// The other issues this plan depends on or conflicts with, as `list_work_in_flight` and
-    /// your reading of their plans show them. Leave it empty when none.
+    /// The other issues this plan depends on, conflicts with or duplicates, as
+    /// `list_work_in_flight` and your reading of their plans show them. Leave it empty when none.
     #[serde(default)]
     related: Vec<Relating>,
 }
@@ -102,7 +102,11 @@ impl Server {
     /// Creates a Multica issue from the requirements refined in this session and links the
     /// session to it, on a new branch `steprail/<issue key>` from the current commit; uncommitted
     /// changes come along. Use it for work that has no issue yet, and `open_issue` for an issue
-    /// that exists. Local sessions only.
+    /// that exists. Local sessions only. Multica refuses the title when an unfinished top-level
+    /// issue of the same project, outside triage, already has it, ignoring case and spacing, and
+    /// names that issue: when it is the same work, link the session to it with `open_issue`;
+    /// otherwise give the new issue a title that tells the two apart. A title Multica accepts does
+    /// not mean no other issue does the same work.
     #[tool]
     async fn create_issue(
         &self,
@@ -128,7 +132,8 @@ impl Server {
     /// revision and the paths its pushed branch changed, and the paths this checkout changed too.
     /// Then the unfinished issues outside the project that the linked issue waits on or that wait
     /// on it, which may be another repository's work, with their latest plan revisions.
-    /// Read it to find work this plan depends on or conflicts with; say so in `post_plan`. With
+    /// Read it to find work this plan depends on, conflicts with or duplicates; say so in
+    /// `post_plan`. With
     /// `scope: workspace`, it lists the unfinished work across projects instead, for a person who
     /// asks what is waiting on someone: the plans not approved, the runs that stopped and the
     /// issues waiting on others.
@@ -144,7 +149,9 @@ impl Server {
     /// Posts the plan as the issue's next plan revision, a comment that shows what changed from the
     /// revision before and the issues it relates to. A relation the revision before did not name is
     /// recorded in Multica: this issue is made to wait on an issue it depends on, so no run of it
-    /// starts until that one is finished, and an issue it conflicts with is told in a comment. When
+    /// starts until that one is finished, and an issue it conflicts with or duplicates is told in a
+    /// comment. A duplicate is left open: the revision tells people how to close this issue as
+    /// one if they find the work is the same. When
     /// the repository requires approval of its plans, it also moves the issue to backlog: a member
     /// approves the revision by moving the issue out of backlog, and until then `finish_step`
     /// commits nothing.

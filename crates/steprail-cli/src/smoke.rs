@@ -124,6 +124,7 @@ fn act(multica: &Multica, run: &RunContext) -> Result<(), SmokeError> {
     let issue = multica.issue(run_issue.issue.as_ref())?;
     let content = plan_revision::render(
         &Draft {
+            key: &issue.key,
             number: 1,
             requirements: &Requirements::of(&issue.description),
             plan: PROBE_PLAN,
@@ -516,6 +517,7 @@ mod tests {
         let agent = Actor::Agent(AgentId::from("agent-1"));
         let content = plan_revision::render(
             &Draft {
+                key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(DESCRIPTION),
                 plan: PROBE_PLAN,
