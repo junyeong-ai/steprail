@@ -65,7 +65,7 @@ plan = "another_member"
     않는다.
   - 지운 댓글의 리비전은 없는 것으로 본다. 그 직전 리비전이 최신이 된다.
 - **플랜 리비전은 댓글 하나다.** 첫 줄의 제목 아래에 플랜 본문을 두고, 그 바로 뒤에 `steprail` 코드 블록 하나를 표지로 둔다. 블록 안의
-  한 줄은 `plan-revision version=0 number=<N> requirements=<sha256>`이다.
+  한 줄은 `plan-revision version=0 number=<N> requirements=<sha256>`이다. 저장소 계약이 승인을 요구하면 `approver=<승인 규칙>`이 붙는다.
   - 표지는 보이는 코드 블록이다. 사람이 웹 편집기로 댓글을 고쳐 저장하면 Multica는 HTML 주석을 지우고 코드 블록은 남긴다
     ([premises.md](../premises.md)의 9절). 표지가 지워지면 고친 리비전은 리비전이 아니게 되고, 앞의 리비전이 최신이 되어 고친 리비전이 받은
     승인을 넘겨받는다. 표지가 남으면 고친 리비전도 리비전으로 남고, 아래의 `updated_at` 규칙에 따라 승인이 무효가 된다.

@@ -17,7 +17,9 @@ use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
-use crate::plan_revision::{self, Draft, PlanError, PlanRevision, Related, Relation, Requirements};
+use crate::plan_revision::{
+    self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements,
+};
 use crate::pull_request::{self, PullRequestReport, Request, Unopened};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::{self, GatherError, Plans};
@@ -287,13 +289,16 @@ impl StepTools {
             });
         }
         let number = plan_revision::next_number(&revisions);
-        let approval = approved_by.map(|_| match &self.run {
-            Some(_) => {
-                "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다. 옮긴 사람이 이슈를 맡은 에이전트를 호출할 수 있으면, 에이전트가 그 이동으로 깨어나 이 플랜대로 일을 잇습니다."
-            }
-            None => {
-                "이 플랜은 승인이 필요합니다. 이 플랜을 올린 사람이 아닌 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다."
-            }
+        let approval = approved_by.map(|approver| NeededApproval {
+            approver,
+            note: match &self.run {
+                Some(_) => {
+                    "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다. 옮긴 사람이 이슈를 맡은 에이전트를 호출할 수 있으면, 에이전트가 그 이동으로 깨어나 이 플랜대로 일을 잇습니다."
+                }
+                None => {
+                    "이 플랜은 승인이 필요합니다. 이 플랜을 올린 사람이 아닌 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다."
+                }
+            },
         });
         let content = plan_revision::render(
             &Draft {
@@ -1112,7 +1117,9 @@ esac
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            posted.starts_with("### 플랜 리비전 1\n") && posted.contains("승인이 필요합니다"),
+            posted.starts_with("### 플랜 리비전 1\n")
+                && posted.contains(" approver=another_member\n")
+                && posted.contains("승인이 필요합니다"),
             "{posted}"
         );
         assert_eq!(

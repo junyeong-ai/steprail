@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use steprail_contract::Approver;
 use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
 
 /// The version of the marker's form this Steprail writes and reads.
@@ -99,8 +100,14 @@ pub(crate) struct Draft<'a> {
     pub(crate) requirements: &'a Requirements,
     pub(crate) plan: &'a str,
     pub(crate) related: &'a [Related],
-    /// How it is approved, when it needs approval.
-    pub(crate) approval: Option<&'a str>,
+    /// The approval it needs, when the repository contract wants plan revisions approved.
+    pub(crate) approval: Option<NeededApproval<'a>>,
+}
+
+/// Who must approve a plan revision, and the note that tells people how.
+pub(crate) struct NeededApproval<'a> {
+    pub(crate) approver: Approver,
+    pub(crate) note: &'a str,
 }
 
 /// A plan revision read from its comment.
@@ -112,6 +119,9 @@ pub(crate) struct PlanRevision {
     pub(crate) requirements: Requirements,
     /// The other issues it names, as its marker records them.
     pub(crate) related: Vec<NamedRelation>,
+    /// Who must approve it, as its marker records; `None` when the repository contract wanted no
+    /// approval when it was posted.
+    pub(crate) approver: Option<Approver>,
     /// The plan, in Markdown.
     pub(crate) plan: String,
     /// The comment that holds it.
@@ -247,6 +257,9 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
             .collect();
         let _ = write!(marker, " related={}", pairs.join(","));
     }
+    if let Some(approval) = approval {
+        let _ = write!(marker, " approver={}", approver_name(approval.approver));
+    }
     let mut text = format!(
         "{}\n\n{plan}\n\n{OPENING}\n{MARKER}{marker}\n{CLOSING}\n",
         heading(*number)
@@ -268,9 +281,24 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         write_changes(&mut text, plan, related, previous);
     }
     if let Some(approval) = approval {
-        let _ = write!(text, "\n{approval}\n");
+        let _ = write!(text, "\n{}\n", approval.note);
     }
     text
+}
+
+/// How the marker names `approver`.
+const fn approver_name(approver: Approver) -> &'static str {
+    match approver {
+        Approver::AnotherMember => "another_member",
+    }
+}
+
+/// The approver the marker names `name`.
+fn approver_named(name: &str) -> Option<Approver> {
+    match name {
+        "another_member" => Some(Approver::AnotherMember),
+        _ => None,
+    }
 }
 
 /// What changed from `previous`: the plan's lines as a diff, and the relations added and dropped.
@@ -338,6 +366,7 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
              number,
              requirements,
              related,
+             approver,
          }| {
             let above = &lines[..opening];
             let plan = match above.split_first() {
@@ -348,6 +377,7 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
                 number,
                 requirements,
                 related,
+                approver,
                 plan: plan.join("\n").trim().to_owned(),
                 comment: comment.clone(),
             }
@@ -355,7 +385,9 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
     ))
 }
 
-/// What a marker names, judged by its version first, so a newer marker is reported as newer. A relation this Steprail does not know is left out, so a later one may add kinds.
+/// What a marker names, judged by its version first, so a newer marker is reported as newer. A
+/// relation this Steprail does not know is left out, so a later one may add kinds. An approver it
+/// does not know is refused instead, since leaving it out would read as needing no approval.
 fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
     let malformed = |reason: String| PlanError::Malformed {
         comment: comment.id.clone(),
@@ -409,10 +441,20 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
             });
         }
     }
+    let approver = field("approver")
+        .map(|name| {
+            approver_named(name).ok_or_else(|| {
+                malformed(format!(
+                    "its `approver` is {name:?}, which this Steprail does not know"
+                ))
+            })
+        })
+        .transpose()?;
     Ok(Fields {
         number,
         requirements: Requirements(requirements.to_owned()),
         related,
+        approver,
     })
 }
 
@@ -421,6 +463,7 @@ struct Fields {
     number: u32,
     requirements: Requirements,
     related: Vec<NamedRelation>,
+    approver: Option<Approver>,
 }
 
 #[cfg(test)]
@@ -449,7 +492,7 @@ mod tests {
         requirements: &'a Requirements,
         plan: &'a str,
         related: &'a [Related],
-        approval: Option<&'a str>,
+        approval: Option<NeededApproval<'a>>,
     ) -> Draft<'a> {
         Draft {
             number,
@@ -501,7 +544,16 @@ mod tests {
 
         let changed = PLAN.replace("cargo test", "cargo nextest run");
         let second = render(
-            &draft(2, &requirements, &changed, &[], Some("승인이 필요합니다.")),
+            &draft(
+                2,
+                &requirements,
+                &changed,
+                &[],
+                Some(NeededApproval {
+                    approver: Approver::AnotherMember,
+                    note: "승인이 필요합니다.",
+                }),
+            ),
             Some(&first),
         );
         assert!(second.starts_with("### 플랜 리비전 2\n"), "{second}");
@@ -540,6 +592,9 @@ mod tests {
             .map(|revision| (revision.number, revision.plan.as_str()))
             .collect();
         assert_eq!(numbers, [(1, PLAN), (2, changed.as_str())]);
+        let approvers: Vec<Option<Approver>> =
+            read.iter().map(|revision| revision.approver).collect();
+        assert_eq!(approvers, [None, Some(Approver::AnotherMember)]);
         assert_eq!(next_number(&read), 3);
     }
 
@@ -558,6 +613,14 @@ mod tests {
             "a relation a later Steprail adds is left out"
         );
         assert_eq!(revisions(&[comment("c1", &posted, true)]).unwrap(), []);
+        let unknown_approver = posted.replace(digest, &format!("{digest} approver=the_owner"));
+        assert!(
+            matches!(
+                revisions(&[comment("c1", &unknown_approver, false)]),
+                Err(PlanError::Malformed { reason, .. }) if reason.contains("`approver`")
+            ),
+            "an approver a later Steprail adds is refused, not read as needing no approval"
+        );
 
         for (broken, reason) in [
             (
