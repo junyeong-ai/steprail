@@ -31,7 +31,8 @@ Steprail이 보이는 것은 사실이다. 경로의 겹침, 차단 관계, 검�
 
 ### 9. 워크스페이스의 진행 중인 작업
 
-진행 중인 작업을 워크스페이스의 범위로도 모은다. 에이전트는 `list_work_in_flight`로 받고, 사람은 Multica 문서로 본다.
+진행 중인 작업을 워크스페이스의 범위로도 모은다. 에이전트는 `list_work_in_flight`로 받고, 사람은 Multica 문서로 본다. 설계는
+[workspace-work-in-flight.md](workspace-work-in-flight.md)다.
 
 ### 10. 읽히는 이슈 보고
 
