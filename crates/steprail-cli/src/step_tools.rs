@@ -23,7 +23,7 @@ use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::{self, GatherError, Plans};
 
 /// What a run waiting for an approval does.
-const RUN_WAITS: &str = " End this run once nothing else is left: the member's move out of backlog starts the next run, which continues on this branch.";
+const RUN_WAITS: &str = " End this run once nothing else is left: after a member approves the plan, the next run continues on this branch.";
 
 /// How many of an issue's most recently active comment threads `open_issue` shows.
 const RECENT_THREADS: NonZeroU32 = NonZeroU32::new(10).expect("ten is not zero");
@@ -289,7 +289,7 @@ impl StepTools {
         let number = plan_revision::next_number(&revisions);
         let approval = approved_by.map(|_| match &self.run {
             Some(_) => {
-                "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인되고, 이슈를 맡은 에이전트가 이 플랜으로 일을 잇습니다."
+                "이 플랜은 승인이 필요합니다. 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다. 옮긴 사람이 이슈를 맡은 에이전트를 호출할 수 있으면, 에이전트가 그 이동으로 깨어나 이 플랜대로 일을 잇습니다."
             }
             None => {
                 "이 플랜은 승인이 필요합니다. 이 플랜을 올린 사람이 아닌 워크스페이스의 member가 이 이슈를 backlog에서 끝나지 않은 status로 옮기면 승인됩니다."
@@ -359,7 +359,7 @@ impl StepTools {
                         told,
                         " Made {this} wait on {other}: Multica starts no run of {this} while {other} is unfinished.{}",
                         if self.run.is_some() {
-                            " Once every issue it waits on is finished, Multica wakes its assignee, and an agent's run continues on this branch; if nothing in the plan can go on before then, end this run now."
+                            " A later run continues on this branch; if nothing in the plan can go on before every issue it waits on is finished, end this run now."
                         } else {
                             ""
                         }
@@ -409,7 +409,7 @@ impl StepTools {
                 " The issue is in backlog, awaiting approval of this revision. {}",
                 match &self.run {
                     Some(_) => {
-                        "End this run now: no step commits until a member moves the issue out of backlog, and that move starts a new run that continues on this branch."
+                        "End this run now: no step commits until a member moves the issue out of backlog, and the run after that continues on this branch."
                     }
                     None => {
                         "No step commits until a member other than you moves it out of backlog; tell the person, so a teammate can review the plan on the issue."

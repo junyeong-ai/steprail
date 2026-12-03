@@ -58,7 +58,7 @@ enum SmokeError {
     #[error("the probe found no unfinished issue \"{RELATED_TITLE}\" naming {key} in its project")]
     NoRelated { key: IssueKey },
     #[error(
-        "no run of the agent on issue {issue} ended within {} minutes; is its runtime online?",
+        "no run of the agent on issue {issue} ended within {} minutes; is its runtime online, and may you invoke the agent?",
         WAIT.as_secs() / 60
     )]
     NoRun { issue: IssueId },
