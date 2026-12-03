@@ -521,6 +521,21 @@ mod tests {
     }
 
     #[test]
+    fn a_revision_posted_with_its_heading_first_still_reads_as_posted() {
+        let posted = format!(
+            "### 플랜 리비전 1\n\n1. Add the form.\n\n```steprail\nplan-revision version=0 number=1 requirements={}\n```\n",
+            Requirements::of("").0
+        );
+        let read = revisions(&[comment("c1", &posted, false)]).unwrap();
+        assert_eq!(
+            read.iter()
+                .map(|revision| (revision.number, revision.plan.as_str()))
+                .collect::<Vec<_>>(),
+            [(1, "1. Add the form.")]
+        );
+    }
+
+    #[test]
     fn a_rendered_revision_reads_back_with_what_changed_from_the_one_before() {
         let requirements = Requirements::of("Sign in with Google.");
         let depends = [related("APP-7", Relation::DependsOn)];
