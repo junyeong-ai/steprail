@@ -136,6 +136,12 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 명령은 작업 폴더에도 임시 폴더에도 git 저장소를 만들지 못한다. 10절의 실행에서도 에이전트가 `.git` 디렉터리를 만들지 못해 저장소의 준비
 스크립트를 돌리지 못했다고 단계 보고에 적었다.
 
+같은 날 같은 방식으로 `mktemp -d`를 돌렸다. 샌드박스 안의 `TMPDIR`은 `/tmp/claude-<uid>`였다. 경로를 주지 않은 `mktemp -d`는
+`/var/folders/…/T/` 아래에 만들려다 거절됐다. `mktemp -d "$TMPDIR/<이름>.XXXXXX"`는 `TMPDIR` 아래에 만들었다. macOS의 `mktemp`는
+경로가 없으면 `TMPDIR`보다 시스템의 사용자 임시 폴더(`_CS_DARWIN_USER_TEMP_DIR`)를 먼저 쓴다. 매뉴얼에 그렇게 적혀 있고, 샌드박스 밖에서
+`TMPDIR`을 주어도 그 폴더에 만들었다. Claude Code의 샌드박스는 그 폴더에 쓰지 못하게 한다. 10절의 실행에서도 저장소 스크립트의
+`mktemp -d`가 이 때문에 실패했다. 실행의 기록에서 그 셸의 `TMPDIR`은 `/tmp/claude-<uid>`였다.
+
 Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permissions`, `sandboxing`)로만 확인한 것은 다음과 같다.
 
 - 샌드박스는 셸 명령만 가둔다. 파일 도구, MCP 서버, 훅은 샌드박스 밖에서 돈다.
@@ -182,7 +188,9 @@ Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permission
 | 프로젝트의 `.codex/config.toml` | 저장소의 `.codex/config.toml`에 둔 `developer_instructions`는, 그 경로를 신뢰한다고 `-c projects.…trust_level`로 적어도 모델 입력에 나타나지 않았다. 이 파일을 Codex가 언제 읽는지는 정하지 못했다 |
 
 2026-12-03, codex-cli 0.173.0의 `codex sandbox`에서 래퍼와 같은 권한 프로필(네트워크 켬)로 `multica` CLI v0.14.0을 돌렸다. CLI는 HTTPS
-Multica 서버의 인증서를 검증하고 이슈를 읽었다. Claude Code의 샌드박스와 달리 인증서 신뢰 서비스를 따로 열 필요가 없었다.
+Multica 서버의 인증서를 검증하고 이슈를 읽었다. Claude Code의 샌드박스와 달리 인증서 신뢰 서비스를 따로 열 필요가 없었다. 같은
+프로필에서 경로를 주지 않은 `mktemp -d`도 됐지만, 이때 `TMPDIR`은 사용자 임시 폴더 자체였다. 데몬은 실행마다 그 아래에 따로 만든 폴더를
+`TMPDIR`로 주므로, Codex 실행에서 경로 없는 `mktemp`가 되는지는 확인하지 않았다.
 
 Multica가 Codex를 돌리는 방식은 2026-11-29 Multica 저장소의 커밋 `ad746a6`에서 읽었다(코드).
 

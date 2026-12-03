@@ -70,6 +70,10 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 - **checkout의 git 디렉터리는 실제 경로로 막는다.** `multica repo checkout`이 만드는 worktree의 `.git`은 파일이고, git 디렉터리는 작업 폴더
   밖 데몬의 캐시에 있다. 래퍼는 `git rev-parse --git-dir --git-common-dir`로 두 디렉터리를 읽어 `denyWrite`와 `Edit` 거부에 넣는다.
   `**/.git`만 막았던 실행에서는 에이전트가 worktree의 git 디렉터리에 쓸 수 있었다.
+- **macOS의 사용자 임시 폴더는 열지 않는다.** macOS의 `mktemp`는 경로가 없으면 `TMPDIR`이 아니라 이 폴더(`/var/folders/…/T/`)에
+  만들므로, 샌드박스 안에서는 실패한다. 그러나 이 폴더에는 데몬 소유자의 다른 앱이 쓰는 임시 파일, 잠금 파일, 소켓이 함께 있다. 열면
+  에이전트가 샌드박스 밖에서 도는 프로그램의 파일을 고칠 수 있다. 그래서 열지 않고, 스크립트가 `TMPDIR`을 경로로 주도록
+  [multica-runs.md](../guides/multica-runs.md)에서 안내한다.
 - **checkout 루트의 `.claude/settings.json`과 `.claude/settings.local.json`에는 쓰지 못하게 한다.** 루트에서 시작하면 이 파일의 훅이
   샌드박스 밖에서 돈다. 사람 없이 도는 실행이 자기 다음 세션의 훅을 고치지 못하게 하려는 것이다. 저장소의 Claude 설정을 바꾸는 일은
   로컬 세션에서 한다.
