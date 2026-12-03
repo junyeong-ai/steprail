@@ -19,6 +19,16 @@ impl CommitSha {
     pub(crate) fn short(&self) -> &str {
         &self.0[..self.0.len().min(12)]
     }
+
+    /// The full hash `text` holds, SHA-1 or SHA-256 in lowercase hexadecimal, as Steprail
+    /// records one where git does not.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        (matches!(text.len(), 40 | 64)
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        .then(|| Self(text.to_owned()))
+    }
 }
 
 #[cfg(test)]

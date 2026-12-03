@@ -4,18 +4,25 @@ use std::time::Duration;
 use crate::checks::Passed;
 use crate::git::{CommitSha, LoggedCommit};
 use crate::issue_comment::{self, Ask};
+use crate::marker;
 use crate::pictures::PictureComparison;
-use steprail_multica::IssueKey;
+use steprail_multica::{IssueKey, TimelineEntry};
 
 /// How many outside commits, or places pictured the same, a step report lists before it only
 /// counts the rest.
 const LISTED: usize = 20;
+/// The version of the `step-report` marker's form this Steprail writes and reads.
+const VERSION: u32 = 0;
+/// The kind of the marker that ends a step report.
+const KIND: &str = "step-report";
 
 /// What the step tools post on the issue once a step is committed, for the people following it.
 pub(crate) struct StepReport<'a> {
     pub(crate) title: &'a str,
     pub(crate) summary: &'a str,
     pub(crate) commit: &'a CommitSha,
+    /// The base commit the step's checks and pictures were taken against.
+    pub(crate) base: &'a CommitSha,
     pub(crate) branch: &'a str,
     /// The plan revision the step was made under, or `None` when the issue has none.
     pub(crate) plan: Option<Plan<'a>>,
@@ -107,12 +114,73 @@ impl fmt::Display for StepReport<'_> {
         checks(f, &self.checks)?;
         overlaps(f, self.overlaps.as_ref())?;
         outside_commits(f, self.outside_commits)?;
-        match &self.pictures {
-            None => Ok(()),
-            Some(Pictures::Unpictured(reason)) => writeln!(f, "\n#### 사진\n\n{reason}"),
-            Some(Pictures::Compared(comparison)) => pictures(f, comparison),
-        }
+        let pictured = match &self.pictures {
+            None => "none",
+            Some(Pictures::Unpictured(reason)) => {
+                writeln!(f, "\n#### 사진\n\n{reason}")?;
+                "unpictured"
+            }
+            Some(Pictures::Compared(comparison)) => {
+                pictures(f, comparison)?;
+                "compared"
+            }
+        };
+        write!(
+            f,
+            "\n{}",
+            marker::block(
+                KIND,
+                &format!(
+                    "version={VERSION} commit={} base={} pictures={pictured}",
+                    self.commit, self.base
+                )
+            )
+        )
     }
+}
+
+/// What the latest step report of a commit says of its pictures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Pictured {
+    /// No step report of the commit is on the issue.
+    NoReport,
+    /// Compared with the pictures of `base`, the base commit then.
+    Compared { base: CommitSha },
+    /// The pictures could not be taken; the report says why.
+    Unpictured,
+    /// The repository declared no pictures command then.
+    NotDeclared,
+    /// Its marker is one this Steprail cannot read: a newer form, or broken.
+    Unreadable,
+}
+
+/// What the latest step report of `commit` in `timeline` says of its pictures.
+pub(crate) fn pictured(timeline: &[TimelineEntry], commit: &CommitSha) -> Pictured {
+    let commit = commit.to_string();
+    let version = VERSION.to_string();
+    let mut pictured = Pictured::NoReport;
+    for comment in timeline.iter().filter_map(|entry| match entry {
+        TimelineEntry::Comment(comment) if !comment.deleted => Some(comment),
+        TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
+    }) {
+        let Some(found) = marker::last(&comment.content, KIND) else {
+            continue;
+        };
+        let field = |key| marker::field(found.fields, key);
+        if field("commit") != Some(commit.as_str()) {
+            continue;
+        }
+        let current = found.closed && field("version") == Some(version.as_str());
+        pictured = match (current, field("pictures")) {
+            (true, Some("compared")) => field("base")
+                .and_then(CommitSha::parse)
+                .map_or(Pictured::Unreadable, |base| Pictured::Compared { base }),
+            (true, Some("unpictured")) => Pictured::Unpictured,
+            (true, Some("none")) => Pictured::NotDeclared,
+            _ => Pictured::Unreadable,
+        };
+    }
+    pictured
 }
 
 impl StepReport<'_> {
@@ -328,6 +396,7 @@ mod tests {
             title: "로그인 화면에 오류 문구를 더한다",
             summary: "  비밀번호가 틀리면 이유를 보여 준다.\n",
             commit: &sha,
+            base: &sha,
             branch: "steprail/APP-12",
             plan: Some(Plan::Approved {
                 number: 2,
@@ -368,6 +437,10 @@ mod tests {
 - `fedcba987654` wip
 
 </details>
+
+```steprail
+step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=0123456789abcdef0123456789abcdef01234567 pictures=none
+```
 "
         );
     }
@@ -380,6 +453,7 @@ mod tests {
                 title: "t",
                 summary: "",
                 commit: &sha,
+                base: &sha,
                 branch: "b",
                 plan: None,
                 checks,
@@ -393,14 +467,14 @@ mod tests {
         let no_contract = report(Checks::NoContract);
         assert!(
             no_contract.starts_with("단계를 마쳤습니다: t\n\n- 커밋:")
-                && no_contract.ends_with(
+                && no_contract.contains(
                     "#### 검사\n\n기준 커밋에 `steprail.toml`이 없어 돌린 검사가 없습니다.\n"
                 ),
             "{no_contract}"
         );
         assert!(
             report(Checks::Passed(&[]))
-                .ends_with("#### 검사\n\n저장소 계약이 선언한 검사가 없습니다.\n")
+                .contains("#### 검사\n\n저장소 계약이 선언한 검사가 없습니다.\n")
         );
     }
 
@@ -412,6 +486,7 @@ mod tests {
             title: "t",
             summary: "",
             commit: &sha,
+            base: &sha,
             branch: "b",
             plan: None,
             checks: Checks::NoContract,
@@ -446,6 +521,7 @@ mod tests {
             title: "t",
             summary: "",
             commit: &sha,
+            base: &sha,
             branch: "b",
             plan: None,
             checks: Checks::NoContract,
@@ -456,11 +532,59 @@ mod tests {
         }
         .to_string();
         assert!(
-            shown.ends_with(
+            shown.contains(
                 "#### 사진\n\n바뀐 곳 0, 더한 곳 1, 뺀 곳 0, 같은 곳 1\n\n| 곳 | 상태 | 이전 | 이후 |\n| --- | --- | --- | --- |\n| `home` | `new` | 없음 | ![이후](./step/1.png) |\n\n<details>\n<summary>같은 곳 1곳</summary>\n\n- `settings`(`empty`)\n\n</details>\n"
-            ),
+            ) && shown.ends_with(" pictures=compared\n```\n"),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn the_latest_report_of_a_commit_says_how_its_pictures_went() {
+        let (step, other, base) = (
+            CommitSha::from_hex(&"b".repeat(40)),
+            CommitSha::from_hex(&"c".repeat(40)),
+            CommitSha::from_hex(&"1".repeat(40)),
+        );
+        let posted = |commit: &CommitSha, pictures: Option<Pictures<'_>>| {
+            StepReport {
+                title: "t",
+                summary: "",
+                commit,
+                base: &base,
+                branch: "b",
+                plan: None,
+                checks: Checks::NoContract,
+                push: Push::Pushed,
+                outside_commits: &[],
+                pictures,
+                overlaps: None,
+            }
+            .to_string()
+        };
+        let comment = |id: &str, content: &str| {
+            let at = "2026-12-03T10:00:00Z".parse().unwrap();
+            TimelineEntry::Comment(steprail_multica::Comment {
+                id: steprail_multica::CommentId::from(id),
+                author: steprail_multica::Actor::System,
+                parent: None,
+                content: content.to_owned(),
+                created_at: at,
+                updated_at: at,
+                deleted: false,
+            })
+        };
+        let unpictured = posted(&step, Some(Pictures::Unpictured("x".to_owned())));
+        let timeline = [
+            comment("c1", &posted(&step, None)),
+            comment("c2", &unpictured),
+            comment("c3", &posted(&other, None)),
+        ];
+        assert_eq!(pictured(&timeline, &step), Pictured::Unpictured);
+        assert_eq!(pictured(&timeline, &other), Pictured::NotDeclared);
+        assert_eq!(pictured(&timeline[..0], &step), Pictured::NoReport);
+        let broken = [comment("c4", unpictured.trim_end_matches("```\n"))];
+        assert_eq!(pictured(&broken, &step), Pictured::Unreadable);
     }
 
     #[test]

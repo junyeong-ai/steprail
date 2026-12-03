@@ -40,6 +40,12 @@ pub(crate) fn find<'a>(lines: &[&'a str], kind: &str) -> Vec<Found<'a>> {
         .collect()
 }
 
+/// The last marker block of `kind` in `content`, closed or not.
+pub(crate) fn last<'a>(content: &'a str, kind: &str) -> Option<Found<'a>> {
+    let lines: Vec<&'a str> = content.lines().collect();
+    find(&lines, kind).pop()
+}
+
 /// The value of `key` among a marker's `fields`.
 pub(crate) fn field<'a>(fields: &'a str, key: &str) -> Option<&'a str> {
     fields

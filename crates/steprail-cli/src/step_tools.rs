@@ -22,7 +22,7 @@ use crate::plan_revision::{
     self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements,
 };
 use crate::pull_request::{
-    self, Held, PicturesAt, PlanApproval, PullRequestReport, Request, Unopened,
+    self, Held, PicturesAt, PlanState, PullRequestReport, Request, Reviewed, Unopened,
 };
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
@@ -528,6 +528,7 @@ impl StepTools {
             title,
             summary,
             commit: &commit,
+            base: &base.commit,
             branch: &branch,
             plan: plan_line(revisions.last(), approved.as_ref()),
             checks: match base.contract {
@@ -593,12 +594,7 @@ impl StepTools {
         if commits.is_empty() {
             return Err(StepError::NothingToReview { branch });
         }
-        let timeline = self.multica.timeline(&linked.issue.id)?;
-        let revisions = plan_revision::revisions(&timeline)?;
-        let judged = match (revisions.last(), contract.approval.plan) {
-            (Some(_), Some(_)) => Some(self.judge(&timeline, &revisions, &linked.issue)?),
-            _ => None,
-        };
+        let reviewed = self.reviewed(&linked.issue, contract.approval.plan.is_some());
         let passed = match checks::run(self.git.root(), &contract.checks, CheckWhen::PullRequest)
             .map_err(StepError::Checks)?
         {
@@ -624,7 +620,12 @@ impl StepTools {
         )?;
         let head = self.git.head()?;
         let issue = &linked.issue.id;
-        let commits_held = Held::all(&commits, issue, &revisions);
+        let read = reviewed.as_ref().ok();
+        let commits_held = Held::all(
+            &commits,
+            issue,
+            read.map(|reviewed| reviewed.revisions.as_slice()),
+        );
         let report = PullRequestReport {
             title,
             url: &url,
@@ -633,14 +634,15 @@ impl StepTools {
             head: &head,
             passed: &passed,
             commits: &commits_held,
-            plan: revisions
-                .last()
-                .map(|latest| PlanApproval::of(latest.number, judged.as_ref())),
-            pictures: contract
-                .evidence
-                .pictures
-                .as_ref()
-                .map(|_| PicturesAt::of(&commits, issue)),
+            plan: PlanState::of(&reviewed),
+            pictures: contract.evidence.pictures.as_ref().map(|_| {
+                PicturesAt::of(
+                    &commits,
+                    issue,
+                    read.map(|reviewed| reviewed.timeline.as_slice()),
+                    &base.commit,
+                )
+            }),
         };
         let key = &linked.issue.key;
         let mut told = format!(
@@ -664,6 +666,30 @@ impl StepTools {
             told.push_str(" Move the issue as the workspace's workflow says for work awaiting review, then end this run.");
         }
         Ok(told)
+    }
+
+    /// What the issue's timeline holds for a review summary, judging the latest plan revision when
+    /// the repository contract wants plans approved, or why it could not be read. The pull request
+    /// opens either way: the summary says what is not known.
+    fn reviewed(&self, issue: &Issue, wants_approval: bool) -> Result<Reviewed, String> {
+        let timeline = self
+            .multica
+            .timeline(&issue.id)
+            .map_err(|error| error.to_string())?;
+        let revisions = plan_revision::revisions(&timeline).map_err(|error| error.to_string())?;
+        let judged = if wants_approval {
+            Some(
+                self.judge(&timeline, &revisions, issue)
+                    .map_err(|error| error.to_string())?,
+            )
+        } else {
+            None
+        };
+        Ok(Reviewed {
+            timeline,
+            revisions,
+            judged,
+        })
     }
 
     /// Posts `report` on the linked issue, with the pictures that differ attached.

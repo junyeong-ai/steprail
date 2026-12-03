@@ -404,7 +404,7 @@ fn review_cell(tracked: &Tracked) -> String {
             None | Some(Review::Unknown) => "읽을 수 없음".to_owned(),
             Some(Review::NotRequested) => String::new(),
             Some(Review::Requested(url)) => {
-                format!("[풀 리퀘스트]({})", url.to_string().replace('|', "%7C"))
+                format!("<{}>", url.to_string().replace('|', "%7C"))
             }
         },
     }

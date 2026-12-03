@@ -169,9 +169,11 @@ impl Server {
     /// Hands the issue's work over for review once its last step is finished, and again after
     /// steps made for the review. Runs every check the repository declares, including those it
     /// runs only before a pull request, pushes the branch and runs the repository's pull request
-    /// command, which opens the branch's pull request or updates the open one, then posts its URL
-    /// on the issue. When a check fails, nothing is opened: fix what its output says, finish a
-    /// step and call it again. Call it instead of opening a pull request yourself.
+    /// command, which opens the branch's pull request or updates the open one, then posts a review
+    /// summary on the issue: the URL, the commits with the plan revision each step was made under,
+    /// the plan's approval and the checks. When a check fails, nothing is opened: fix what its
+    /// output says, finish a step and call it again. Call it instead of opening a pull request
+    /// yourself.
     #[tool]
     async fn open_pull_request(
         &self,
