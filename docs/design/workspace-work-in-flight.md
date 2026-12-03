@@ -1,6 +1,7 @@
 # 워크스페이스의 진행 중인 작업
 
-상태: 설계, 2026-12-03. 9번 마일스톤이다. 근거는
+상태: 구현, 2026-12-04. 9번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+[guides/work-in-flight.md](../guides/work-in-flight.md)가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)와
 [steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md)이고,
 이 설계는 둘을 넓힌다. 기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
@@ -105,7 +106,7 @@
 - 실행이 실패하거나 취소된 뒤, 다시 실행되거나 사람이 맡기까지 걸린 시간.
 - 차단 이슈가 모두 끝난 뒤, 그 이슈를 기다리던 이슈가 다시 움직이기까지 걸린 시간.
 
-## 확인할 것
+## 확인한 것
 
-- Steprail이 쓴 표, 이슈 링크 칩, 끝의 표지가 웹 편집기에서 연 뒤에도 그대로 보이고 남는지. API로 쓰고 읽은 것은 그대로였다
-  ([premises.md](../premises.md)의 13절).
+API로 쓰고 읽은 문서는 한 글자도 바뀌지 않았다. 웹 편집기로 고치면 표가 편집기의 형식으로 다시 쓰였지만, 셀의 글, 이슈 링크, 끝의
+표지는 그대로 남았다([premises.md](../premises.md)의 13절).
