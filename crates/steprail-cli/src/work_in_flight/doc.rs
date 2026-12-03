@@ -51,7 +51,7 @@ pub(crate) enum DocError {
     #[error(transparent)]
     Multica(#[from] MulticaError),
     #[error(
-        "a doc is read by everyone in the workspace, so it does not show the projects gathered across the whole workspace; name the projects to show"
+        "a doc is read by every member of the workspace, so it does not show the projects gathered across the whole workspace; name the projects to show"
     )]
     WholeWorkspace,
     #[error(
@@ -65,7 +65,7 @@ pub(crate) enum DocError {
 }
 
 /// Gathers the work in flight of `scope` and writes it to `target`, when `scope` names projects
-/// the whole workspace can see. A doc is read by everyone in the workspace, so it shows no project
+/// the whole workspace can see. A doc is read by every member of the workspace, so it shows no project
 /// that only some of them can.
 pub(crate) fn write(
     multica: &Multica,

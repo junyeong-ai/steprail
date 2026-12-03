@@ -81,7 +81,7 @@ pub struct WorkInFlightArgs {
     /// it for more. Without one, every project you can see, and the issues in none.
     #[arg(long = "project", value_name = "ID")]
     projects: Vec<String>,
-    /// Write it to a new Multica doc, which everyone in the workspace can read, and print the
+    /// Write it to a new Multica doc, which every member of the workspace can read, and print the
     /// doc's id. Needs `--project`.
     #[arg(long, conflicts_with = "doc")]
     new_doc: bool,

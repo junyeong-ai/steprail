@@ -24,7 +24,7 @@ The `Avoid` column lists words that name the same concept and must not appear in
 | 상태 카탈로그 | status catalog | `StatusCatalog` | A workspace's statuses, each with its category: unstarted, started, done or closed. The built-in ones are fixed; owners and admins add custom ones. `multica issue-status list` reads it. | |
 | 차단 이슈 | blocker | `Blocker` | An issue another one waits on, set by hand (`--blocked-by`) or by an earlier stage among a parent's sub-issues. Multica starts no run of the waiting issue until its blockers are finished or dropped; the wait itself is the blocking relation (차단 관계). | |
 | 타임라인 | timeline | `timeline` | An issue's history in Multica: its comments and activities, each with who did it (`actor_type`, `actor_id`) and when. `multica issue timeline` reads it. | |
-| 문서 | doc | `Doc`, `DocId` | A Multica doc: a Markdown page of the workspace, not of a project, kept with its revisions. A write names the revision it was made from and notifies nobody. | |
+| 문서 | doc | `Doc`, `DocId` | A Multica doc: a Markdown page of the workspace, not of a project, kept with its revisions. Every member reads it; a guest does not. A write names the revision it was made from and notifies nobody. | |
 | 공개 범위 | visibility | `Visibility` | Who can see a Multica project: the whole workspace (`workspace`) or only the members it is shared with (`private`). | |
 | 데몬 | daemon | `daemon` | The Multica process on a machine that takes runs for the runtimes there and starts their commands. | worker |
 | 데몬 소유자 | daemon owner | `owner` | The person whose machine and Multica sign-in a daemon runs on, and who owns the runtimes it registers. A run there uses that machine, its agent CLI subscriptions and its forge credentials. | |
