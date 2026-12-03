@@ -18,6 +18,7 @@ use super::workspace::{
     WorkspaceWork,
 };
 use crate::approval::Unapproved;
+use crate::pull_request::Review;
 use crate::{marker, sha256};
 
 /// The title of a doc this writes.
@@ -189,7 +190,7 @@ fn waiting(
                 issue_cell(&entry.tracked.issue),
                 group_cell(&entry.group.grouping),
                 number.to_string(),
-                unapproved_reason(reason),
+                cell(&reason.in_korean()),
             ]
         },
     );
@@ -253,6 +254,7 @@ fn by_project(body: &mut String, work: &WorkspaceWork, time: &impl Fn(Timestamp)
                 "마지막 활동",
                 "플랜",
                 "마지막 실행",
+                "리뷰",
             ],
             &group.issues,
             |tracked| {
@@ -266,6 +268,7 @@ fn by_project(body: &mut String, work: &WorkspaceWork, time: &impl Fn(Timestamp)
                         .map_or_else(String::new, time),
                     plan_cell(tracked),
                     runs_cell(tracked, time),
+                    review_cell(tracked),
                 ]
             },
         );
@@ -394,6 +397,19 @@ fn plan_cell(tracked: &Tracked) -> String {
     }
 }
 
+fn review_cell(tracked: &Tracked) -> String {
+    match &tracked.detail {
+        Detail::Unread => "읽지 않음".to_owned(),
+        Detail::Read { review, .. } => match review {
+            None | Some(Review::Unknown) => "읽을 수 없음".to_owned(),
+            Some(Review::NotRequested) => String::new(),
+            Some(Review::Requested(url)) => {
+                format!("[풀 리퀘스트]({})", url.to_string().replace('|', "%7C"))
+            }
+        },
+    }
+}
+
 fn runs_cell(tracked: &Tracked, time: &impl Fn(Timestamp) -> String) -> String {
     match &tracked.detail {
         Detail::Unread => "읽지 않음".to_owned(),
@@ -428,29 +444,6 @@ fn run_cell(run: &IssueRun, time: &impl Fn(Timestamp) -> String) -> String {
         let _ = write!(text, ": {}", cell(failure));
     }
     text
-}
-
-fn unapproved_reason(reason: &Unapproved) -> String {
-    match reason {
-        Unapproved::NoRevision => "플랜 리비전이 없습니다".to_owned(),
-        Unapproved::InBacklog { .. } => "backlog에서 승인을 기다립니다".to_owned(),
-        Unapproved::NotMovedOut { status, .. } => {
-            format!("리비전 뒤에 backlog에서 옮겨진 적이 없습니다(지금 `{status}`)")
-        }
-        Unapproved::NotForWork { to, .. } => {
-            format!("옮겨 간 status가 일을 시작하지 않습니다(`{to}`)")
-        }
-        Unapproved::ByWriter { .. } => "단계 도구가 쓰는 신원이 직접 옮겼습니다".to_owned(),
-        Unapproved::ByAuthor { .. } => "리비전을 올린 사람이 직접 옮겼습니다".to_owned(),
-        Unapproved::NotByMember { .. } => "member가 아닌 쪽이 옮겼습니다".to_owned(),
-        Unapproved::Edited { by, .. } => {
-            format!(
-                "승인 뒤에 리비전 댓글이 고쳐졌습니다(승인한 사람 {})",
-                cell(by)
-            )
-        }
-        Unapproved::RequirementsChanged { .. } => "리비전 뒤에 이슈 설명이 바뀌었습니다".to_owned(),
-    }
 }
 
 #[cfg(test)]

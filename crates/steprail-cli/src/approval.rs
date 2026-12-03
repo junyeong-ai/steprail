@@ -127,6 +127,29 @@ fn edited_after(revision: &PlanRevision, change: &StatusChange) -> bool {
     comment.updated_at != comment.created_at && comment.updated_at >= change.at
 }
 
+impl Unapproved {
+    /// Why, as an issue comment or a Multica doc tells people, without the revision's number.
+    pub(crate) fn in_korean(&self) -> String {
+        match self {
+            Self::NoRevision => "플랜 리비전이 없습니다".to_owned(),
+            Self::InBacklog { .. } => "backlog에서 승인을 기다립니다".to_owned(),
+            Self::NotMovedOut { status, .. } => {
+                format!("리비전 뒤에 backlog에서 옮겨진 적이 없습니다(지금 `{status}`)")
+            }
+            Self::NotForWork { to, .. } => {
+                format!("옮겨 간 status가 일을 시작하지 않습니다(`{to}`)")
+            }
+            Self::ByWriter { .. } => "단계 도구가 쓰는 신원이 직접 옮겼습니다".to_owned(),
+            Self::ByAuthor { .. } => "리비전을 올린 사람이 직접 옮겼습니다".to_owned(),
+            Self::NotByMember { .. } => "member가 아닌 쪽이 옮겼습니다".to_owned(),
+            Self::Edited { by, .. } => {
+                format!("승인 뒤에 리비전 댓글이 고쳐졌습니다(승인한 사람 {by})")
+            }
+            Self::RequirementsChanged { .. } => "리비전 뒤에 이슈 설명이 바뀌었습니다".to_owned(),
+        }
+    }
+}
+
 impl fmt::Display for Unapproved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

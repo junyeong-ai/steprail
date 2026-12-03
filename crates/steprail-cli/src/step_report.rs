@@ -302,6 +302,7 @@ mod tests {
             sha: CommitSha::from_hex(sha),
             subject: subject.to_owned(),
             issues: Vec::new(),
+            plan_revision: None,
         }
     }
 

@@ -21,7 +21,9 @@ use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
     self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements,
 };
-use crate::pull_request::{self, PullRequestReport, Request, Unopened};
+use crate::pull_request::{
+    self, Held, PicturesAt, PlanApproval, PullRequestReport, Request, Unopened,
+};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
 use crate::work_in_flight::{self, GatherError, Plans};
@@ -587,9 +589,16 @@ impl StepTools {
         if self.git.has_changes()? {
             return Err(StepError::UncommittedChanges);
         }
-        if self.git.commits_since(&base.commit)?.is_empty() {
+        let commits = self.git.commits_since(&base.commit)?;
+        if commits.is_empty() {
             return Err(StepError::NothingToReview { branch });
         }
+        let timeline = self.multica.timeline(&linked.issue.id)?;
+        let revisions = plan_revision::revisions(&timeline)?;
+        let judged = match (revisions.last(), contract.approval.plan) {
+            (Some(_), Some(_)) => Some(self.judge(&timeline, &revisions, &linked.issue)?),
+            _ => None,
+        };
         let passed = match checks::run(self.git.root(), &contract.checks, CheckWhen::PullRequest)
             .map_err(StepError::Checks)?
         {
@@ -614,6 +623,8 @@ impl StepTools {
             },
         )?;
         let head = self.git.head()?;
+        let issue = &linked.issue.id;
+        let commits_held = Held::all(&commits, issue, &revisions);
         let report = PullRequestReport {
             title,
             url: &url,
@@ -621,6 +632,15 @@ impl StepTools {
             base_branch: &base_branch,
             head: &head,
             passed: &passed,
+            commits: &commits_held,
+            plan: revisions
+                .last()
+                .map(|latest| PlanApproval::of(latest.number, judged.as_ref())),
+            pictures: contract
+                .evidence
+                .pictures
+                .as_ref()
+                .map(|_| PicturesAt::of(&commits, issue)),
         };
         let key = &linked.issue.key;
         let mut told = format!(
@@ -1463,6 +1483,22 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             tools.open_pull_request("Add sign-in", "Adds the form."),
             Err(StepError::UncommittedChanges)
         ));
+        let revision = plan_revision::render(
+            &Draft {
+                number: 1,
+                requirements: &Requirements::of(""),
+                plan: "1. Add the form.",
+                related: &[],
+                approval: None,
+            },
+            None,
+        );
+        let timeline = serde_json::json!([{
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "kim",
+            "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
+            "content": revision,
+        }]);
+        fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
         tools.finish_step("Add the form", "").unwrap();
         let refused = tools
             .open_pull_request("Add sign-in", "Adds the form.")
@@ -1495,7 +1531,11 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         assert!(
             posted.starts_with(
                 "리뷰를 요청했습니다: Add sign-in\n\n> **리뷰:** <https://example.com/app/pull/7>\n"
-            ),
+            ) && posted.contains("- 플랜: 리비전 1\n")
+                && posted.contains(" | Add the form | 단계, 리비전 1 |\n")
+                && posted.contains(
+                    "\n```steprail\npull-request version=0 url=https://example.com/app/pull/7 head="
+                ),
             "{posted}"
         );
     }

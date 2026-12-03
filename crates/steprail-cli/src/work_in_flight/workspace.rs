@@ -11,12 +11,13 @@ use jiff::Timestamp;
 use steprail_contract::Approver;
 use steprail_multica::{
     AgentId, Assignee, Blocker, Issue, IssueId, IssueRun, IssueScope, Multica, MulticaError, Named,
-    Project, ProjectId, RunState, SquadId, StatusCatalog, UserId,
+    Project, ProjectId, RunState, SquadId, StatusCatalog, TimelineEntry, UserId,
 };
 
 use super::SHOWN;
 use crate::approval::{self, Approved, Unapproved};
 use crate::plan_revision::{self, NamedRelation};
+use crate::pull_request::{self, Review};
 
 /// How many issues, the most recently active first, a gathering reads the timeline and runs of.
 /// Each costs one or two calls of the `multica` CLI.
@@ -93,6 +94,8 @@ pub(crate) enum Detail {
     Unread,
     Read {
         revision: LatestRevision,
+        /// The review its timeline records, or `None` when the timeline could not be read.
+        review: Option<Review>,
         runs: Runs,
     },
 }
@@ -156,8 +159,10 @@ pub(crate) fn gather(multica: &Multica, scope: Scope) -> Result<WorkspaceWork, M
         .map(|(index, issue)| Tracked {
             assignee: names.assignee(&issue),
             detail: if index < READ {
+                let (revision, review) = from_timeline(multica, &issue, &catalog);
                 Detail::Read {
-                    revision: latest_revision(multica, &issue, &catalog),
+                    revision,
+                    review,
                     runs: runs(multica, &issue),
                 }
             } else {
@@ -174,15 +179,30 @@ pub(crate) fn gather(multica: &Multica, scope: Scope) -> Result<WorkspaceWork, M
     })
 }
 
+/// What the issue's timeline says: its latest plan revision and its review.
+fn from_timeline(
+    multica: &Multica,
+    issue: &Issue,
+    catalog: &StatusCatalog,
+) -> (LatestRevision, Option<Review>) {
+    match multica.timeline(&issue.id) {
+        Ok(timeline) => (
+            latest_revision(&timeline, issue, catalog),
+            Some(pull_request::review(&timeline)),
+        ),
+        Err(error) => (LatestRevision::Unreadable(error.to_string()), None),
+    }
+}
+
 /// The issue's latest plan revision, judged as the step tools judge it before committing a step,
 /// short of the rule only the session that commits can apply: that its own identity did not make
 /// the approving move.
-fn latest_revision(multica: &Multica, issue: &Issue, catalog: &StatusCatalog) -> LatestRevision {
-    let timeline = match multica.timeline(&issue.id) {
-        Ok(timeline) => timeline,
-        Err(error) => return LatestRevision::Unreadable(error.to_string()),
-    };
-    let revisions = match plan_revision::revisions(&timeline) {
+fn latest_revision(
+    timeline: &[TimelineEntry],
+    issue: &Issue,
+    catalog: &StatusCatalog,
+) -> LatestRevision {
+    let revisions = match plan_revision::revisions(timeline) {
         Ok(revisions) => revisions,
         Err(error) => return LatestRevision::Unreadable(error.to_string()),
     };
@@ -192,7 +212,7 @@ fn latest_revision(multica: &Multica, issue: &Issue, catalog: &StatusCatalog) ->
     let approval = match latest.approver {
         None => ApprovalState::NotNeeded,
         Some(Approver::AnotherMember) => {
-            match approval::judge(&timeline, &revisions, issue, catalog, None) {
+            match approval::judge(timeline, &revisions, issue, catalog, None) {
                 Ok(approved) => ApprovalState::Approved(approved),
                 Err(unapproved) => ApprovalState::Unapproved(unapproved),
             }
@@ -566,7 +586,11 @@ impl Tracked {
         text.push('.');
         match &self.detail {
             Detail::Unread => text.push_str(" Its plan and runs were not read."),
-            Detail::Read { revision, runs } => {
+            Detail::Read {
+                revision,
+                review,
+                runs,
+            } => {
                 match revision {
                     LatestRevision::None => text.push_str(" No plan revision."),
                     LatestRevision::Unreadable(error) => {
@@ -597,6 +621,15 @@ impl Tracked {
                             let _ = write!(text, " It names {}.", named.join(", "));
                         }
                     }
+                }
+                match review {
+                    None | Some(Review::NotRequested) => {}
+                    Some(Review::Requested(url)) => {
+                        let _ = write!(text, " Review requested in {url}.");
+                    }
+                    Some(Review::Unknown) => text.push_str(
+                        " Its review was reported in a form this Steprail does not read.",
+                    ),
                 }
                 match runs {
                     Runs::NotRead => {}
@@ -772,15 +805,17 @@ esac
             "timeline-issue-1.json",
             &revision_timeline(("member", "kim"), &[], &[]),
         );
-        write(
-            root,
-            "timeline-issue-2.json",
-            &revision_timeline(
-                ("agent", "agent-1"),
-                &[conflicting()],
-                &[("lee", "backlog", "todo")],
-            ),
+        let mut reviewed = revision_timeline(
+            ("agent", "agent-1"),
+            &[conflicting()],
+            &[("lee", "backlog", "todo")],
         );
+        reviewed.as_array_mut().unwrap().push(json!({
+            "type": "comment", "id": "comment-2", "actor_type": "agent", "actor_id": "agent-1",
+            "created_at": "2026-12-03T10:03:00Z", "updated_at": "2026-12-03T10:03:00Z",
+            "content": "리뷰를 요청했습니다: x\n\n```steprail\npull-request version=0 url=https://example.com/app/pull/7 head=abc\n```\n",
+        }));
+        write(root, "timeline-issue-2.json", &reviewed);
         let run = |status: &str| json!({"agent_id": "agent-1", "status": status, "created_at": "2026-12-03T09:00:00Z", "completed_at": null, "failure_reason": "the agent CLI exited", "error": null});
         write(
             root,
@@ -837,7 +872,7 @@ esac
         let described = work.describe();
         assert!(
             described.contains("APP-2 \"Work 2\": `todo`, assigned to steprail-claude")
-                && described.contains("Plan revision 1, approved by LEE at 2026-12-03T10:01:30Z. It names APP-3 (conflicts_with).")
+                && described.contains("Plan revision 1, approved by LEE at 2026-12-03T10:01:30Z. It names APP-3 (conflicts_with). Review requested in https://example.com/app/pull/7.")
                 && described.contains("APP-1 \"Work 1\": `backlog`, assigned to Lee")
                 && described.contains("waits on APP-1 \"Work 1\", APP-4 \"Work 4\" (an earlier stage)")
                 && described.contains("APP-4 \"Work 4\": `in_progress`, assigned to steprail-claude, last active at 2026-12-03T10:02:00Z. No plan revision. A run is going."),

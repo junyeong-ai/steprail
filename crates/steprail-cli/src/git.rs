@@ -41,6 +41,9 @@ pub(crate) struct LoggedCommit {
     pub(crate) subject: String,
     /// The values of its `Steprail-Issue` trailers.
     pub(crate) issues: Vec<String>,
+    /// The value of its `Steprail-Plan-Revision` trailer: the id of the comment holding the plan
+    /// revision a step commit was made under.
+    pub(crate) plan_revision: Option<String>,
 }
 
 /// How a local branch stands to the remote's branch of the same name, as last fetched.
@@ -187,8 +190,7 @@ impl Git {
     /// The commits HEAD has that `base` does not, newest first.
     pub(crate) fn commits_since(&self, base: &CommitSha) -> Result<Vec<LoggedCommit>, GitError> {
         let range = format!("{base}..HEAD");
-        let format =
-            "--format=%H%x1f%s%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1f)%x1e";
+        let format = "--format=%H%x1f%s%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Plan-Revision,valueonly,separator=%x1d)%x1e";
         let args = ["log", format, &range];
         let listing = text(&args, self.success(&args)?)?;
         listing
@@ -196,21 +198,26 @@ impl Git {
             .map(|record| record.trim_start_matches('\n'))
             .filter(|record| !record.is_empty())
             .map(|record| {
-                let mut fields = record.split('\x1f');
-                let (Some(sha), Some(subject)) = (fields.next(), fields.next()) else {
+                let fields: Vec<&str> = record.split('\x1f').collect();
+                let [sha, subject, issues, plan_revisions] = fields.as_slice() else {
                     return Err(GitError::Output {
                         command: args.join(" "),
-                        reason: format!("printed a record without a subject: {record:?}"),
+                        reason: format!("printed a record without its four fields: {record:?}"),
                     });
                 };
-                Ok(LoggedCommit {
-                    sha: CommitSha(sha.to_owned()),
-                    subject: subject.to_owned(),
-                    issues: fields
+                let values = |listed: &str| -> Vec<String> {
+                    listed
+                        .split('\x1d')
                         .map(str::trim)
-                        .filter(|issue| !issue.is_empty())
+                        .filter(|value| !value.is_empty())
                         .map(str::to_owned)
-                        .collect(),
+                        .collect()
+                };
+                Ok(LoggedCommit {
+                    sha: CommitSha((*sha).to_owned()),
+                    subject: (*subject).to_owned(),
+                    issues: values(issues),
+                    plan_revision: values(plan_revisions).into_iter().next(),
                 })
             })
             .collect()
