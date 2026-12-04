@@ -108,6 +108,19 @@ pub struct Issue {
     pub dependents: Option<Vec<Dependent>>,
     /// When something last happened on it, when Multica says.
     pub last_activity_at: Option<jiff::Timestamp>,
+    /// Its metadata: what tools record on it by key. Changing it leaves nothing on the timeline.
+    pub metadata: BTreeMap<String, MetadataValue>,
+}
+
+/// A value of an issue's metadata. Multica keeps only these three kinds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetadataValue {
+    /// A string.
+    String(String),
+    /// A number, as JSON writes it.
+    Number(serde_json::Number),
+    /// `true` or `false`.
+    Bool(bool),
 }
 
 /// How urgent an issue is, most urgent first.
@@ -380,6 +393,12 @@ impl StatusCatalog {
             .collect()
     }
 
+    /// Every status of the catalog, whatever its category.
+    #[must_use]
+    pub fn all(&self) -> Vec<StatusKey> {
+        self.categories.keys().cloned().collect()
+    }
+
     /// The category of `key`, or `None` for a status the catalog does not hold.
     #[must_use]
     pub fn category(&self, key: &StatusKey) -> Option<&StatusCategory> {
@@ -566,6 +585,39 @@ impl Multica {
         scope: IssueScope<'_>,
         statuses: &[StatusKey],
     ) -> Result<Vec<Issue>, MulticaError> {
+        match scope {
+            IssueScope::Project(project) => {
+                self.list_issues(&["--project", project.as_ref()], statuses)
+            }
+            IssueScope::Workspace => self.list_issues(&[], statuses),
+        }
+    }
+
+    /// The issues of the workspace in one of `statuses` whose metadata `key` holds the string
+    /// `value`, filtered by the server. No status lists nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn issues_with_metadata(
+        &self,
+        key: &str,
+        value: &str,
+        statuses: &[StatusKey],
+    ) -> Result<Vec<Issue>, MulticaError> {
+        // The CLI reads the value as JSON, so a string written as one stays a string even when it
+        // reads as a number or `true`.
+        let value = serde_json::Value::String(value.to_owned());
+        let filter = format!("{key}={value}");
+        self.list_issues(&["--metadata", filter.as_str()], statuses)
+    }
+
+    /// The issues `issue list` lists with `filters` in one of `statuses`, page by page.
+    fn list_issues(
+        &self,
+        filters: &[&str],
+        statuses: &[StatusKey],
+    ) -> Result<Vec<Issue>, MulticaError> {
         if statuses.is_empty() {
             return Ok(Vec::new());
         }
@@ -575,9 +627,7 @@ impl Multica {
         loop {
             let offset = issues.len().to_string();
             let mut args = vec!["issue", "list"];
-            if let IssueScope::Project(project) = scope {
-                args.extend(["--project", project.as_ref()]);
-            }
+            args.extend(filters);
             args.extend([
                 "--status",
                 statuses.as_str(),
@@ -597,6 +647,34 @@ impl Multica {
                 return Ok(issues);
             }
         }
+    }
+
+    /// Records the string `value` under `key` in `issue`'s metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not, such as a key Multica refuses or a metadata already full.
+    pub fn set_metadata(
+        &self,
+        issue: &IssueId,
+        key: &str,
+        value: &str,
+    ) -> Result<(), MulticaError> {
+        let args = [
+            "issue",
+            "metadata",
+            "set",
+            issue.as_ref(),
+            "--key",
+            key,
+            "--value",
+            value,
+            "--type",
+            "string",
+            "--output",
+            "json",
+        ];
+        self.call(&args, None, None).map(drop)
     }
 
     /// Makes `issue` wait on `blocker`, by its key: Multica starts no run of `issue` until
@@ -1212,6 +1290,8 @@ struct ListedIssue {
     /// Only an issue read by itself has it.
     blocking: Option<Vec<ListedBlocker>>,
     last_activity_at: Option<String>,
+    #[serde(default)]
+    metadata: BTreeMap<String, serde_json::Value>,
 }
 
 /// The issue at the other end of a wait, as `blocked_by` and `blocking` list it.
@@ -1265,6 +1345,23 @@ fn issue_from(issue: ListedIssue) -> Result<Issue, ParseError> {
     let last_activity_at = present(issue.last_activity_at)
         .map(|at| timestamp(&at, || format!("issue {key} `last_activity_at`")))
         .transpose()?;
+    let metadata = issue
+        .metadata
+        .into_iter()
+        .map(|(name, value)| {
+            let value = match value {
+                serde_json::Value::String(text) => MetadataValue::String(text),
+                serde_json::Value::Number(number) => MetadataValue::Number(number),
+                serde_json::Value::Bool(flag) => MetadataValue::Bool(flag),
+                other => {
+                    return Err(ParseError(format!(
+                        "issue {key} holds `{other}` under the metadata key `{name}`, which is not a string, a number or a bool"
+                    )));
+                }
+            };
+            Ok((name, value))
+        })
+        .collect::<Result<_, _>>()?;
     Ok(Issue {
         priority: match issue.priority.as_str() {
             "urgent" => Priority::Urgent,
@@ -1300,6 +1397,7 @@ fn issue_from(issue: ListedIssue) -> Result<Issue, ParseError> {
                 .collect()
         }),
         last_activity_at,
+        metadata,
         id: IssueId(id),
         key: IssueKey(key),
         title: issue.title,
@@ -1645,6 +1743,7 @@ mod tests {
                 blockers: Vec::new(),
                 dependents: None,
                 last_activity_at: None,
+                metadata: BTreeMap::new(),
             })
         );
         let bare = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": null}"#;
@@ -1940,6 +2039,44 @@ mod tests {
                 "{from} -> {to}"
             );
         }
+    }
+
+    #[test]
+    fn an_issue_s_metadata_keeps_each_value_s_kind_and_refuses_another_shape() {
+        let issue = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo",
+            "metadata": {"steprail.branch": "12", "pr_number": 12, "ready": true}}"#;
+        let metadata = parse_issue(issue).unwrap().metadata;
+        assert_eq!(
+            metadata.into_iter().collect::<Vec<_>>(),
+            [
+                ("pr_number".to_owned(), MetadataValue::Number(12.into())),
+                ("ready".to_owned(), MetadataValue::Bool(true)),
+                (
+                    "steprail.branch".to_owned(),
+                    MetadataValue::String("12".to_owned())
+                ),
+            ]
+        );
+        let listed = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "metadata": {"steps": [1]}}"#;
+        assert_eq!(
+            parse_issue(listed),
+            Err(ParseError(
+                "issue APP-12 holds `[1]` under the metadata key `steps`, which is not a string, a number or a bool".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_catalog_lists_every_status_and_those_of_unfinished_work() {
+        let catalog = parse_status_catalog(
+            r#"[{"key": "backlog", "category": "backlog"}, {"key": "done", "category": "done"}, {"key": "shelved", "category": "someday"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            catalog.all(),
+            [status("backlog"), status("done"), status("shelved")]
+        );
+        assert_eq!(catalog.unfinished(), [status("backlog")]);
     }
 
     #[test]

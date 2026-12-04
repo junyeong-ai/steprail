@@ -566,6 +566,7 @@ mod tests {
             blockers: Vec::new(),
             dependents: None,
             last_activity_at: None,
+            metadata: std::collections::BTreeMap::new(),
         };
         judge(
             timeline,
@@ -602,6 +603,7 @@ mod tests {
             blockers,
             dependents: None,
             last_activity_at: None,
+            metadata: std::collections::BTreeMap::new(),
         }
     }
 
