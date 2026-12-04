@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
+use std::time::Duration;
 
 use serde::Deserialize;
+use steprail_process::{Captured, output_within};
 
 use crate::ids::{
     ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
@@ -460,6 +461,14 @@ pub enum MulticaError {
         /// What it wrote to stderr.
         stderr: String,
     },
+    /// The CLI ran past its limit and was stopped with everything it started.
+    #[error("`multica {command}` ran past {} minutes and was stopped", .limit.as_secs() / 60)]
+    TimedOut {
+        /// The subcommand and its arguments.
+        command: String,
+        /// How long it was let run.
+        limit: Duration,
+    },
     /// The CLI's output is not the shape this Steprail reads.
     #[error("`multica {command}` printed what this Steprail cannot read: {reason}")]
     Output {
@@ -482,6 +491,13 @@ const LISTED_RUNS: &str = "200";
 
 /// How many issues one page of `multica issue list` holds, the most the CLI allows.
 const LISTED_ISSUES: &str = "100";
+/// How long one `multica` call may run. The CLI stops each HTTP request after 30 seconds unless
+/// `MULTICA_HTTP_TIMEOUT` says otherwise, and a call makes a few, so one that runs longer is taken
+/// to hang and is stopped rather than holding the step tools.
+const LIMIT: Duration = Duration::from_mins(5);
+/// How long `multica repo checkout` may run: it clones or fetches the repository, as long as a
+/// `git` call the step tools make may.
+const CHECKOUT_LIMIT: Duration = Duration::from_mins(30);
 
 fn agent_tasks(agent: &AgentId) -> [&str; 7] {
     [
@@ -936,7 +952,7 @@ impl Multica {
         if let Some(pinned) = &repository.pinned_ref {
             args.extend(["--ref", pinned.as_str()]);
         }
-        let answer = self.call(&args, Some(workdir), None)?;
+        let answer = self.call_within(&args, Some(workdir), None, CHECKOUT_LIMIT)?;
         if !answer.stderr.is_empty() {
             eprintln!("{}", answer.stderr);
         }
@@ -1044,29 +1060,38 @@ impl Multica {
         workdir: Option<&Path>,
         input: Option<&str>,
     ) -> Result<Answer, MulticaError> {
+        self.call_within(args, workdir, input, LIMIT)
+    }
+
+    /// Runs the CLI with `args`, in `workdir` when given, with `input` as its stdin, stopping it
+    /// and everything it started once it runs past `limit`.
+    fn call_within(
+        &self,
+        args: &[&str],
+        workdir: Option<&Path>,
+        input: Option<&str>,
+        limit: Duration,
+    ) -> Result<Answer, MulticaError> {
         let mut command = Command::new(&self.program);
-        command
-            .args(args)
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.args(args);
         if let Some(workdir) = workdir {
             command.current_dir(workdir);
         }
-        let spawn_error = |source| MulticaError::Spawn {
-            program: self.program.display().to_string(),
-            source,
+        let output = match output_within(&mut command, input.map(str::as_bytes), limit) {
+            Ok(Captured::Exited(output)) => output,
+            Ok(Captured::TimedOut) => {
+                return Err(MulticaError::TimedOut {
+                    command: args.join(" "),
+                    limit,
+                });
+            }
+            Err(source) => {
+                return Err(MulticaError::Spawn {
+                    program: self.program.display().to_string(),
+                    source,
+                });
+            }
         };
-        let mut child = command.spawn().map_err(spawn_error)?;
-        if let Some(input) = input {
-            let mut stdin = child.stdin.take().expect("stdin was piped above");
-            stdin.write_all(input.as_bytes()).map_err(spawn_error)?;
-        }
-        let output = child.wait_with_output().map_err(spawn_error)?;
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         if !output.status.success() {
             return Err(MulticaError::Failed {
@@ -2077,6 +2102,16 @@ mod tests {
             [status("backlog"), status("done"), status("shelved")]
         );
         assert_eq!(catalog.unfinished(), [status("backlog")]);
+    }
+
+    #[test]
+    fn a_call_past_its_limit_is_stopped() {
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            Multica::new("sleep").call_within(&["30"], None, None, Duration::from_millis(500)),
+            Err(MulticaError::TimedOut { .. })
+        ));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

@@ -1,12 +1,10 @@
 use std::fmt;
-use std::fs::File;
-use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Command, ExitStatus, Output};
 use std::time::Duration;
 
 use crate::output;
-use crate::timeout::{self, Finished};
+use steprail_process::{Captured, output_within};
 
 /// The remote Steprail reads the default branch from and pushes to.
 const REMOTE: &str = "origin";
@@ -641,9 +639,8 @@ fn call(dir: &Path, args: &[&str], input: Option<&str>) -> Result<Output, GitErr
 
 /// Runs `git` in `dir`, stopping it and everything it started once it runs past `limit`. Its
 /// stdin is `input` or nothing, and its output is captured: the step tools speak MCP on their own
-/// stdin and stdout. Both go through files, so a large output never stalls it. It uses `index` in
-/// place of the checkout's index when given. It never prompts for credentials, which would wait on
-/// a terminal nobody watches.
+/// stdin and stdout. It uses `index` in place of the checkout's index when given. It never prompts
+/// for credentials, which would wait on a terminal nobody watches.
 fn call_within(
     dir: &Path,
     args: &[&str],
@@ -651,47 +648,21 @@ fn call_within(
     index: Option<&Path>,
     limit: Duration,
 ) -> Result<Output, GitError> {
-    let stdin = match input {
-        Some(input) => {
-            let mut file = tempfile::tempfile().map_err(GitError::Spawn)?;
-            file.write_all(input.as_bytes()).map_err(GitError::Spawn)?;
-            file.rewind().map_err(GitError::Spawn)?;
-            Stdio::from(file)
-        }
-        None => Stdio::null(),
-    };
-    let stdout = tempfile::tempfile().map_err(GitError::Spawn)?;
-    let stderr = tempfile::tempfile().map_err(GitError::Spawn)?;
     let mut command = Command::new("git");
     command
         .args(args)
         .current_dir(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(stdin)
-        .stdout(stdout.try_clone().map_err(GitError::Spawn)?)
-        .stderr(stderr.try_clone().map_err(GitError::Spawn)?);
+        .env("GIT_TERMINAL_PROMPT", "0");
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
-    match timeout::run_within(&mut command, limit).map_err(GitError::Spawn)? {
-        Finished::TimedOut => Err(GitError::TimedOut {
+    match output_within(&mut command, input.map(str::as_bytes), limit).map_err(GitError::Spawn)? {
+        Captured::TimedOut => Err(GitError::TimedOut {
             command: args.join(" "),
             limit,
         }),
-        Finished::Exited(status) => Ok(Output {
-            status,
-            stdout: read_back(stdout).map_err(GitError::Spawn)?,
-            stderr: read_back(stderr).map_err(GitError::Spawn)?,
-        }),
+        Captured::Exited(output) => Ok(output),
     }
-}
-
-/// What a command wrote into `file`.
-fn read_back(mut file: File) -> std::io::Result<Vec<u8>> {
-    let mut written = Vec::new();
-    file.rewind()?;
-    file.read_to_end(&mut written)?;
-    Ok(written)
 }
 
 fn utf8(path: &Path) -> Result<&str, GitError> {

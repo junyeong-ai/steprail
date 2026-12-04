@@ -832,7 +832,6 @@ dependencies = [
  "anyhow",
  "clap",
  "jiff",
- "nix",
  "rmcp",
  "schemars",
  "serde",
@@ -841,6 +840,7 @@ dependencies = [
  "similar",
  "steprail-contract",
  "steprail-multica",
+ "steprail-process",
  "tempfile",
  "thiserror",
  "tokio",
@@ -866,7 +866,16 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "steprail-process",
  "thiserror",
+]
+
+[[package]]
+name = "steprail-process"
+version = "0.1.0"
+dependencies = [
+ "nix",
+ "tempfile",
 ]
 
 [[package]]
