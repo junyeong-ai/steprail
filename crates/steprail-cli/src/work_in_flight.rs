@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use jiff::Timestamp;
+
 use steprail_multica::{
     Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, ProjectId,
     RepositoryIdentity,
@@ -16,6 +18,7 @@ use crate::base_commit::Base;
 use crate::git::{Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
+use crate::snapshot::Published;
 
 pub(crate) mod doc;
 pub(crate) mod workspace;
@@ -84,6 +87,10 @@ impl Paths {
 pub(crate) struct Unknown {
     pub(crate) no_branch: Vec<IssueKey>,
     pub(crate) not_pushed: Vec<IssueKey>,
+    /// Those whose branch is not pushed and whose snapshot expired.
+    pub(crate) expired: Vec<IssueKey>,
+    /// Those whose branch could not be read, or whose snapshot could not be read where no pushed
+    /// branch tells their changes.
     pub(crate) unreadable: Vec<IssueKey>,
 }
 
@@ -93,18 +100,25 @@ impl Unknown {
         let mut unknown = Self::default();
         for in_flight in gathered {
             let key = in_flight.issue.key.clone();
-            match in_flight.paths {
-                Paths::Changed { .. } | Paths::OtherRepository { .. } => {}
-                Paths::NoBranch => unknown.no_branch.push(key),
-                Paths::NotPushed { .. } => unknown.not_pushed.push(key),
-                Paths::Unreadable { .. } => unknown.unreadable.push(key),
+            match (&in_flight.paths, &in_flight.published) {
+                (Paths::Changed { .. } | Paths::OtherRepository { .. }, _)
+                | (_, Published::Current(_)) => {}
+                (Paths::Unreadable { .. }, _) | (_, Published::Unreadable(_)) => {
+                    unknown.unreadable.push(key);
+                }
+                (_, Published::Stale(_)) => unknown.expired.push(key),
+                (Paths::NoBranch, _) => unknown.no_branch.push(key),
+                (Paths::NotPushed { .. }, _) => unknown.not_pushed.push(key),
             }
         }
         unknown
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.no_branch.is_empty() && self.not_pushed.is_empty() && self.unreadable.is_empty()
+        self.no_branch.is_empty()
+            && self.not_pushed.is_empty()
+            && self.expired.is_empty()
+            && self.unreadable.is_empty()
     }
 }
 
@@ -115,8 +129,43 @@ pub(crate) struct InFlight {
     /// Its latest plan revision, when the gathering read plans.
     pub(crate) plan: LatestPlan,
     pub(crate) paths: Paths,
-    /// The paths both its branch and this issue's checkout changed.
+    /// What its checkout published of its work, pushed or not.
+    pub(crate) published: Published,
+    /// The paths both its work, pushed or published, and this issue's checkout changed.
     pub(crate) overlaps: Vec<String>,
+}
+
+impl InFlight {
+    /// `issue`, whose plan is not read yet, with the paths both its work, as its pushed branch and
+    /// its snapshot while it holds have it, and this checkout (`own`) changed. An issue of another
+    /// repository overlaps nothing.
+    fn of(issue: Issue, paths: Paths, published: Published, own: &BTreeSet<String>) -> Self {
+        let pushed: &[String] = match &paths {
+            Paths::Changed { paths, .. } => paths,
+            Paths::NoBranch
+            | Paths::NotPushed { .. }
+            | Paths::OtherRepository { .. }
+            | Paths::Unreadable { .. } => &[],
+        };
+        let published_paths: &[String] = match (&paths, &published) {
+            (Paths::OtherRepository { .. }, _)
+            | (_, Published::None | Published::Unreadable(_) | Published::Stale(_)) => &[],
+            (_, Published::Current(snapshot)) => &snapshot.paths,
+        };
+        let overlaps: BTreeSet<String> = pushed
+            .iter()
+            .chain(published_paths)
+            .filter(|path| own.contains(*path))
+            .cloned()
+            .collect();
+        Self {
+            issue,
+            plan: LatestPlan::NotRead,
+            paths,
+            published,
+            overlaps: overlaps.into_iter().collect(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -220,6 +269,7 @@ pub(crate) fn gather(
     issue: &Issue,
     base: &Base,
     plans: Plans,
+    now: Timestamp,
 ) -> Result<WorkInFlight, GatherError> {
     let repository = git.repository()?;
     let listed = beside(multica, issue, &repository)?;
@@ -265,23 +315,8 @@ pub(crate) fn gather(
                 Some(repository) => Paths::OtherRepository { repository },
                 None => Paths::of(git, branch, &pushed, base_branch),
             };
-            let overlaps = match &paths {
-                Paths::Changed { paths, .. } => paths
-                    .iter()
-                    .filter(|path| own.contains(*path))
-                    .cloned()
-                    .collect(),
-                Paths::NoBranch
-                | Paths::NotPushed { .. }
-                | Paths::OtherRepository { .. }
-                | Paths::Unreadable { .. } => Vec::new(),
-            };
-            InFlight {
-                issue: other,
-                plan: LatestPlan::NotRead,
-                paths,
-                overlaps,
-            }
+            let published = Published::of(&other, now);
+            InFlight::of(other, paths, published, &own)
         })
         .collect();
     gathered.sort_by(|left, right| {
@@ -482,6 +517,7 @@ impl InFlight {
                 error,
             } => writeln!(text, "  What its branch changed is not known: {error}"),
         };
+        describe_published(&self.published, text);
         if !self.overlaps.is_empty() {
             let overlaps: Vec<String> = self
                 .overlaps
@@ -494,6 +530,65 @@ impl InFlight {
                 overlaps.join(", ")
             );
         }
+    }
+}
+
+/// What an issue's checkout published, as a line under the issue.
+fn describe_published(published: &Published, text: &mut String) {
+    let snapshot = match published {
+        Published::None => return,
+        Published::Unreadable(error) => {
+            let _ = writeln!(text, "  Its snapshot could not be read: {error}");
+            return;
+        }
+        Published::Stale(snapshot) => {
+            let _ = writeln!(
+                text,
+                "  Its checkout's snapshot expired at {}, so what it holds now is not known.",
+                snapshot.valid_until
+            );
+            return;
+        }
+        Published::Current(snapshot) => snapshot,
+    };
+    let shown: Vec<String> = snapshot
+        .paths
+        .iter()
+        .take(PATHS_SHOWN)
+        .map(|path| format!("`{path}`"))
+        .collect();
+    let _ = write!(
+        text,
+        "  Its checkout published, until {}, {} changed paths",
+        snapshot.valid_until, snapshot.paths_total
+    );
+    if snapshot.paths.len() < snapshot.paths_total {
+        let _ = write!(
+            text,
+            ", of which the first {} fit in the snapshot",
+            snapshot.paths.len()
+        );
+    }
+    if !shown.is_empty() {
+        let _ = write!(
+            text,
+            ": {}{}",
+            shown.join(", "),
+            if snapshot.paths.len() > PATHS_SHOWN {
+                ", …"
+            } else {
+                ""
+            }
+        );
+    }
+    text.push('\n');
+    if !snapshot.scopes.is_empty() {
+        let scopes: Vec<String> = snapshot
+            .scopes
+            .iter()
+            .map(|(scope, since)| format!("`{scope}` since {since}"))
+            .collect();
+        let _ = writeln!(text, "  Its scopes: {}", scopes.join(", "));
     }
 }
 

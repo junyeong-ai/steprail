@@ -599,8 +599,14 @@ impl StepTools {
     fn project_work(&self) -> Result<String, StepError> {
         let linked = self.linked()?;
         let base = self.base(&linked.issue)?;
-        let gathered =
-            work_in_flight::gather(&self.multica, &self.git, &linked.issue, &base, Plans::Read)?;
+        let gathered = work_in_flight::gather(
+            &self.multica,
+            &self.git,
+            &linked.issue,
+            &base,
+            Plans::Read,
+            jiff::Timestamp::now(),
+        )?;
         let tied = work_in_flight::tied(&self.multica, &linked.issue, &gathered);
         let mut text = gathered.describe();
         text.push('\n');
@@ -989,6 +995,7 @@ impl StepTools {
             &linked.issue,
             &base,
             Plans::Skipped,
+            jiff::Timestamp::now(),
         );
         let report = StepReport {
             title,
@@ -1070,6 +1077,7 @@ impl StepTools {
                 &linked.issue,
                 base,
                 Plans::Skipped,
+                jiff::Timestamp::now(),
             )
         });
         let pictures_declared = base
@@ -1718,7 +1726,7 @@ fn tell_finished(
         let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
         let _ = write!(
             told,
-            "\nThis branch changed paths the branches of {} changed too; the step report lists them. Read list_work_in_flight if the plan should say how they meet.",
+            "\nThis branch changed paths that the work of {}, pushed or published, changed too; the step report lists them. Read list_work_in_flight if the plan should say how they meet.",
             keys.join(", ")
         );
     }
@@ -2459,7 +2467,9 @@ esac
             issue("issue-9", "APP-12", "in_progress", "none", Some("steprail/APP-12")),
             issue("issue-7", "APP-7", "in_progress", "low", Some("worktree-form")),
             issue("issue-10", "APP-10", "todo", "none", Some("steprail/APP-10")),
-            serde_json::json!({"id": "issue-11", "identifier": "APP-11", "title": "APP-11", "status": "todo", "priority": "none", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-form", "steprail.repository": "example.com/acme/other"}}),
+            serde_json::json!({"id": "issue-11", "identifier": "APP-11", "title": "APP-11", "status": "todo", "priority": "none", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-form", "steprail.repository": "example.com/acme/other",
+                "steprail.snapshot": serde_json::json!({"checkout": "c1", "published_at": "2026-12-04T10:00:00Z", "valid_until": "2999-01-01T00:00:00Z",
+                    "base": "a".repeat(40), "scopes": {}, "paths": ["form.txt"], "paths_total": 1}).to_string()}}),
         ], "has_more": false});
         fs::write(root.path().join("issues.json"), issues.to_string()).unwrap();
 
@@ -2488,15 +2498,18 @@ esac
                 .matches("This checkout changed the same paths")
                 .count(),
             1,
-            "a branch no issue records was read: {listed}"
+            "a branch no issue records, or another repository's snapshot, was compared: {listed}"
         );
 
         let told = tools.finish_step("Add the form", "", &[], None).unwrap();
-        assert!(told.contains("the branches of APP-7 changed too"), "{told}");
+        assert!(
+            told.contains("the work of APP-7, pushed or published, changed too"),
+            "{told}"
+        );
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
-            report.contains("> **확인할 것:** 진행 중인 다른 이슈 APP-7의 브랜치와 함께 바꾼 경로가 있습니다.\n")
-                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n무엇을 바꿨는지 알 수 없는 이슈가 있습니다.\n\n- 브랜치를 기록하지 않은 이슈 1개: APP-9\n- 브랜치를 push하지 않은 이슈 1개: APP-10\n"),
+            report.contains("> **확인할 것:** 함께 바꾼 경로가 있는 진행 중인 다른 이슈: APP-7.\n")
+                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n무엇을 바꿨는지 알 수 없는 이슈가 있습니다.\n\n- 브랜치를 기록하지 않은 이슈 1개: APP-9\n- 브랜치를 push하지도 게시하지도 않은 이슈 1개: APP-10\n"),
             "{report}"
         );
     }
@@ -2637,6 +2650,51 @@ esac
                 && listed.contains("This issue waits on:\n\n- WEB-3 \"Login page\": `todo`, priority none, assigned to nobody. In no project.\n")
                 && listed.ends_with("\nMultica shows no unfinished issue outside this issue's project waiting on it.\n"),
             "{listed}"
+        );
+    }
+
+    #[test]
+    fn the_work_in_flight_counts_what_other_checkouts_published_while_it_holds() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let publishing = |id: &str, key: &str, valid_until: &str| {
+            let snapshot = serde_json::json!({
+                "checkout": "c1", "published_at": "2026-12-04T10:00:00Z", "valid_until": valid_until,
+                "base": "a".repeat(40), "scopes": {"api:orders": "2026-12-04T09:00:00Z"},
+                "paths": ["form.txt", "x.txt"], "paths_total": 2,
+            });
+            serde_json::json!({"id": id, "identifier": key, "title": key, "status": "in_progress", "priority": "none", "project_id": "project-3",
+                "metadata": {"steprail.branch": format!("steprail/{key}"), "steprail.snapshot": snapshot.to_string()}})
+        };
+        fs::write(
+            root.path().join("issues.json"),
+            serde_json::json!({"issues": [
+                publishing("issue-20", "APP-20", "2999-01-01T00:00:00Z"),
+                publishing("issue-21", "APP-21", "2000-01-01T00:00:00Z"),
+                serde_json::json!({"id": "issue-22", "identifier": "APP-22", "title": "APP-22", "status": "todo", "priority": "none", "project_id": "project-3",
+                    "metadata": {"steprail.branch": "steprail/APP-22", "steprail.snapshot": "{}"}}),
+            ], "has_more": false})
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(work.join("form.txt"), "my form").unwrap();
+
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(
+            listed.contains("Its checkout published, until 2999-01-01T00:00:00Z, 2 changed paths: `form.txt`, `x.txt`\n  Its scopes: `api:orders` since 2026-12-04T09:00:00Z\n  This checkout changed the same paths: `form.txt`")
+                && listed.contains("Its checkout's snapshot expired at 2000-01-01T00:00:00Z, so what it holds now is not known.")
+                && listed.matches("This checkout changed the same paths").count() == 1,
+            "{listed}"
+        );
+
+        tools.finish_step("Add the form", "", &[], None).unwrap();
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            report.contains("함께 바꾼 경로가 있는 진행 중인 다른 이슈: APP-20.")
+                && report.contains("- 게시가 만료되고 브랜치를 push하지 않은 이슈 1개: APP-21\n")
+                && report.contains("- 브랜치나 스냅숏을 읽지 못한 이슈 1개: APP-22\n")
+                && !report.contains("push하지도 게시하지도"),
+            "{report}"
         );
     }
 

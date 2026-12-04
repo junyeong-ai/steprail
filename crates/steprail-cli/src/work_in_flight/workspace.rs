@@ -18,6 +18,7 @@ use super::SHOWN;
 use crate::approval::{self, Approved, Unapproved};
 use crate::plan_revision::{self, NamedRelation};
 use crate::pull_request::{self, Review};
+use crate::snapshot::Published;
 
 /// How many issues, the most recently active first, a gathering reads the timeline and runs of.
 /// Each costs one or two calls of the `multica` CLI.
@@ -446,6 +447,7 @@ impl WorkspaceWork {
                 let _ = write!(text, "- ");
                 tracked.describe(&mut text);
                 text.push('\n');
+                super::describe_published(&Published::of(&tracked.issue, self.at), &mut text);
             }
             if group.issues.len() > SHOWN {
                 let _ = writeln!(text, "- and {} more", group.issues.len() - SHOWN);

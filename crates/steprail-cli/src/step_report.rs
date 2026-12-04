@@ -251,7 +251,7 @@ impl StepReport<'_> {
         {
             let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
             items.push(format!(
-                "진행 중인 다른 이슈 {}의 브랜치와 함께 바꾼 경로가 있습니다.",
+                "함께 바꾼 경로가 있는 진행 중인 다른 이슈: {}.",
                 keys.join(", ")
             ));
         }
@@ -293,7 +293,10 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
     };
     f.write_str("\n#### 겹침\n\n")?;
     if overlapping.is_empty() {
-        writeln!(f, "push된 다른 이슈의 브랜치와 함께 바꾼 경로가 없습니다.")?;
+        writeln!(
+            f,
+            "push했거나 게시한 다른 이슈의 일과 함께 바꾼 경로가 없습니다."
+        )?;
     }
     for (key, paths) in overlapping {
         write!(
@@ -311,8 +314,15 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
     f.write_str("\n무엇을 바꿨는지 알 수 없는 이슈가 있습니다.\n\n")?;
     for (why, keys) in [
         ("브랜치를 기록하지 않은 이슈", &unknown.no_branch),
-        ("브랜치를 push하지 않은 이슈", &unknown.not_pushed),
-        ("브랜치를 읽지 못한 이슈", &unknown.unreadable),
+        (
+            "브랜치를 push하지도 게시하지도 않은 이슈",
+            &unknown.not_pushed,
+        ),
+        (
+            "게시가 만료되고 브랜치를 push하지 않은 이슈",
+            &unknown.expired,
+        ),
+        ("브랜치나 스냅숏을 읽지 못한 이슈", &unknown.unreadable),
     ] {
         if keys.is_empty() {
             continue;

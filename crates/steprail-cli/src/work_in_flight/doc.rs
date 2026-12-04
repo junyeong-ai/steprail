@@ -19,7 +19,11 @@ use super::workspace::{
 };
 use crate::approval::Unapproved;
 use crate::pull_request::Review;
+use crate::snapshot::Published;
 use crate::{marker, sha256};
+
+/// How many of an issue's scopes its row names.
+const PUBLISHED_SCOPES: usize = 3;
 
 /// The title of a doc this writes.
 const TITLE: &str = "진행 중인 작업";
@@ -255,6 +259,7 @@ fn by_project(body: &mut String, work: &WorkspaceWork, time: &impl Fn(Timestamp)
                 "플랜",
                 "마지막 실행",
                 "리뷰",
+                "게시",
             ],
             &group.issues,
             |tracked| {
@@ -269,6 +274,7 @@ fn by_project(body: &mut String, work: &WorkspaceWork, time: &impl Fn(Timestamp)
                     plan_cell(tracked),
                     runs_cell(tracked, time),
                     review_cell(tracked),
+                    published_cell(tracked, work.at),
                 ]
             },
         );
@@ -394,6 +400,33 @@ fn plan_cell(tracked: &Tracked) -> String {
                 text
             }
         },
+    }
+}
+
+/// What the issue's checkout published at `at`: its scopes while the snapshot holds, or that it
+/// expired. When it holds until is left out, since a doc rewritten at each renewal would pile up
+/// revisions.
+fn published_cell(tracked: &Tracked, at: Timestamp) -> String {
+    let snapshot = match Published::of(&tracked.issue, at) {
+        Published::None => return String::new(),
+        Published::Unreadable(_) => return "읽을 수 없음".to_owned(),
+        Published::Stale(_) => return "만료".to_owned(),
+        Published::Current(snapshot) => snapshot,
+    };
+    if snapshot.scopes.is_empty() {
+        return "게시 중".to_owned();
+    }
+    let scopes: Vec<String> = snapshot
+        .scopes
+        .keys()
+        .take(PUBLISHED_SCOPES)
+        .map(|scope| format!("`{}`", cell(&scope.to_string())))
+        .collect();
+    let more = snapshot.scopes.len().saturating_sub(PUBLISHED_SCOPES);
+    if more > 0 {
+        format!("게시 중: {} 외 {more}", scopes.join(", "))
+    } else {
+        format!("게시 중: {}", scopes.join(", "))
     }
 }
 
@@ -584,6 +617,52 @@ mod tests {
                 && shown.contains("- 이슈 1건은 플랜이나 실행을 읽지 못했습니다.")
                 && shown.contains("| 읽을 수 없음 |"),
             "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_doc_names_the_first_scopes_a_holding_snapshot_published_and_says_when_one_expired() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let multica = fake_multica(root);
+        let snapshot = |valid_until: &str, scopes: &[&str]| {
+            let scopes: serde_json::Map<String, serde_json::Value> = scopes
+                .iter()
+                .map(|scope| ((*scope).to_owned(), json!("2026-12-03T09:00:00Z")))
+                .collect();
+            json!({"steprail.snapshot": json!({
+                "checkout": "c1", "published_at": "2026-12-03T10:00:00Z", "valid_until": valid_until,
+                "base": "a".repeat(40), "scopes": scopes, "paths": ["src/orders.rs"], "paths_total": 1,
+            }).to_string()})
+        };
+        let mut holding = issue(1, Some("p-app"), "todo", 5);
+        holding["metadata"] = snapshot(
+            "2999-01-01T00:00:00Z",
+            &["api:a", "api:b", "api:c", "api:d"],
+        );
+        let mut expired = issue(2, Some("p-app"), "todo", 4);
+        expired["metadata"] = snapshot("2026-01-01T00:00:00Z", &["api:a"]);
+        write_json(
+            root,
+            "issues.json",
+            &json!({"issues": [holding, expired, issue(3, Some("p-app"), "todo", 3)], "has_more": false}),
+        );
+
+        let work = workspace::gather(&multica, app(&multica)).unwrap();
+        let viewer = multica.signed_in_user().unwrap();
+        let shown = render(&work, &viewer, &TimeZone::UTC);
+        let described = work.describe();
+
+        assert!(
+            shown.contains("| 게시 중: `api:a`, `api:b`, `api:c` 외 1 |\n| [APP-2]")
+                && shown.contains("| 만료 |\n| [APP-3]")
+                && shown.contains("|  |  |\n"),
+            "{shown}"
+        );
+        assert!(
+            described.contains("Its checkout published, until 2999-01-01T00:00:00Z, 1 changed paths: `src/orders.rs`")
+                && described.contains("Its checkout's snapshot expired at 2026-01-01T00:00:00Z"),
+            "{described}"
         );
     }
 
