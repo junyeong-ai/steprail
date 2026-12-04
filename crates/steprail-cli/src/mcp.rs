@@ -36,7 +36,12 @@ pass it commits every change, pushes the branch and posts a step report on the i
 5. Do not commit, push or open a pull request yourself. A commit made outside finish_step carries no \
 trailers, and the next step report lists it as made outside the step tools.
 6. The formats of `steprail.toml` and of the picture manifest a pictures command writes are this \
-server's resources: read them before writing either.";
+server's resources: read them before writing either.
+7. In a local session, read what Multica holds for the person beyond this issue with the `multica` \
+CLI, which is signed in as them: `multica issue list --assignee-id` with the id `multica user \
+profile get` gives for the issues assigned to them, `multica inbox list` for their notifications, \
+mentions included; `--help` gives the other filters. Mark notifications read or archive them only \
+when the person asks: that changes the inbox the app shows them.";
 
 /// Where the step tools serve the public contracts' schemas, one resource per schema file.
 const CONTRACTS: &str = "steprail://contracts/";

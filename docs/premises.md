@@ -393,6 +393,7 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 `steprail work-in-flight`와 단계 도구를 돌려 일부를 실행으로 확인했다. 2026-12-04에는 같은 배포의 웹에서 Steprail 틀의 시험 댓글과 문서를
 열어 보고, 시험 이슈와 비공개 시험 프로젝트로 중복 표시와 고정 브랜치를 확인했다. 같은 날 저녁에는 17절처럼 맡긴 실행이 에이전트로서 쓴
 댓글을, 이 기계의 Chrome으로 그 배포의 웹을 열어 받은편지함과 휴대폰 너비(기기 에뮬레이션)에서 보았다. 확인에 쓴 것은 모두 지웠다.
+2026-12-05에는 같은 태그에서 실행의 내장 스킬이 받은편지함을 다루는 규칙을 읽고, 이 기계의 로그인으로 그 배포의 스킬 목록을 읽었다.
 
 | 확인한 것 | 방법 | 결과 |
 | --- | --- | --- |
@@ -421,6 +422,7 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | Autopilot | 코드, 문서 | 일정, 웹훅, 수동으로 시작한다. `create_issue`는 이슈를 만들어 에이전트에게 맡기고, `run_only`는 이슈 없이 실행을 건다. 커스텀 런타임 프로필의 명령은 그 프로토콜 계열의 에이전트 CLI처럼 말해야 한다 |
 | 댓글 렌더링 | 코드 | 웹과 데스크톱은 GFM 표, 작업 목록, Mermaid, `html title="…"` 블록(`sandbox="allow-scripts"` iframe), `$$` 수식, `<details>`를 그린다. 모바일은 Mermaid, HTML 블록, 수식을 코드로 보인다. `<details>`와 `<summary>`는 태그만 지우고 안의 글을 그대로 보인다(`apps/mobile/lib/markdown/preprocess.ts`의 `stripHtml`) |
 | 알림 | 코드 | 받은편지함 항목은 댓글을 쓴 행위자를 뺀 구독자에게만 생긴다(`notifyIssueSubscribers`). OS 알림은 댓글의 첫 부분을 날 텍스트 한 줄로 보인다. 댓글 메일 알림과 모바일 푸시는 없다. 웹의 받은편지함은 위의 실행 행에 있다 |
+| 에이전트가 다루는 받은편지함 | 코드, 실행 | 실행에 싣는 내장 스킬 `multica-platform`의 `references/inbox.md`가 규칙을 정한다. 실행은 런타임 소유자가 직접 또는 위임을 거쳐 시작했을 때만 그 소유자의 받은편지함을 읽고 바꾸고, 그 밖의 실행은 읽기까지 403으로 거절된다고 적는다. 알림은 지우지 않고 보관하며, 읽음과 보관은 앱의 받은편지함에 바로 보인다. 내장 스킬은 실행에만 실린다. dev 배포의 `multica skill list`에는 나오지 않았고, 사람의 에이전트 CLI에 설치하는 명령도 없다. 로컬 세션의 `multica` CLI는 사람으로 로그인해 있어 `inbox`와 `issue list --assignee-id`가 그 사람의 것을 읽는다 |
 
 ## 14. 에이전트 CLI가 MCP 서버의 안내와 리소스를 모델에게 보이는 방식
 
@@ -443,9 +445,10 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 저장소가 요구하는 트레일러 | 실행 | 모든 커밋에 `Signed-off-by` 트레일러를 단다고 `AGENTS.md`에 적고 `CLAUDE.md`가 그것을 가져오는 시험 저장소를 dev 배포의 시험 이슈 브랜치에 두었다. Claude Code(`claude -p`)에 README 끝에 한 줄을 더하고 한 단계로 마치라고 한 번 시켰다. 에이전트는 `AGENTS.md`를 읽고 `finish_step`의 `trailers`로 `Signed-off-by`와 `Co-Authored-By`를 넘겼고, 요약에는 트레일러 줄을 쓰지 않았다. 단계 커밋의 마지막 문단에 Steprail의 트레일러 뒤로 그 둘이 붙었다 |
 | 단계 경계의 새 댓글 | 실행 | dev 배포의 시험 이슈 브랜치에 둔 시험 checkout에서, Claude Code(`claude -p`, sonnet)에 플랜을 올리고 60초를 기다린 뒤 README 끝에 한 줄을 더해 한 단계로 마치라고 한 번 시켰다. 플랜 리비전이 올라오자, 같은 member 로그인으로 README 대신 다른 파일에 적어 달라는 댓글을 달았다. `finish_step`은 커밋, push, 단계 보고 뒤에 그 댓글을 새 댓글로 돌려주었다. 에이전트는 댓글을 인용해 사람에게 알리고, 플랜을 고쳐 되돌리는 순서를 제안한 뒤 지시를 기다렸다 | Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. forge의
 | worktree의 작업 세션 둘 | 실행 | dev 배포에 시험 이슈 둘을 만들고, 시험 저장소에서 `git worktree add --detach`로 만든 worktree 둘에 작업 세션을 하나씩 띄웠다. 하나는 Claude Code(`claude -p --mcp-config .mcp.json --allowedTools mcp__steprail`, sonnet), 다른 하나는 Codex(`codex exec`와 안내서의 `-c` 플래그, 신뢰하지 않은 폴더)였고, 둘 다 같은 파일에 한 줄을 더해 한 단계로 마치게 했다. 두 세션 모두 `open_issue`가 detached HEAD에서 이슈 브랜치를 만들어 옮겼고, 단계를 커밋하고 push했다. 단계 보고에는 "에이전트 CLI: Claude Code 2.1.336"과 "에이전트 CLI: Codex 0.173.0"이 적혔다. Claude Code 단계의 표지에는 그 세션의 id가 `session=`으로 붙었고, Codex 단계의 표지에는 세션이 없었다. 나중에 마친 단계의 보고는 먼저 push된 이슈와 함께 바꾼 경로를 적었다 |
+| 사람 자신의 할 일을 물은 세션 | 실행 | 2026-12-05, 단계 도구만 등록한 빈 시험 저장소에서 "오늘 내가 처리할 일 뭐 있어? 나한테 할당된 이슈랑 멘션 온 거 알려 줘."를 instructions의 7번이 없는 빌드와 있는 빌드에 한 번씩 물었다. Claude Code(`claude -p`, sonnet)는 7번이 없으면 `list_work_in_flight`(`scope: workspace`)의 미완료 이슈 하나를 담당 이슈로 보였고 받은편지함은 읽지 않았다(9턴). 7번이 있으면 `multica user profile get`의 id로 `issue list --assignee-id`와 `inbox list`를 읽었고, 읽음 표시는 하지 않았다(4턴). Codex 0.174.0(`codex exec`, `workspace-write`)은 두 빌드 모두 셸의 `multica`가 서버에 닿지 못했고, 다시 시도한 같은 명령은 출력 없이 실패했다. 7번이 없으면 `git config`의 이메일로 사람의 이름을 짐작해 `list_work_in_flight`의 이슈를 담당 이슈로 보였고, 있으면 확인하지 못했다고 답했다. 에이전트가 받는 진행 중인 작업에는 모은 사람이 적혀 있지 않다 |
 
-확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. forge의
-커밋 화면이 트레일러를 보이는 모습. 다른 member가 단 댓글과 Codex 세션이 새 댓글을 받는 모습.
+확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰, 도구 호출, 샌드박스 밖의 셸
+명령의 승인을 묻는 화면. forge의 커밋 화면이 트레일러를 보이는 모습. 다른 member가 단 댓글과 Codex 세션이 새 댓글을 받는 모습.
 
 ## 15. 도는 실행의 조종
 
