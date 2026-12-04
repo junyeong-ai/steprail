@@ -231,18 +231,25 @@ impl Git {
     /// Stages every change and commits it with `message` and then `trailers` as the message's last
     /// paragraph, through the repository's hooks. The trailers are written into the message rather
     /// than through `--trailer`, so the repository's `trailer.*` settings cannot drop or merge
-    /// them, and lines at the end of `message` that look like trailers stay in the body.
+    /// them, and lines at the end of `message` that look like trailers stay in the body. When the
+    /// commit is refused, the index is put back as it was, so what a person staged stays staged and
+    /// nothing else is.
     pub(crate) fn commit_all(
         &self,
         message: &str,
         trailers: &[String],
     ) -> Result<CommitSha, GitError> {
+        let staged = text(&["write-tree"], self.success(&["write-tree"])?)?
+            .trim()
+            .to_owned();
         self.success(&["add", "--all"])?;
         let message = format!("{}\n\n{}\n", message.trim_end(), trailers.join("\n"));
         let args = ["commit", "--file=-"];
         let output = self.call(&args, Some(&message))?;
         if !output.status.success() {
-            return Err(failed(&args, &output));
+            let refused = failed(&args, &output);
+            self.success(&["read-tree", &staged])?;
+            return Err(refused);
         }
         self.head()
     }
@@ -681,6 +688,47 @@ mod tests {
             repository.changed_since(&start).unwrap(),
             ["new.txt".to_owned(), "old.txt".to_owned()]
         );
+    }
+
+    #[test]
+    fn a_refused_commit_leaves_the_index_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "--quiet", "--initial-branch=main"]);
+        git(root.path(), &["config", "user.name", "Someone"]);
+        git(
+            root.path(),
+            &["config", "user.email", "someone@example.com"],
+        );
+        std::fs::write(root.path().join("a.txt"), "one\n").unwrap();
+        git(root.path(), &["add", "a.txt"]);
+        git(root.path(), &["commit", "--quiet", "--message", "start"]);
+        std::fs::write(root.path().join("a.txt"), "two\n").unwrap();
+        git(root.path(), &["add", "a.txt"]);
+        std::fs::write(root.path().join("a.txt"), "three\n").unwrap();
+        std::fs::write(root.path().join("b.txt"), "scratch\n").unwrap();
+        let hook = root.path().join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho refused >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+
+        let repository = Git::discover(root.path()).unwrap();
+        assert!(matches!(
+            repository.commit_all("Add b", &[]),
+            Err(GitError::Failed { output, .. }) if output.contains("refused")
+        ));
+        let staged = |args: &[&str]| {
+            String::from_utf8(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(root.path())
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .unwrap()
+        };
+        assert_eq!(staged(&["diff", "--cached", "--name-only"]), "a.txt\n");
+        assert_eq!(staged(&["show", ":a.txt"]), "two\n");
     }
 
     #[test]
