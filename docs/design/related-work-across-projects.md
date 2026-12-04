@@ -1,6 +1,6 @@
 # 저장소를 넘는 관계와 중복
 
-상태: 설계, 2026-12-03. 11번 마일스톤이다. 근거는
+상태: 구현, 2026-12-04. 11번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)이고,
 기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
 
@@ -58,9 +58,8 @@
 - 중복이라고 적힌 이슈가 사람에게 닫히거나 계속 진행하기로 정해지기까지 걸린 시간.
 - 다른 프로젝트의 이슈를 기대는 이슈로 적은 플랜 리비전의 비율, 도입 전과 후.
 
-## 확인할 것
+## 확인한 것
 
-- 실행 토큰으로 읽은 이슈 상세에도 `blocking`이 오는지. member로 읽은 상세에는 왔고([premises.md](../premises.md)의 13절), 코드
-  (`GetIssue`)는 읽는 쪽이 누구인지 가리지 않는다.
-
-원본 이슈 화면이 중복 표시로 닫힌 이슈를 보이는 것은 dev 배포의 웹에서 확인했다([premises.md](../premises.md)의 13절).
+원본 이슈 화면이 중복 표시로 닫힌 이슈를 보이는 것은 dev 배포의 웹에서 확인했다([premises.md](../premises.md)의 13절). 다른 비공개
+프로젝트의 이슈가 기다리는 이슈의 실행에서, 실행 토큰으로 읽은 이슈 상세에 그 이슈가 `blocking`으로 왔고 `list_work_in_flight`가 그 이슈를
+보였다(17절).

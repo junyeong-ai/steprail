@@ -68,4 +68,4 @@ Multica가 도는 실행에 댓글을 넣는 방식은 [premises.md](../premises
 
 dev 배포의 시험 이슈에서 Claude Code 로컬 세션이 플랜을 올린 뒤 달린 댓글을, 다음 `finish_step`이 커밋과 단계 보고 뒤에 돌려주었다.
 에이전트는 그 댓글을 사람에게 알리고 지시를 기다렸다([premises.md](../premises.md)의 14절). 댓글은 세션과 같은 member가 달았고, Codex 세션은
-보지 않았다. 실행의 조종은 Multica와 래퍼의 코드로 읽었을 뿐 실행으로는 확인하지 않았다(15절).
+보지 않았다. 래퍼 `steprail-claude`를 거쳐 도는 턴의 조종은 dev 배포의 실행으로 확인했다(17절).

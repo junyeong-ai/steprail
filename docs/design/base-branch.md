@@ -1,6 +1,6 @@
 # 기준 브랜치
 
-상태: 설계, 2026-12-03. 12번 마일스톤이다. 근거는
+상태: 구현, 2026-12-04. 12번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
 2026-12-03 Context이고, 지금의 기준 브랜치는 [pull-requests.md](pull-requests.md)의 "기준 브랜치"가 정했다.
 
@@ -74,9 +74,8 @@
 - 기본 브랜치가 아닌 브랜치를 고정한 프로젝트에서 시작해 풀 리퀘스트까지 간 실행의 수. 지금은 모두 거절되어 0이다.
 - 그런 프로젝트의 풀 리퀘스트 가운데 대상 브랜치를 사람이 고친 수.
 
-## 확인할 것
-
-- 기본 브랜치가 아닌 브랜치를 고정한 프로젝트에서 실행이 그 브랜치에서 이슈 브랜치를 만들고, 풀 리퀘스트가 그 브랜치로 열리는지.
+## 확인한 것
 
 로컬 세션의 단계 도구가 프로젝트의 저장소 자원에서 고정한 브랜치를 읽고, checkout에 없던 그 브랜치를 가져오는 것은 dev 배포에서
-확인했다([premises.md](../premises.md)의 13절).
+확인했다([premises.md](../premises.md)의 13절). `develop`을 고정한 프로젝트에서 실행이 `develop`의 커밋에서 이슈 브랜치를 만들었고, 풀
+리퀘스트 명령이 기준 브랜치로 `develop`을 받았다(17절).
