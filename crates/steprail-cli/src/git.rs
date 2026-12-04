@@ -249,19 +249,29 @@ impl Git {
     /// It is read through a copy of the index, so the checkout's own index stays as it is, and only
     /// files that changed since git last looked at them are read again.
     pub(crate) fn tree_of_changes(&self) -> Result<String, GitError> {
-        let copy = tempfile::tempdir().map_err(GitError::Spawn)?;
-        let index = copy.path().join("index");
-        let own = self.git_dir()?.join("index");
-        if own.exists() {
-            std::fs::copy(&own, &index).map_err(GitError::Spawn)?;
-        } else {
-            self.success_in(&index, &["read-tree", "HEAD"])?;
-        }
-        self.success_in(&index, &["add", "--all"])?;
+        let index = self.index_copy()?;
+        self.success_in(index.path(), &["add", "--all"])?;
         let args = ["write-tree"];
-        Ok(text(&args, self.success_in(&index, &args)?)?
+        Ok(text(&args, self.success_in(index.path(), &args)?)?
             .trim()
             .to_owned())
+    }
+
+    /// A copy of this checkout's index, or of HEAD's tree when the checkout has none yet, which
+    /// git can refresh or change without taking the checkout's index lock.
+    fn index_copy(&self) -> Result<IndexCopy, GitError> {
+        let dir = tempfile::tempdir().map_err(GitError::Spawn)?;
+        let copy = IndexCopy {
+            path: dir.path().join("index"),
+            _dir: dir,
+        };
+        let own = self.git_dir()?.join("index");
+        if own.exists() {
+            std::fs::copy(&own, copy.path()).map_err(GitError::Spawn)?;
+        } else {
+            self.success_in(copy.path(), &["read-tree", "HEAD"])?;
+        }
+        Ok(copy)
     }
 
     /// Whether the working tree differs from HEAD, untracked files included.
@@ -638,27 +648,32 @@ impl Git {
         base_branch: &str,
     ) -> Result<Vec<String>, GitError> {
         let range = format!("{}...{}", remote_ref(base_branch), remote_ref(branch));
-        self.paths(&["diff", "--name-only", "--no-renames", "-z", &range])
+        Ok(listed_paths(&self.success(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            &range,
+        ])?))
     }
 
     /// The paths this checkout changed since `base`: in commits, in uncommitted changes, and in
-    /// files git does not track yet. A renamed file counts at both of its paths.
+    /// files git does not track yet. A renamed file counts at both of its paths. It is read through
+    /// a copy of the index: comparing the files with `base` refreshes what the index knows of them,
+    /// which in the checkout's own index would take its lock and fail a commit made there meanwhile.
     pub(crate) fn changed_since(&self, base: &CommitSha) -> Result<Vec<String>, GitError> {
-        let mut paths = self.paths(&["diff", "--name-only", "--no-renames", "-z", &base.0])?;
-        paths.extend(self.paths(&["ls-files", "--others", "--exclude-standard", "-z"])?);
+        let index = self.index_copy()?;
+        let mut paths = listed_paths(&self.success_in(
+            index.path(),
+            &["diff", "--name-only", "--no-renames", "-z", &base.0],
+        )?);
+        paths.extend(listed_paths(&self.success_in(
+            index.path(),
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+        )?));
         paths.sort_unstable();
         paths.dedup();
         Ok(paths)
-    }
-
-    fn paths(&self, args: &[&str]) -> Result<Vec<String>, GitError> {
-        let output = self.success(args)?;
-        Ok(output
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty())
-            .map(|path| String::from_utf8_lossy(path).into_owned())
-            .collect())
     }
 
     fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, GitError> {
@@ -695,6 +710,28 @@ impl Git {
     }
 }
 
+/// A copy of a checkout's index in a folder of its own, removed when dropped.
+struct IndexCopy {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl IndexCopy {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// The paths a command printed, each ended by NUL.
+fn listed_paths(output: &Output) -> Vec<String> {
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect()
+}
+
 /// Where a fetch of the remote's `branch` is kept.
 fn remote_ref(branch: &str) -> String {
     format!("refs/remotes/{REMOTE}/{branch}")
@@ -708,7 +745,9 @@ fn call(dir: &Path, args: &[&str], input: Option<&str>) -> Result<Output, GitErr
 /// Runs `git` in `dir`, stopping it and everything it started once it runs past `limit`. Its
 /// stdin is `input` or nothing, and its output is captured: the step tools speak MCP on their own
 /// stdin and stdout. It uses `index` in place of the checkout's index when given. It never prompts
-/// for credentials, which would wait on a terminal nobody watches.
+/// for credentials, which would wait on a terminal nobody watches, and takes no optional lock, such
+/// as the index lock `git status` takes to refresh the index, which would fail a commit made in the
+/// checkout at that moment; a command whose own work needs a lock still takes it.
 fn call_within(
     dir: &Path,
     args: &[&str],
@@ -720,7 +759,8 @@ fn call_within(
     command
         .args(args)
         .current_dir(dir)
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
@@ -1011,6 +1051,40 @@ mod tests {
             .unwrap();
         assert_ne!(committed, before);
         assert_eq!(repository.head().unwrap(), committed);
+    }
+
+    #[test]
+    fn reading_a_checkout_leaves_its_index_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "--quiet", "--initial-branch=main"]);
+        git(root.path(), &["config", "user.name", "Someone"]);
+        git(
+            root.path(),
+            &["config", "user.email", "someone@example.com"],
+        );
+        std::fs::write(root.path().join("a.txt"), "one\n").unwrap();
+        std::fs::write(root.path().join("b.txt"), "one\n").unwrap();
+        git(root.path(), &["add", "a.txt", "b.txt"]);
+        git(root.path(), &["commit", "--quiet", "--message", "start"]);
+        std::fs::write(root.path().join("b.txt"), "two\n").unwrap();
+        std::fs::write(root.path().join("c.txt"), "new\n").unwrap();
+        // a.txt holds what was committed but no longer looks as the index saw it, which a read
+        // that refreshes the index writes there.
+        std::fs::File::options()
+            .write(true)
+            .open(root.path().join("a.txt"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_hours(24))
+            .unwrap();
+        let index = root.path().join(".git/index");
+        let before = std::fs::read(&index).unwrap();
+        let repository = Git::discover(root.path()).unwrap();
+        let base = repository.head().unwrap();
+
+        assert_eq!(repository.changed_since(&base).unwrap(), ["b.txt", "c.txt"]);
+        assert_eq!(std::fs::read(&index).unwrap(), before, "changed_since");
+        assert!(repository.has_changes().unwrap());
+        assert_eq!(std::fs::read(&index).unwrap(), before, "has_changes");
     }
 
     fn git_output(dir: &Path, args: &[&str]) -> String {
