@@ -1,7 +1,7 @@
 # Steprail
 
 Steprail makes the changes coding agents leave in a repository trustworthy. People work in Claude Code
-sessions at the root of their own checkout, where the repository's harness applies, and the team follows the
+or Codex sessions at the root of their own checkout, where the repository's harness applies, and the team follows the
 work on a Multica issue. Steprail adds two parts: step tools, an MCP server the agent calls to link its
 session to an issue and to check, commit, push and report each step there in a comment; and a wrapper that
 runs work handed to Multica without a person, starting the agent CLI in a sandbox at the checkout's root. The

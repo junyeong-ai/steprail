@@ -1,6 +1,6 @@
 ---
 id: steprail-decision-people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares
-title: People work in local Claude Code sessions with the repository's harness, and the Multica issue is what the team shares
+title: People work in local Claude Code or Codex sessions with the repository's harness, and the Multica issue is what the team shares
 status: accepted
 created: 2026-11-29
 ---
@@ -52,9 +52,34 @@ Claude Code에는 저장소의 스킬과 훅이 실리지 않았다. 지침과 �
 - 보인 답: "로컬 중심 + 이슈 연동 (권장)", "Multica 중심 유지", "로컬만"
 - 고른 답: "로컬 중심 + 이슈 연동 (권장)"
 
+처음에는 로컬 세션을 Claude Code로만 두었다. 2026-12-04에 메인테이너가 Codex를 더했다. Steprail을 일반 저장소와 두 에이전트 CLI에서
+어떻게 쓰는지 물은 메인테이너는 이렇게 이었다.
+
+> 우리 바이너리 설치 말고도 스킬화도 필요하지 않아?
+
+세션은 흐름이 이미 단계 도구의 instructions로 두 CLI에 실린다고 답했다. 그리고 비어 있는 자리로 저장소 도입과 Codex 로컬 세션을
+보였다. 물은 질문과 메인테이너가 고른 답은 다음과 같다.
+
+- 질문: "Steprail의 작업 흐름은 이미 바이너리의 MCP instructions로 Claude Code와 Codex에 실린다. 따라서 스킬은 만들지 않고, 비어 있는
+  자리를 메우는 일을 계획에 올리려 한다. 무엇을 다음 마일스톤으로 올릴까?"
+- 보인 답: "저장소 계약 검사 명령 (권장)", "Codex 로컬 세션 지원", "둘 다 보류"
+- 고른 답: "저장소 계약 검사 명령 (권장), Codex 로컬 세션 지원"
+
+메인테이너가 실제 사용자 시나리오로 다시 검토하라고 하자, 세션은 제안을 고쳐 다시 물었다.
+
+- 질문: "다시 검토한 제안이다. 14번에서는 단계 도구가 바뀐 steprail.toml을 단계 커밋과 PR 전에 파싱해 보고, 계약 형식을 MCP 리소스로
+  준다. 도입도 Steprail 이슈 하나로 한다. 15번에서는 Codex 로컬 세션을 다루되, 저장소 단위 등록이 되는지부터 확인한다. 스킬, 플러그인,
+  CLI 검사 명령은 만들지 않는다. 이 방향으로 갈까?"
+- 보인 답: "고친 제안대로 14 → 15 (권장)", "14번만, Codex는 보류", "처음 제안대로 CLI 검사 명령"
+- 고른 답: "고친 제안대로 14 → 15 (권장)"
+
+세션은 Codex가 루트에서 저장소의 `AGENTS.md`를 싣고, 사람이 신뢰한 저장소의 `.codex/config.toml`에 둔 단계 도구를 그 저장소에만 붙이는
+것을 실행으로 확인했다([premises.md](../premises.md)의 5절과 14절). 어떻게 들이는지는
+[codex-local-sessions.md](../design/codex-local-sessions.md)가 정한다.
+
 ## Decision
 
-1. **사람이 일하는 자리는 자기 checkout의 루트에서 연 Claude Code 세션이다.** 요구사항과 플랜을 다듬는 일도, 대화하며 하는 구현도 여기서
+1. **사람이 일하는 자리는 자기 checkout의 루트에서 연 Claude Code나 Codex의 세션이다.** 요구사항과 플랜을 다듬는 일도, 대화하며 하는 구현도 여기서
    한다. 저장소의 지침, 규칙, 스킬, 훅이 그대로 적용된다.
 2. **Multica 이슈는 팀이 함께 보는 기록이다.** 단계 도구가 로컬 세션을 이슈 하나에 잇는다. 세션 안에서 이슈를 새로 만들 수도 있고, 남이 쓴
    이슈를 이어받을 수도 있다. 단계 도구는 그 이슈에 플랜 리비전, 단계 보고, PR을 남긴다. 다른 사람은 Multica에서 지켜보고, status를 바꿔
@@ -72,7 +97,7 @@ Claude Code에는 저장소의 스킬과 훅이 실리지 않았다. 지침과 �
   실시간으로 흐른다.
 - 로컬 세션에서 이슈에 남는 글은 에이전트가 아니라 그 사람의 이름으로 남는다.
 - 다른 사람의 승인이 필요한 일은, 그 승인을 다른 member가 status로 해야 한다. 혼자 하는 일에 승인 규칙이 없으면 문제가 없다.
-- 기획자도 일을 다듬으려면 checkout과 Claude Code를 갖춘다. 그러지 않은 사람은 Multica에서 이슈를 쓰고, 다른 사람이 로컬 세션으로
+- 기획자도 일을 다듬으려면 checkout과 Claude Code나 Codex를 갖춘다. 그러지 않은 사람은 Multica에서 이슈를 쓰고, 다른 사람이 로컬 세션으로
   이어받는다.
 - 로컬 세션에 샌드박스를 걸지는 단계 도구를 설계할 때 정한다.
 

@@ -16,8 +16,8 @@ use crate::step_tools::{InFlightScope, Relating, StepError, StepTools};
 
 /// What the agent CLI reads first: the order the step tools expect.
 const INSTRUCTIONS: &str = "\
-Steprail's step tools link this session to a Multica issue, where the team follows the work, and \
-record each step of the work there.
+Steprail's step tools record this session's work on a Multica issue: link the session to its issue \
+before you change files, and end each step with finish_step instead of committing yourself.
 1. Link the session to an issue before you change files: open_issue with the issue's key, or \
 create_issue once the requirements are clear. A session on a branch `steprail/<issue key>`, or in a \
 Multica run, is already linked; open_issue without a key reads its issue.

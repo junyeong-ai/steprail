@@ -1,12 +1,12 @@
 # 로컬 세션에서 단계 도구 쓰기
 
-자기 checkout의 루트에서 연 Claude Code 세션을 Multica 이슈에 잇는 방법이다. 이어진 세션은 단계마다 검사를 지난 커밋을 push하고, 이슈에
+자기 checkout의 루트에서 연 Claude Code나 Codex 세션을 Multica 이슈에 잇는 방법이다. 이어진 세션은 단계마다 검사를 지난 커밋을 push하고, 이슈에
 단계 보고를 남긴다. 팀은 그 이슈에서 일을 지켜본다.
 
 ## 준비
 
 - 이 저장소의 checkout과, 그 `rust-toolchain.toml`이 정한 Rust 툴체인.
-- git과 Claude Code.
+- git과, Claude Code나 Codex.
 - `multica` CLI와 그 로그인(`multica login`). 단계 도구는 이 로그인으로 이슈를 만들고 단계 보고를 쓰므로, 보고는 로그인한 사람의 이름으로
   남는다.
 
@@ -19,6 +19,8 @@ cargo install --path crates/steprail-cli --locked
 ```
 
 ## 저장소에 등록하기
+
+### Claude Code
 
 일할 저장소의 루트에 `.mcp.json`을 두고 커밋한다. 그 저장소에서 세션을 열면 Claude Code가 이 서버를 쓸지 한 번 묻는다.
 `timeout`은 도구 호출 하나를 기다리는 시간(밀리초)이다. 한 번의 호출이 검사를 차례로 모두 돌고, 검사마다 저장소 계약의 한도가 있으니
@@ -38,6 +40,32 @@ Claude Code의 기본값에 맡기지 않고 하루로 둔다. 래퍼도 실행�
 claude mcp add-json steprail '{"command":"steprail","args":["mcp"],"timeout":86400000}'
 ```
 
+### Codex
+
+일할 저장소의 루트에 `.codex/config.toml`을 두고 커밋한다. `tool_timeout_sec`은 Claude Code의 `timeout`과 같은 하루를 초로 적은 것이다.
+
+```toml
+[mcp_servers.steprail]
+command = "steprail"
+args = ["mcp"]
+tool_timeout_sec = 86400
+env_vars = ["SSH_AUTH_SOCK", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]
+```
+
+- Codex는 신뢰한 저장소에서만 이 파일을 읽는다. 신뢰하지 않은 저장소에서는 프로젝트 설정이 꺼져 있다고 경고하고 단계 도구 없이 연다.
+  그 저장소의 루트에서 `codex exec --trust "이 저장소를 신뢰한다"`를 한 번 돌리면, `~/.codex/config.toml`에 그 경로가 신뢰한 프로젝트로
+  남는다. 신뢰는 그 경로 하나에만 미치므로 checkout마다 한 번 한다.
+- Codex는 단계 도구에 `PATH`, `HOME` 같은 일부 환경 변수만 넘기고, 그 밖의 변수는 `env_vars`에 적은 이름만 넘긴다. 단계 도구가 돌리는
+  git, `gh`, `multica`와 검사는 그 환경에서 돈다. 위의 목록은 ssh 에이전트와 프록시의 이름이고, 검사가 읽는 도구의 변수(`JAVA_HOME`
+  같은 것)는 저장소가 더한다. 셸에서 지난 시험이 `finish_step`의 검사에서 실패하면 먼저 이 목록을 본다.
+- Codex는 단계 도구를 부를 때마다 승인을 요구한다. `default_tools_approval_mode = "approve"`를 더하면 묻지 않는다. 그러면 그 저장소의
+  모든 Codex 사용자에게, 단계 도구가 묻지 않고 push하고 그 사람의 이름으로 이슈에 쓴다.
+- 사용자 설정(`codex mcp add`)에는 등록하지 않는다. 그 사람의 모든 Codex 세션에 단계 도구가 붙는다.
+- Multica 실행은 이 파일을 읽지 않고, 래퍼가 단계 도구를 따로 넘긴다. 데몬이 도는 기계에서 실행의 checkout을 신뢰하지 않는다. 신뢰하면
+  이 파일의 단계 도구 설정이 래퍼의 것과 섞인다.
+
+### 기준 브랜치
+
 단계 도구는 기준 커밋을 HEAD와 기준 브랜치의 merge-base로 정한다. 기준 브랜치는 이슈의 Multica 프로젝트가 저장소 자원에 고정한
 브랜치이고, 고정한 것이 없거나 브랜치가 아니면 원격의 기본 브랜치다. 기본 브랜치는 `origin/HEAD`가 가리키는 브랜치이고, `origin/HEAD`가
 없거나 지금은 없는 브랜치를 가리키면 단계 도구가 원격에 묻는다. 기준 브랜치를 이 checkout이 아직 가져오지 않았으면 단계 도구가 가져온다.
@@ -51,7 +79,7 @@ claude mcp add-json steprail '{"command":"steprail","args":["mcp"],"timeout":864
 Steprail을 처음 들이는 저장소는 그 일 자체를 이슈 하나로 한다. 그러면 계약이 팀의 리뷰를 거쳐 들어가고, 단계 도구가 그 계약을 읽어 본
 뒤에 커밋한다.
 
-1. 위처럼 `.mcp.json`을 커밋하거나 자기 기계에만 등록하고, 세션을 다시 연다.
+1. 위처럼 단계 도구를 등록하고 세션을 다시 연다. Codex는 처음 한 번 그 저장소를 신뢰한다.
 2. "이 저장소에 Steprail을 들이는 이슈를 만들어 줘"처럼 이슈를 만든다.
 3. 저장소의 검사와 풀 리퀘스트 명령, 플랜 승인 여부를 알려 주고 `steprail.toml`을 쓰게 한다. 에이전트는 `steprail.toml`과
    `pictures.json`의 형식을 단계 도구의 리소스(`steprail://contracts/<파일>`)에서 읽는다. 그 내용은 이 저장소의 `contracts/`와 같다.
