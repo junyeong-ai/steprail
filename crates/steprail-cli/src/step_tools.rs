@@ -1389,11 +1389,6 @@ impl StepTools {
             Checked::AllPassed(passed) => passed,
             Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
         };
-        if self.git.tree_of_changes()? != checked {
-            return Err(StepError::ChangedDuringChecks {
-                what: "the files to commit",
-            });
-        }
         let issue_now = self.multica.issue(issue.id.as_ref())?;
         let timeline_now = self.multica.timeline(&issue.id)?;
         let revisions_now = plan_revision::revisions(&timeline_now)?;
@@ -1405,6 +1400,13 @@ impl StepTools {
         {
             return Err(StepError::ChangedDuringChecks {
                 what: "the issue's latest plan revision or its approval",
+            });
+        }
+        // Compared last, so a file changed while Multica was read is caught too, and only the
+        // moment before the commit is left uncompared.
+        if self.git.tree_of_changes()? != checked {
+            return Err(StepError::ChangedDuringChecks {
+                what: "the files to commit",
             });
         }
         Ok(passed)
@@ -1879,7 +1881,8 @@ mod tests {
     /// else APP-12 for that branch and nothing for another. It keeps the comment it is given,
     /// apart for another issue's, refuses one on APP-12 while `refuse-comments` is beside it, and
     /// refuses a blocker other than APP-7. It answers `issue timeline` with `timeline-<id>.json`
-    /// when there is one, else `timeline.json`. It creates APP-13 in project-3, keeping the
+    /// when there is one, else `timeline.json`, adding a line to the file `edit-on-read` names
+    /// first when there is one. It creates APP-13 in project-3, keeping the
     /// description in `created`, and keeps the arguments of each metadata write in
     /// `metadata-args`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
@@ -1909,7 +1912,9 @@ case "$1 $2" in
     printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
     find . -type f | sort > "$(dirname "$0")/comment-files"
     printf '%s' '{"id": "comment-1", "revision": 1}' ;;
-  "issue timeline") cat "$(dirname "$0")/timeline-$3.json" 2>/dev/null || cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
+  "issue timeline")
+    [ -f "$(dirname "$0")/edit-on-read" ] && echo read >> "$(cat "$(dirname "$0")/edit-on-read")"
+    cat "$(dirname "$0")/timeline-$3.json" 2>/dev/null || cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
   "agent tasks") cat "$(dirname "$0")/tasks.json" 2>/dev/null || printf '[]' ;;
   "issue list")
     case "$*" in
@@ -3078,6 +3083,28 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             "version = 0\n[[checks]]\nname = \"late\"\nrun = \"echo late > late.txt\"\n",
         );
         fs::write(work.join("sign-in.txt"), "form").unwrap();
+        assert!(matches!(
+            tools.finish_step("Add sign-in", "", &[], None),
+            Err(StepError::ChangedDuringChecks {
+                what: "the files to commit"
+            })
+        ));
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n"
+        );
+    }
+
+    #[test]
+    fn a_file_changed_while_the_issue_is_read_again_after_the_checks_is_not_committed() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        fs::write(
+            root.path().join("edit-on-read"),
+            work.join("late.txt").to_str().unwrap(),
+        )
+        .unwrap();
         assert!(matches!(
             tools.finish_step("Add sign-in", "", &[], None),
             Err(StepError::ChangedDuringChecks {
