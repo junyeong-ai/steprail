@@ -72,6 +72,9 @@ pub(crate) enum Checks<'a> {
     /// The base commit has no `steprail.toml`.
     NoContract,
     Passed(&'a [Passed]),
+    /// The report is posted by a later call than the one that committed the step, which alone had
+    /// each check's result.
+    Unrecorded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,22 +178,34 @@ pub(crate) enum Pictured {
     Unreadable,
 }
 
+/// The markers of the step reports of `commit` in `timeline`, oldest first, leaving out deleted
+/// comments.
+fn markers_of<'a>(
+    timeline: &'a [TimelineEntry],
+    commit: &CommitSha,
+) -> impl Iterator<Item = marker::Found<'a>> {
+    let commit = commit.to_string();
+    timeline
+        .iter()
+        .filter_map(|entry| match entry {
+            TimelineEntry::Comment(comment) if !comment.deleted => Some(comment),
+            TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
+        })
+        .filter_map(|comment| marker::last(&comment.content, KIND))
+        .filter(move |found| marker::field(found.fields, "commit") == Some(commit.as_str()))
+}
+
+/// Whether `timeline` holds a step report of `commit`.
+pub(crate) fn reported(timeline: &[TimelineEntry], commit: &CommitSha) -> bool {
+    markers_of(timeline, commit).next().is_some()
+}
+
 /// What the latest step report of `commit` in `timeline` says of its pictures.
 pub(crate) fn pictured(timeline: &[TimelineEntry], commit: &CommitSha) -> Pictured {
-    let commit = commit.to_string();
     let version = VERSION.to_string();
     let mut pictured = Pictured::NoReport;
-    for comment in timeline.iter().filter_map(|entry| match entry {
-        TimelineEntry::Comment(comment) if !comment.deleted => Some(comment),
-        TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
-    }) {
-        let Some(found) = marker::last(&comment.content, KIND) else {
-            continue;
-        };
+    for found in markers_of(timeline, commit) {
         let field = |key| marker::field(found.fields, key);
-        if field("commit") != Some(commit.as_str()) {
-            continue;
-        }
         let current = found.closed && field("version") == Some(version.as_str());
         pictured = match (current, field("pictures")) {
             (true, Some("compared")) => field("base")
@@ -210,7 +225,7 @@ impl StepReport<'_> {
         let mut items = Vec::new();
         if self.push == Push::Failed {
             items.push(
-                "원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다."
+                "원격 저장소에 올렸다는 답을 받지 못해, 원격 저장소에 이 커밋이 없을 수 있습니다."
                     .to_owned(),
             );
         }
@@ -243,6 +258,10 @@ fn checks(f: &mut fmt::Formatter<'_>, checks: &Checks<'_>) -> fmt::Result {
         ),
         Checks::Passed([]) => writeln!(f, "저장소 계약이 선언한 검사가 없습니다."),
         Checks::Passed(passed) => f.write_str(&passed_table(passed)),
+        Checks::Unrecorded => writeln!(
+            f,
+            "단계를 커밋한 호출이 이 보고를 올리지 못해 나중에 올렸습니다. 단계 도구는 단계마다 도는 검사가 모두 통과해야 단계 커밋을 만들지만, 검사마다의 결과는 커밋한 호출에만 있었습니다."
+        ),
     }
 }
 
@@ -440,7 +459,7 @@ mod tests {
             "단계를 커밋했지만 원격 저장소에 올리지 못했습니다: 로그인 화면에 오류 문구를 더한다
 
 > **확인할 것**
-> - 원격 저장소에 올리지 못했습니다. 이 커밋은 아직 작업한 checkout에만 있습니다.
+> - 원격 저장소에 올렸다는 답을 받지 못해, 원격 저장소에 이 커밋이 없을 수 있습니다.
 > - 지난 단계 뒤에 단계 도구 밖에서 만든 커밋이 1개 있습니다. 트레일러가 없어 git에는 이 이슈의 작업으로 남지 않습니다.
 
 비밀번호가 틀리면 이유를 보여 준다.

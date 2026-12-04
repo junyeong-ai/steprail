@@ -62,6 +62,19 @@ pub(crate) struct LoggedCommit {
     pub(crate) plan_revision: Option<String>,
 }
 
+/// A step commit's message as `finish_step` wrote it: the title, the summary, and the trailers as
+/// its last paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StepMessage {
+    pub(crate) title: String,
+    /// The paragraphs between the title and the trailers, or nothing.
+    pub(crate) summary: String,
+    /// The value of its `Steprail-Plan-Revision-Number` trailer.
+    pub(crate) plan_revision_number: Option<u32>,
+    /// The value of its `Steprail-Approved-By` trailer: `Name <user id>`, or `<user id>`.
+    pub(crate) approved_by: Option<String>,
+}
+
 /// How a local branch stands to the remote's branch of the same name, as last fetched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
@@ -337,6 +350,60 @@ impl Git {
     pub(crate) fn push(&self, branch: &str) -> Result<(), GitError> {
         self.success(&["push", "--set-upstream", REMOTE, branch])
             .map(drop)
+    }
+
+    /// Whether the remote's `branch`, as the last push or fetch recorded it, holds every commit of
+    /// the local `branch`.
+    pub(crate) fn is_pushed(&self, branch: &str) -> Result<bool, GitError> {
+        Ok(self.has_fetched_branch(branch)?
+            && self.is_ancestor(&format!("refs/heads/{branch}"), &remote_ref(branch))?)
+    }
+
+    /// The message of the step commit `commit`. Git reads trailers from a message's last
+    /// paragraph, and `commit_all` writes the step tools' there, so what comes between the title
+    /// and that paragraph is the summary.
+    pub(crate) fn step_message(&self, commit: &CommitSha) -> Result<StepMessage, GitError> {
+        let format = "--format=%(trailers:key=Steprail-Plan-Revision-Number,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Approved-By,valueonly,separator=%x1d)%x1f%B";
+        let args = ["log", "-1", format, &commit.0];
+        let printed = text(&args, self.success(&args)?)?;
+        let malformed = |reason: String| GitError::Output {
+            command: args.join(" "),
+            reason,
+        };
+        let fields: Vec<&str> = printed.splitn(3, '\x1f').collect();
+        let [numbers, approvers, message] = fields.as_slice() else {
+            return Err(malformed(format!(
+                "printed a record without its three fields: {printed:?}"
+            )));
+        };
+        let first = |listed: &str| {
+            listed
+                .split('\x1d')
+                .map(str::trim)
+                .find(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let plan_revision_number = first(numbers)
+            .map(|number| {
+                number.parse().map_err(|_| {
+                    malformed(format!(
+                        "named plan revision number {number:?}, which is not a number"
+                    ))
+                })
+            })
+            .transpose()?;
+        let Some((head, _trailers)) = message.trim_end().rsplit_once("\n\n") else {
+            return Err(malformed(format!(
+                "printed a message without a paragraph of trailers: {message:?}"
+            )));
+        };
+        let (title, summary) = head.split_once("\n\n").unwrap_or((head, ""));
+        Ok(StepMessage {
+            title: title.to_owned(),
+            summary: summary.to_owned(),
+            plan_revision_number,
+            approved_by: first(approvers),
+        })
     }
 
     /// Whether the repository has a local `branch`.

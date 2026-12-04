@@ -232,9 +232,11 @@ impl Server {
     /// repository's hooks, pushes the branch and posts a step report on the issue. When the
     /// repository declares a pictures command, the report shows the pictures of the base commit and
     /// the step commit that differ; pictures that cannot be taken leave the step standing. When a check
-    /// fails nothing is committed: fix what its output says and call it again. Call it at the end
-    /// of each step instead of committing yourself. Trailers the repository's commit conventions
-    /// require go in `trailers`, never in the summary.
+    /// fails nothing is committed: fix what its output says and call it again. When a step was
+    /// committed but its push or its report did not go through, call it again before changing any
+    /// file: with nothing changed, it pushes what the remote lacks and posts the step reports the
+    /// issue lacks. Call it at the end of each step instead of committing yourself. Trailers the
+    /// repository's commit conventions require go in `trailers`, never in the summary.
     #[tool]
     async fn finish_step(
         &self,

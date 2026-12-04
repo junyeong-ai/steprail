@@ -40,6 +40,13 @@ use crate::work_in_flight::{self, GatherError, Plans, WorkInFlight};
 /// What a run waiting for an approval does.
 const RUN_WAITS: &str = " End this run once nothing else is left: after a member approves the plan, the next run continues on this branch.";
 
+/// What finishes a step's push or report that did not go through.
+const RESUME: &str = "\nOnce what failed is fixed, call finish_step again before changing any file: it pushes what the remote lacks and posts the step reports the issue lacks, and nothing twice.";
+
+/// Why a step report posted by a later call than the one that committed the step has no pictures.
+const LATE_PICTURES: &str =
+    "단계를 커밋한 호출이 이 보고를 올리지 못해 나중에 올렸으므로, 사진을 찍지 않았습니다.";
+
 /// How many of an issue's most recently active comment threads `open_issue` shows.
 const RECENT_THREADS: NonZeroU32 = NonZeroU32::new(10).expect("ten is not zero");
 
@@ -147,7 +154,9 @@ pub(crate) enum StepError {
     Trailer { key: String, reason: &'static str },
     #[error("HEAD is detached, so there is no branch to commit the step on")]
     Detached,
-    #[error("no file changed since the last commit, so there is no step to commit")]
+    #[error(
+        "no file changed since the last commit, and the remote holds every step commit and the issue its step report, so there is nothing to commit, push or report"
+    )]
     NothingChanged,
     #[error(
         "another session's step tools are working in this checkout; wait for that call to end, or work in a checkout of your own"
@@ -718,10 +727,13 @@ impl StepTools {
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
         let base = self.base(&linked.issue)?;
         if !self.git.has_changes()? {
-            return Err(StepError::NothingChanged);
+            return self.resume_steps(&linked, &branch, &base, agent_cli);
         }
         read_checkout_contract(&self.git).map_err(StepError::ContractRefused)?;
-        let outside_commits = self.outside_commits(&base.commit, &linked)?;
+        let outside_commits = outside_commits(
+            &self.git.commits_since(&base.commit)?,
+            linked.issue.id.as_ref(),
+        );
         let timeline = self.multica.timeline(&linked.issue.id)?;
         let revisions = plan_revision::revisions(&timeline)?;
         let approved = self.approved(&base, &timeline, &revisions, &linked.issue)?;
@@ -770,19 +782,7 @@ impl StepTools {
                 Ok((_, comparison)) => Pictures::Compared(comparison),
                 Err(unpictured) => Pictures::Unpictured(unpictured.in_korean()),
             }),
-            overlaps: match &in_flight {
-                Ok(None) => None,
-                Ok(Some(gathered)) => Some(Overlaps::Gathered {
-                    overlapping: gathered
-                        .shown
-                        .iter()
-                        .filter(|in_flight| !in_flight.overlaps.is_empty())
-                        .map(|in_flight| (&in_flight.issue.key, &in_flight.overlaps[..]))
-                        .collect(),
-                    unknown: gathered.unknown,
-                }),
-                Err(_) => Some(Overlaps::Unknown),
-            },
+            overlaps: overlaps_of(&in_flight),
             agent_cli,
         };
         let posted = self.post_report(&linked, &report, pictured.as_ref());
@@ -794,6 +794,142 @@ impl StepTools {
             in_flight.as_ref().err(),
             &linked.issue.key,
         ))
+    }
+
+    /// Finishes what earlier calls of `finish_step` left when no file changed since: pushes
+    /// `branch` when the remote lacks its commits, and posts a step report of each step commit of
+    /// the issue since the base commit that no step report on the issue names, oldest first. The
+    /// remote and the issue are the record, so a call finishes only what is still left, and the
+    /// same commit is never reported twice.
+    fn resume_steps(
+        &self,
+        linked: &Linked,
+        branch: &str,
+        base: &Base,
+        agent_cli: Option<&AgentCli>,
+    ) -> Result<String, StepError> {
+        let issue = linked.issue.id.as_ref();
+        let key = &linked.issue.key;
+        let commits = self.git.commits_since(&base.commit)?;
+        let steps = || {
+            commits
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, commit)| commit.issues.iter().any(|value| value == issue))
+        };
+        if steps().next().is_none() {
+            return Err(StepError::NothingChanged);
+        }
+        let timeline = self.multica.timeline(&linked.issue.id)?;
+        let unreported = steps()
+            .filter(|(_, commit)| !step_report::reported(&timeline, &commit.sha))
+            .map(|(at, commit)| Ok((at, commit, self.git.step_message(&commit.sha)?)))
+            .collect::<Result<Vec<_>, GitError>>()?;
+        let unpushed = !self.git.is_pushed(branch)?;
+        if unreported.is_empty() && !unpushed {
+            return Err(StepError::NothingChanged);
+        }
+
+        let mut told = String::new();
+        let pushed = !unpushed || self.push_lacking(branch, &mut told)?;
+        let mut left = !pushed;
+        let in_flight = if unreported.is_empty() {
+            Ok(None)
+        } else {
+            work_in_flight::gather(
+                &self.multica,
+                &self.git,
+                &linked.issue,
+                base,
+                Plans::Skipped,
+            )
+        };
+        let pictures_declared = base
+            .contract
+            .as_ref()
+            .is_some_and(|contract| contract.evidence.pictures.is_some());
+        for (at, commit, message) in &unreported {
+            let outside = outside_commits(&commits[at + 1..], issue);
+            let report = StepReport {
+                title: &message.title,
+                summary: &message.summary,
+                commit: &commit.sha,
+                base: &base.commit,
+                branch,
+                plan: message.plan_revision_number.map(|number| {
+                    match message.approved_by.as_deref() {
+                        None => Plan::Posted { number },
+                        Some(by) => Plan::Approved {
+                            number,
+                            by: approver_of(by),
+                        },
+                    }
+                }),
+                checks: step_report::Checks::Unrecorded,
+                push: if pushed {
+                    step_report::Push::Pushed
+                } else {
+                    step_report::Push::Failed
+                },
+                outside_commits: &outside,
+                pictures: pictures_declared.then(|| Pictures::Unpictured(LATE_PICTURES.to_owned())),
+                overlaps: overlaps_of(&in_flight),
+                agent_cli,
+            };
+            let _ = match self.multica.comment(
+                &linked.issue.id,
+                linked.reply_to.as_ref(),
+                &report.to_string(),
+            ) {
+                Ok(_) => write!(
+                    told,
+                    " Posted the step report of {} \"{}\" on {key}, which it lacked.",
+                    commit.sha.short(),
+                    message.title
+                ),
+                Err(error) => {
+                    left = true;
+                    write!(
+                        told,
+                        " Could not post the step report of {} on {key}: {error}",
+                        commit.sha.short()
+                    )
+                }
+            };
+        }
+        if let Err(error) = &in_flight {
+            let _ = write!(
+                told,
+                "\nThe work in flight could not be gathered, so the step reports say their overlaps are unknown: {error}"
+            );
+        }
+        if left {
+            told.push_str(RESUME);
+        }
+        Ok(told.trim_start().to_owned())
+    }
+
+    /// Pushes `branch`, whose commits the remote lacks, and says in `told` how it went; whether the
+    /// push went through.
+    fn push_lacking(&self, branch: &str, told: &mut String) -> Result<bool, StepError> {
+        match self.git.push(branch) {
+            Ok(()) => {
+                let _ = write!(
+                    told,
+                    "Pushed `{branch}` up to {}, which the remote lacked.",
+                    self.git.head()?.short()
+                );
+                Ok(true)
+            }
+            Err(error) => {
+                let _ = write!(
+                    told,
+                    "Could not push `{branch}`, so the remote may still lack its commits:\n{error}\n"
+                );
+                Ok(false)
+            }
+        }
     }
 
     /// Hands the issue's work over for review: runs every check, pushes the branch, opens or
@@ -1166,23 +1302,43 @@ impl StepTools {
         shown.extend(new.iter().map(|comment| comment.id.clone()));
         Ok(new)
     }
+}
 
-    /// The commits since the linked issue's last step commit, or since the base commit, that carry
-    /// no `Steprail-Issue` trailer, newest first. A commit with another issue's trailer is a step
-    /// commit of that issue, as on a branch stacked on another, and is not counted.
-    fn outside_commits(
-        &self,
-        base: &CommitSha,
-        linked: &Linked,
-    ) -> Result<Vec<LoggedCommit>, StepError> {
-        let issue = linked.issue.id.as_ref();
-        Ok(self
-            .git
-            .commits_since(base)?
-            .into_iter()
-            .take_while(|commit| !commit.issues.iter().any(|value| value == issue))
-            .filter(|commit| commit.issues.is_empty())
-            .collect())
+/// The commits of `commits`, newest first, before the first step commit of `issue` among them,
+/// that carry no `Steprail-Issue` trailer. A commit with another issue's trailer is a step commit
+/// of that issue, as on a branch stacked on another, and is not counted.
+fn outside_commits(commits: &[LoggedCommit], issue: &str) -> Vec<LoggedCommit> {
+    commits
+        .iter()
+        .take_while(|commit| !commit.issues.iter().any(|value| value == issue))
+        .filter(|commit| commit.issues.is_empty())
+        .cloned()
+        .collect()
+}
+
+/// What a step report says of the overlaps, from the work in flight `in_flight` gathered.
+fn overlaps_of(in_flight: &Result<Option<WorkInFlight>, GatherError>) -> Option<Overlaps<'_>> {
+    match in_flight {
+        Ok(None) => None,
+        Ok(Some(gathered)) => Some(Overlaps::Gathered {
+            overlapping: gathered
+                .shown
+                .iter()
+                .filter(|in_flight| !in_flight.overlaps.is_empty())
+                .map(|in_flight| (&in_flight.issue.key, &in_flight.overlaps[..]))
+                .collect(),
+            unknown: gathered.unknown,
+        }),
+        Err(_) => Some(Overlaps::Unknown),
+    }
+}
+
+/// Who a `Steprail-Approved-By` trailer names, as a step report shows an approver: the name, or the
+/// user id when it gives none. The trailer's name holds no angle brackets.
+fn approver_of(trailer: &str) -> &str {
+    match trailer.split_once(" <") {
+        Some((name, _)) => name,
+        None => trailer.trim_start_matches('<').trim_end_matches('>'),
     }
 }
 
@@ -1201,7 +1357,7 @@ fn tell_finished(
         Err(error) => {
             let _ = write!(
                 told,
-                ", but could not push it, so it is only in this checkout:\n{error}\n"
+                ", but the push did not succeed, so the remote may lack it:\n{error}\n"
             );
         }
     }
@@ -1218,6 +1374,11 @@ fn tell_finished(
         }
         step_report::Checks::Passed(passed) => {
             let _ = write!(told, "\nChecks passed: {}.", checks::list(passed));
+        }
+        step_report::Checks::Unrecorded => {
+            told.push_str(
+                "\nThe checks passed; their results were only in the call that committed the step.",
+            );
         }
     }
     match pictured {
@@ -1244,6 +1405,9 @@ fn tell_finished(
         Err(error) => {
             let _ = write!(told, "\nCould not post the step report on {key}: {error}");
         }
+    }
+    if pushed.is_err() || posted.is_err() {
+        told.push_str(RESUME);
     }
     if let Some(error) = unknown_in_flight {
         let _ = write!(
@@ -1517,8 +1681,8 @@ mod tests {
 
     /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
     /// one, else with APP-7 or APP-8 when asked for one, refuses `issue-41`, and answers anything
-    /// else with APP-12. It keeps the comment it is given, apart for another issue's, and refuses a
-    /// blocker other than APP-7.
+    /// else with APP-12. It keeps the comment it is given, apart for another issue's, refuses one
+    /// on APP-12 while `refuse-comments` is beside it, and refuses a blocker other than APP-7.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 case "$1 $2" in
   "issue get")
@@ -1534,6 +1698,7 @@ case "$1 $2" in
   "issue comment")
     [ "$3" = list ] && { cat "$(dirname "$0")/comments.json" 2>/dev/null || printf '[]'; exit 0; }
     [ "$4" = issue-9 ] || { cat > "$(dirname "$0")/comment-$4.md"; printf '%s' '{"id": "comment-2", "revision": 1}'; exit 0; }
+    [ -f "$(dirname "$0")/refuse-comments" ] && { echo "the server is unavailable" >&2; exit 1; }
     cat > "$(dirname "$0")/comment.md"
     printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
     find . -type f | sort > "$(dirname "$0")/comment-files"
@@ -2712,6 +2877,127 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         );
         assert!(report.contains("커밋이 1개 있습니다."), "{report}");
         assert!(report.contains(" by hand\n"), "{report}");
+    }
+
+    /// A timeline holding `contents` as comments a member wrote, oldest first.
+    fn timeline_of(contents: &[&str]) -> String {
+        contents
+            .iter()
+            .enumerate()
+            .map(|(at, content)| {
+                serde_json::json!({
+                    "type": "comment", "id": format!("comment-{}", at + 1),
+                    "actor_type": "member", "actor_id": "u1",
+                    "created_at": format!("2026-11-29T10:0{at}:00Z"),
+                    "updated_at": format!("2026-11-29T10:0{at}:00Z"),
+                    "content": content,
+                })
+            })
+            .collect::<serde_json::Value>()
+            .to_string()
+    }
+
+    #[test]
+    fn a_step_whose_push_failed_is_pushed_once_called_again_and_not_reported_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let gone = root.path().join("gone.git");
+        git(
+            &work,
+            &["config", "remote.origin.pushurl", gone.to_str().unwrap()],
+        );
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        let told = tools.finish_step("Add sign-in", "", &[], None).unwrap();
+        assert!(told.contains("the push did not succeed"), "{told}");
+        assert!(told.contains("call finish_step again"), "{told}");
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        fs::write(root.path().join("timeline.json"), timeline_of(&[&report])).unwrap();
+        fs::remove_file(root.path().join("comment.md")).unwrap();
+
+        git(&work, &["config", "--unset", "remote.origin.pushurl"]);
+        let told = tools.finish_step("Add sign-in", "", &[], None).unwrap();
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            told,
+            format!(
+                "Pushed `steprail/APP-12` up to {}, which the remote lacked.",
+                &head[..12]
+            )
+        );
+        assert_eq!(git(&work, &["rev-parse", "origin/steprail/APP-12"]), head);
+        assert!(!root.path().join("comment.md").exists());
+        assert!(matches!(
+            tools.finish_step("Add sign-in", "", &[], None),
+            Err(StepError::NothingChanged)
+        ));
+    }
+
+    #[test]
+    fn a_step_report_that_was_not_posted_is_posted_once_called_again() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(
+            root.path(),
+            "version = 0\n[[checks]]\nname = \"tidy\"\nrun = \"true\"\n",
+        );
+        tools.post_plan("1. Add the form.", &[]).unwrap();
+        let plan = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        fs::write(root.path().join("timeline.json"), timeline_of(&[&plan])).unwrap();
+        fs::write(root.path().join("refuse-comments"), "").unwrap();
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        let summary = "The form posts to the session endpoint.\n\nIt keeps the address typed.";
+        let told = tools
+            .finish_step("Add sign-in", summary, &[], None)
+            .unwrap();
+        assert!(
+            told.contains("Could not post the step report on APP-12"),
+            "{told}"
+        );
+        assert!(told.contains("call finish_step again"), "{told}");
+
+        fs::remove_file(root.path().join("refuse-comments")).unwrap();
+        let told = tools.finish_step("Add sign-in", "", &[], None).unwrap();
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            told,
+            format!(
+                "Posted the step report of {} \"Add sign-in\" on APP-12, which it lacked.",
+                &head[..12]
+            )
+        );
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            report.starts_with("단계를 마쳤습니다: Add sign-in\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!("\n{summary}\n\n- 커밋:")),
+            "{report}"
+        );
+        assert!(report.contains("\n- 플랜: 리비전 1\n"), "{report}");
+        assert!(
+            report.contains("검사마다의 결과는 커밋한 호출에만 있었습니다."),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!("commit={}", head.trim())),
+            "{report}"
+        );
+
+        fs::write(
+            root.path().join("timeline.json"),
+            timeline_of(&[&plan, &report]),
+        )
+        .unwrap();
+        assert!(matches!(
+            tools.finish_step("Add sign-in", "", &[], None),
+            Err(StepError::NothingChanged)
+        ));
+    }
+
+    #[test]
+    fn an_approver_is_shown_by_the_name_the_trailer_gives_or_else_by_the_user_id() {
+        assert_eq!(approver_of("Lee Min <u1>"), "Lee Min");
+        assert_eq!(approver_of("<u1>"), "u1");
     }
 
     #[test]
