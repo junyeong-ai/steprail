@@ -255,7 +255,8 @@ plan = "another_member"
 된다.
 
 - 작업 세션 하나에 이슈 하나, worktree 하나, CLI 프로세스 하나를 둔다. 단계 도구는 CLI를 띄운 폴더의 checkout만 다루고, `finish_step`은
-  그 checkout의 바뀐 파일을 모두 커밋한다. 두 세션이 checkout 하나를 나눠 쓰면 한 단계에 두 일이 섞인다.
+  그 checkout의 바뀐 파일을 모두 커밋한다. 두 세션이 checkout 하나를 나눠 쓰면 한 단계에 두 일이 섞인다. 그래서 한 세션의 단계 도구가 쓰는
+  동안 같은 checkout의 다른 세션이 부른 쓰기 도구는 거절되고, 검사가 도는 사이 파일이 바뀌면 `finish_step`은 커밋하지 않는다.
 
   ```bash
   git worktree add --detach ../app-APP-12

@@ -193,6 +193,31 @@ impl Git {
             .map(drop)
     }
 
+    /// This checkout's own git directory: a worktree's, not the one its worktrees share.
+    pub(crate) fn git_dir(&self) -> Result<PathBuf, GitError> {
+        let args = ["rev-parse", "--path-format=absolute", "--git-dir"];
+        Ok(PathBuf::from(text(&args, self.success(&args)?)?.trim()))
+    }
+
+    /// The tree a commit of every change in the checkout would record, untracked files included.
+    /// It is read through a copy of the index, so the checkout's own index stays as it is, and only
+    /// files that changed since git last looked at them are read again.
+    pub(crate) fn tree_of_changes(&self) -> Result<String, GitError> {
+        let copy = tempfile::tempdir().map_err(GitError::Spawn)?;
+        let index = copy.path().join("index");
+        let own = self.git_dir()?.join("index");
+        if own.exists() {
+            std::fs::copy(&own, &index).map_err(GitError::Spawn)?;
+        } else {
+            self.success_in(&index, &["read-tree", "HEAD"])?;
+        }
+        self.success_in(&index, &["add", "--all"])?;
+        let args = ["write-tree"];
+        Ok(text(&args, self.success_in(&index, &args)?)?
+            .trim()
+            .to_owned())
+    }
+
     /// Whether the working tree differs from HEAD, untracked files included.
     pub(crate) fn has_changes(&self) -> Result<bool, GitError> {
         let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
@@ -497,6 +522,16 @@ impl Git {
             Err(failed(args, &output))
         }
     }
+
+    /// Runs `git` with `index` as its index in place of the checkout's.
+    fn success_in(&self, index: &Path, args: &[&str]) -> Result<Output, GitError> {
+        let output = call_within(&self.root, args, None, Some(index), LIMIT)?;
+        if output.status.success() {
+            Ok(output)
+        } else {
+            Err(failed(args, &output))
+        }
+    }
 }
 
 /// Where a fetch of the remote's `branch` is kept.
@@ -506,17 +541,19 @@ fn remote_ref(branch: &str) -> String {
 
 /// Runs `git` in `dir` within [`LIMIT`], as [`call_within`] does.
 fn call(dir: &Path, args: &[&str], input: Option<&str>) -> Result<Output, GitError> {
-    call_within(dir, args, input, LIMIT)
+    call_within(dir, args, input, None, LIMIT)
 }
 
 /// Runs `git` in `dir`, stopping it and everything it started once it runs past `limit`. Its
 /// stdin is `input` or nothing, and its output is captured: the step tools speak MCP on their own
-/// stdin and stdout. Both go through files, so a large output never stalls it. It never prompts
-/// for credentials, which would wait on a terminal nobody watches.
+/// stdin and stdout. Both go through files, so a large output never stalls it. It uses `index` in
+/// place of the checkout's index when given. It never prompts for credentials, which would wait on
+/// a terminal nobody watches.
 fn call_within(
     dir: &Path,
     args: &[&str],
     input: Option<&str>,
+    index: Option<&Path>,
     limit: Duration,
 ) -> Result<Output, GitError> {
     let stdin = match input {
@@ -538,6 +575,9 @@ fn call_within(
         .stdin(stdin)
         .stdout(stdout.try_clone().map_err(GitError::Spawn)?)
         .stderr(stderr.try_clone().map_err(GitError::Spawn)?);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
     match timeout::run_within(&mut command, limit).map_err(GitError::Spawn)? {
         Finished::TimedOut => Err(GitError::TimedOut {
             command: args.join(" "),
@@ -779,6 +819,7 @@ mod tests {
             call_within(
                 root.path(),
                 &["-c", "alias.wait=!sleep 30", "wait"],
+                None,
                 None,
                 Duration::from_millis(500),
             ),

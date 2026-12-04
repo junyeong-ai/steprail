@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::num::NonZeroU32;
 
@@ -148,6 +149,16 @@ pub(crate) enum StepError {
     Detached,
     #[error("no file changed since the last commit, so there is no step to commit")]
     NothingChanged,
+    #[error(
+        "another session's step tools are working in this checkout; wait for that call to end, or work in a checkout of your own"
+    )]
+    CheckoutBusy,
+    #[error("cannot hold this checkout for the call: {0}")]
+    Hold(#[source] io::Error),
+    #[error(
+        "the checks passed, but {what} changed while they ran, so nothing was committed; call finish_step again to check what is there now"
+    )]
+    ChangedDuringChecks { what: &'static str },
     #[error("Nothing was committed: {0}")]
     CheckFailed(Box<Failure>),
     #[error("No pull request was opened or updated: {0}")]
@@ -331,6 +342,7 @@ impl StepTools {
         description: &str,
         project: &str,
     ) -> Result<String, StepError> {
+        let _held = self.hold_checkout()?;
         if self.run.is_some() {
             return Err(StepError::CreateInRun);
         }
@@ -363,6 +375,7 @@ impl StepTools {
 
     /// Reads an issue with its recent comments and links the session to it.
     pub(crate) fn open_issue(&self, key: Option<&str>) -> Result<String, StepError> {
+        let _held = self.hold_checkout()?;
         let (issue, followed) = match (&self.run, key) {
             (Some(_), key) => {
                 let linked = self.linked()?;
@@ -502,6 +515,7 @@ impl StepTools {
     /// issue to backlog when the repository's contract wants plan revisions approved.
     pub(crate) fn post_plan(&self, plan: &str, relating: &[Relating]) -> Result<String, StepError> {
         let plan = plan_revision::plan_text(plan)?;
+        let _held = self.hold_checkout()?;
         let linked = self.linked()?;
         let related = self.resolve(&linked.issue, relating)?;
         let base = self.base(&linked.issue)?;
@@ -699,6 +713,7 @@ impl StepTools {
             .iter()
             .map(RepositoryTrailer::line)
             .collect::<Result<Vec<_>, _>>()?;
+        let _held = self.hold_checkout()?;
         let linked = self.linked()?;
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
         let base = self.base(&linked.issue)?;
@@ -710,16 +725,7 @@ impl StepTools {
         let timeline = self.multica.timeline(&linked.issue.id)?;
         let revisions = plan_revision::revisions(&timeline)?;
         let approved = self.approved(&base, &timeline, &revisions, &linked.issue)?;
-        let declared = base
-            .contract
-            .as_ref()
-            .map_or(&[][..], |contract| &contract.checks);
-        let passed = match checks::run(self.git.root(), declared, CheckWhen::Step)
-            .map_err(StepError::Checks)?
-        {
-            Checked::AllPassed(passed) => passed,
-            Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
-        };
+        let passed = self.check_step(&base, &linked.issue, &revisions, approved.as_ref())?;
 
         let mut trailers = step_trailers(&linked, revisions.last(), approved.as_ref()).lines();
         trailers.extend(repository_lines);
@@ -797,6 +803,7 @@ impl StepTools {
         if title.is_empty() || title.contains('\n') {
             return Err(StepError::PullRequestTitle);
         }
+        let _held = self.hold_checkout()?;
         let linked = self.linked()?;
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
         let base = self.base(&linked.issue)?;
@@ -1044,6 +1051,66 @@ impl StepTools {
         Ok((shown, comparison))
     }
 
+    /// Runs the step's checks, and confirms that what they were meant to cover did not change
+    /// while they ran: the files to commit, the issue's latest plan revision of `revisions`, and
+    /// the approval `approved` it had.
+    fn check_step(
+        &self,
+        base: &Base,
+        issue: &Issue,
+        revisions: &[PlanRevision],
+        approved: Option<&Approved>,
+    ) -> Result<Vec<checks::Passed>, StepError> {
+        let declared = base
+            .contract
+            .as_ref()
+            .map_or(&[][..], |contract| &contract.checks);
+        let checked = self.git.tree_of_changes()?;
+        let passed = match checks::run(self.git.root(), declared, CheckWhen::Step)
+            .map_err(StepError::Checks)?
+        {
+            Checked::AllPassed(passed) => passed,
+            Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
+        };
+        if self.git.tree_of_changes()? != checked {
+            return Err(StepError::ChangedDuringChecks {
+                what: "the files to commit",
+            });
+        }
+        let issue_now = self.multica.issue(issue.id.as_ref())?;
+        let timeline_now = self.multica.timeline(&issue.id)?;
+        let revisions_now = plan_revision::revisions(&timeline_now)?;
+        if latest_of(&revisions_now) != latest_of(revisions)
+            || self
+                .approved(base, &timeline_now, &revisions_now, &issue_now)?
+                .as_ref()
+                != approved
+        {
+            return Err(StepError::ChangedDuringChecks {
+                what: "the issue's latest plan revision or its approval",
+            });
+        }
+        Ok(passed)
+    }
+
+    /// Holds this checkout for one writing call, so another session's step tools in it are
+    /// refused until the call ends rather than mixing their work into this one. The lock goes with
+    /// the process, so a session that dies holds nothing.
+    fn hold_checkout(&self) -> Result<File, StepError> {
+        let path = self.git.git_dir()?.join("steprail.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(StepError::Hold)?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(StepError::CheckoutBusy),
+            Err(TryLockError::Error(error)) => Err(StepError::Hold(error)),
+        }
+    }
+
     /// The issue the session is linked to: the run's issue in a run, or the issue a local
     /// session's branch is named for.
     fn linked(&self) -> Result<Linked, StepError> {
@@ -1209,6 +1276,13 @@ fn tell_finished(
         }
     }
     told
+}
+
+/// Which comment holds the latest of `revisions`, and when it last changed.
+fn latest_of(revisions: &[PlanRevision]) -> Option<(&CommentId, jiff::Timestamp)> {
+    revisions
+        .last()
+        .map(|revision| (&revision.comment.id, revision.comment.updated_at))
 }
 
 /// The step report's plan line: the revision the step was made under, and who approved it.
@@ -2483,6 +2557,85 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             tools.open_pull_request(" \n", ""),
             Err(StepError::PullRequestTitle)
         ));
+    }
+
+    #[test]
+    fn a_session_is_refused_while_another_holds_the_checkout() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        let other = fs::File::create(work.join(".git/steprail.lock")).unwrap();
+        other.try_lock().unwrap();
+        assert!(matches!(
+            tools.finish_step("Add sign-in", "", &[], None),
+            Err(StepError::CheckoutBusy)
+        ));
+        assert!(matches!(
+            tools.post_plan("1. Add the form.", &[]),
+            Err(StepError::CheckoutBusy)
+        ));
+        drop(other);
+        tools.finish_step("Add sign-in", "", &[], None).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_while_the_checks_run_is_not_committed() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(
+            root.path(),
+            "version = 0\n[[checks]]\nname = \"late\"\nrun = \"echo late > late.txt\"\n",
+        );
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        assert!(matches!(
+            tools.finish_step("Add sign-in", "", &[], None),
+            Err(StepError::ChangedDuringChecks {
+                what: "the files to commit"
+            })
+        ));
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n"
+        );
+    }
+
+    #[test]
+    fn a_plan_revision_edited_while_the_checks_run_is_not_committed_under() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(
+            root.path(),
+            "version = 0\n[[checks]]\nname = \"edit\"\nrun = \"cp ../edited.json ../timeline.json\"\n",
+        );
+        tools.post_plan("1. Add the form.", &[]).unwrap();
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        let timeline = |updated_at: &str| {
+            serde_json::json!([{
+                "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1",
+                "created_at": "2026-11-29T10:00:00Z", "updated_at": updated_at,
+                "content": posted,
+            }])
+            .to_string()
+        };
+        fs::write(
+            root.path().join("timeline.json"),
+            timeline("2026-11-29T10:00:00Z"),
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("edited.json"),
+            timeline("2026-11-29T11:00:00Z"),
+        )
+        .unwrap();
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        assert!(matches!(
+            tools.finish_step("Add sign-in", "", &[], None),
+            Err(StepError::ChangedDuringChecks {
+                what: "the issue's latest plan revision or its approval"
+            })
+        ));
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n"
+        );
     }
 
     #[test]
