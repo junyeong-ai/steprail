@@ -1,6 +1,7 @@
 # 저장소 트레일러
 
-상태: 설계, 2026-12-04. 16번 마일스톤이다. 트레일러의 형식은 [approval-in-git.md](approval-in-git.md)가 정한다.
+상태: 구현, 2026-12-04. 16번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 트레일러의 형식은 [approval-in-git.md](approval-in-git.md)가 정한다.
 
 많은 저장소가 커밋 메시지의 트레일러를 규칙으로 요구한다. DCO의 `Signed-off-by`, 에이전트나 짝의 기여를 밝히는 `Co-authored-by`, 리뷰 도구의
 `Change-Id`, 저장소가 정한 리뷰나 작업 단위의 트레일러가 그렇다. 그런 저장소의 commit-msg 훅은 그 줄이 git이 트레일러로 읽는 자리, 곧
@@ -53,6 +54,8 @@
 - 트레일러를 요구하는 저장소에서 `finish_step`이 훅의 트레일러 검사로 거절된 횟수. 도입 전에는 모든 단계가 거절되었다.
 - 단계 커밋 가운데 forge가 공동 작성자를 보인 커밋의 비율.
 
-## 확인할 것
+## 확인한 것
 
-- 트레일러를 마지막 문단에 요구하는 commit-msg 훅을 둔 저장소에서 단계가 커밋되는지.
+마지막 문단의 `Signed-off-by`를 요구하는 commit-msg 훅을 둔 저장소에서, 요약에 쓴 줄은 훅이 거절하고 `trailers`로 넘긴 줄은 받는 것을
+시험으로 확인했다. 모양이 틀린 키, `Steprail-`로 시작하는 키, 여러 줄이거나 빈 값은 아무것도 돌기 전에 거절된다. dev 배포의 시험
+이슈에서 Claude Code가 저장소의 규칙을 읽고 `trailers`로 넘긴 것은 한 번 보았다([premises.md](../premises.md)의 14절).

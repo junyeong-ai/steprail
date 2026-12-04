@@ -44,9 +44,3 @@ Steprail이 이슈에 다는 모든 댓글이 같은 틀을 따른다. 첫 줄�
 
 프로젝트가 기본 브랜치가 아닌 브랜치를 고정하면, 기준 커밋, 저장소 계약, 겹침, 풀 리퀘스트의 대상이 모두 그 브랜치를 따른다. 설계는
 [base-branch.md](base-branch.md)다.
-
-### 16. 저장소 트레일러
-
-저장소의 커밋 규칙이 요구하는 트레일러(`Signed-off-by`, `Co-authored-by`, 저장소가 정한 리뷰나 작업 단위의 트레일러)를 `finish_step`이 따로
-받아, Steprail의 트레일러와 같은 마지막 문단에 쓴다. 그래야 그런 저장소의 commit-msg 훅이 단계 커밋을 받는다. 설계는
-[repository-trailers.md](repository-trailers.md)다.
