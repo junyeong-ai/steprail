@@ -10,9 +10,9 @@ mod run;
 
 pub use cli::{
     Actor, AgentRun, Assignee, Blocker, Comment, Dependent, Doc, Issue, IssueRun, IssueScope,
-    MetadataValue, Multica, MulticaError, Named, NewIssue, PostedComment, Priority, Project,
-    ProjectResource, Repository, RunIssue, RunStart, RunState, StatusCatalog, StatusCategory,
-    StatusChange, TimelineEntry, User, Visibility,
+    MetadataValue, Multica, MulticaError, Named, NewAssignee, NewIssue, PostedComment, Priority,
+    Project, ProjectResource, Repository, RunIssue, RunStart, RunState, StatusCatalog,
+    StatusCategory, StatusChange, TimelineEntry, User, Visibility,
 };
 pub use ids::{
     ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,

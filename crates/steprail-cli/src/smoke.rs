@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use steprail_multica::{
-    Actor, AgentId, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, NewIssue,
-    RunContext, RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry, User,
+    Actor, AgentId, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, NewAssignee,
+    NewIssue, RunContext, RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry, User,
 };
 
 use crate::approval::{self, Unapproved, Writer};
@@ -202,7 +202,7 @@ fn observe(
         title: TITLE,
         description: DESCRIPTION,
         project,
-        assignee: Some(agent),
+        assignee: Some(NewAssignee::Agent(agent)),
         status: Some(&StatusKey::backlog()),
     })?;
     let mut beside = Vec::new();

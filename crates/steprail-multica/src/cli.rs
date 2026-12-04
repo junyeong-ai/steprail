@@ -65,10 +65,19 @@ pub struct NewIssue<'a> {
     pub description: &'a str,
     /// Its project: an id, or a prefix of one, as `multica issue create --project` takes it.
     pub project: &'a str,
-    /// The agent it is assigned to, if any.
-    pub assignee: Option<&'a AgentId>,
+    /// Whom it is assigned to, if anyone.
+    pub assignee: Option<NewAssignee<'a>>,
     /// The status it starts in, or Multica's default when `None`.
     pub status: Option<&'a StatusKey>,
+}
+
+/// Whom a new issue is assigned to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewAssignee<'a> {
+    /// A person, by their user id.
+    Member(&'a UserId),
+    /// A Multica agent.
+    Agent(&'a AgentId),
 }
 
 /// Which issues a listing reads.
@@ -679,7 +688,11 @@ impl Multica {
             "json",
         ];
         if let Some(assignee) = issue.assignee {
-            args.extend(["--assignee-id", assignee.as_ref()]);
+            let id = match assignee {
+                NewAssignee::Member(user) => user.as_ref(),
+                NewAssignee::Agent(agent) => agent.as_ref(),
+            };
+            args.extend(["--assignee-id", id]);
         }
         if let Some(status) = issue.status {
             args.extend(["--status", status.as_ref()]);

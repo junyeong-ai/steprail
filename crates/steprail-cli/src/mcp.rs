@@ -191,8 +191,9 @@ struct FinishStep {
 
 #[tool_router]
 impl Server {
-    /// Creates a Multica issue from the requirements refined in this session and links the
-    /// session to it on its branch, which the issue records: `branch` when given, else
+    /// Creates a Multica issue from the requirements refined in this session, assigned to the
+    /// person the session works for, and links the session to it on its branch, which the issue
+    /// records: `branch` when given, else
     /// `steprail/<issue key>`, made from the current commit when it does not exist; uncommitted
     /// changes come along. A branch that is the base branch, or that an unfinished issue records in
     /// this checkout's repository, is refused before the issue is created. Use it for work that has no issue yet, and `open_issue` for an issue

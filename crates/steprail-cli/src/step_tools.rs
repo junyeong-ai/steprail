@@ -12,8 +12,8 @@ use steprail_contract::{
     PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
-    Actor, Assignee, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue,
-    RepositoryIdentity, RunContext, RunId, RunStart, StatusKey, TimelineEntry,
+    Actor, Assignee, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewAssignee,
+    NewIssue, RepositoryIdentity, RunContext, RunId, RunStart, StatusKey, TimelineEntry,
 };
 use tempfile::TempDir;
 
@@ -419,11 +419,12 @@ impl StepTools {
                 &repository,
             )?;
         }
+        let person = self.multica.signed_in_user()?;
         let issue = self.multica.create_issue(&NewIssue {
             title,
             description,
             project: project.id.as_ref(),
-            assignee: None,
+            assignee: Some(NewAssignee::Member(&person.id)),
             status: None,
         })?;
         let not_made = |source| StepError::BranchNotMade {
@@ -449,7 +450,7 @@ impl StepTools {
             issue_branch::follow(&self.git, &branch, Checkout::Person).map_err(not_made)?;
         self.record_branch(&issue, &branch, &repository)?;
         Ok(format!(
-            "Created {key} ({id}) and linked this session to it on the branch `{branch}`, {how}, which the issue now records. \
+            "Created {key} ({id}), assigned it to you and linked this session to it on the branch `{branch}`, {how}, which the issue now records. \
              Uncommitted changes came along. {base} End each step with finish_step.",
             key = issue.key,
             id = issue.id,
@@ -2118,6 +2119,7 @@ case "$1 $2" in
       *) printf '%s' "$APP_12" ;;
     esac ;;
   "issue create")
+    printf '%s\n' "$@" > "$(dirname "$0")/create-args"
     cat > "$(dirname "$0")/created"
     printf '%s' '{"id": "issue-13", "identifier": "APP-13", "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}' ;;
   "issue metadata") printf '%s\n' "$@" >> "$(dirname "$0")/metadata-args" ;;
@@ -3920,13 +3922,19 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             .create_issue("Reset", "Reset a forgotten password.", "app", None)
             .unwrap();
         assert!(
-            created.starts_with("Created APP-13 (issue-13) and linked this session to it on the branch `steprail/APP-13`, made now from `steprail/APP-12`, which the issue now records."),
+            created.starts_with("Created APP-13 (issue-13), assigned it to you and linked this session to it on the branch `steprail/APP-13`, made now from `steprail/APP-12`, which the issue now records."),
             "{created}"
         );
         assert!(
             fs::read_to_string(&written)
                 .unwrap()
                 .contains("\n--value\nsteprail/APP-13\n")
+        );
+        assert!(
+            fs::read_to_string(root.path().join("create-args"))
+                .unwrap()
+                .contains("\n--assignee-id\nkim\n"),
+            "the issue a local session creates is the signed-in person's"
         );
     }
 
