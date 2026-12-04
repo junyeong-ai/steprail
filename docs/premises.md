@@ -470,4 +470,5 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 텔레메트리 | 실행 | Codex 실행 파일에 OpenTelemetry 내보내기(`[otel]`, otlp-http)와 `codex.api_request` 같은 사건이, Claude Code 실행 파일에 `CLAUDE_CODE_ENABLE_TELEMETRY`, `claude_code.token.usage`, `claude_code.cost.usage`가 있다 |
 | MCP 서버가 받는 클라이언트 정보 | 실행 | 두 CLI 모두 첫 요청 `server/discover`의 `_meta`에 클라이언트 정보를 실었다. Claude Code는 `claude-code`(title `Claude Code`) 2.1.336, Codex는 `codex-mcp-client`(title `Codex`) 0.173.0이었다 |
 | MCP 서버가 받는 세션 id | 실행 | Claude Code(`claude -p`)는 MCP 서버의 환경에 그 세션의 id를 `CLAUDE_CODE_SESSION_ID`로 넣었고, 출력의 `session_id`와 같았다. Codex(`codex exec`)는 `env_vars`에 `CODEX_THREAD_ID`와 `CODEX_SESSION_ID`를 적어도 넘기지 않았다 |
+| 세션 id와 텔레메트리 | 실행 | 이 기계의 Claude Code 대화형 세션이 자식 프로세스에 넘긴 `CLAUDE_CODE_SESSION_ID`와, 그 세션이 OpenTelemetry로 내보내 로컬 수집기에 남은 요청 기록의 `session_id`가 같았다 |
 | 신뢰하지 않은 폴더의 Codex | 실행 | 신뢰하지 않은 git 저장소에서 `codex exec`에 `-c mcp_servers.<이름>.command=…`로 준 MCP 서버가 떴다 |
