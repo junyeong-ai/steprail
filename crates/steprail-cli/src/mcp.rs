@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use steprail_contract::schemas;
 
-use crate::step_tools::{InFlightScope, Relating, StepError, StepTools};
+use crate::step_tools::{InFlightScope, Relating, RepositoryTrailer, StepError, StepTools};
 
 /// What the agent CLI reads first: the order the step tools expect.
 const INSTRUCTIONS: &str = "\
@@ -151,8 +151,13 @@ struct FinishStep {
     /// The commit subject, one line, written as the repository's commit conventions require.
     title: String,
     /// What the step did and why, for the people following the issue: the commit body and the
-    /// step report's text.
+    /// step report's text. Never end it with trailer lines: they stay in the body.
     summary: String,
+    /// The trailers the repository's commit conventions require, such as `Signed-off-by` or
+    /// `Co-authored-by`, in the order they are written after the step tools' own in the message's
+    /// last paragraph. Leave it empty when the conventions ask for none.
+    #[serde(default)]
+    trailers: Vec<RepositoryTrailer>,
 }
 
 #[tool_router]
@@ -225,13 +230,14 @@ impl Server {
     /// repository declares a pictures command, the report shows the pictures of the base commit and
     /// the step commit that differ; pictures that cannot be taken leave the step standing. When a check
     /// fails nothing is committed: fix what its output says and call it again. Call it at the end
-    /// of each step instead of committing yourself.
+    /// of each step instead of committing yourself. Trailers the repository's commit conventions
+    /// require go in `trailers`, never in the summary.
     #[tool]
     async fn finish_step(
         &self,
         Parameters(input): Parameters<FinishStep>,
     ) -> Result<String, String> {
-        self.call(move |tools| tools.finish_step(&input.title, &input.summary))
+        self.call(move |tools| tools.finish_step(&input.title, &input.summary, &input.trailers))
             .await
     }
 
