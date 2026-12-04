@@ -430,20 +430,20 @@ impl Git {
     }
 
     /// The paths the remote's `branch`, as last fetched, changed since it left the remote's
-    /// `base_branch`.
+    /// `base_branch`. A renamed file counts at both of its paths.
     pub(crate) fn changed_on(
         &self,
         branch: &str,
         base_branch: &str,
     ) -> Result<Vec<String>, GitError> {
         let range = format!("{}...{}", remote_ref(base_branch), remote_ref(branch));
-        self.paths(&["diff", "--name-only", "-z", &range])
+        self.paths(&["diff", "--name-only", "--no-renames", "-z", &range])
     }
 
     /// The paths this checkout changed since `base`: in commits, in uncommitted changes, and in
-    /// files git does not track yet.
+    /// files git does not track yet. A renamed file counts at both of its paths.
     pub(crate) fn changed_since(&self, base: &CommitSha) -> Result<Vec<String>, GitError> {
-        let mut paths = self.paths(&["diff", "--name-only", "-z", &base.0])?;
+        let mut paths = self.paths(&["diff", "--name-only", "--no-renames", "-z", &base.0])?;
         paths.extend(self.paths(&["ls-files", "--others", "--exclude-standard", "-z"])?);
         paths.sort_unstable();
         paths.dedup();
@@ -646,6 +646,40 @@ mod tests {
                     Some("comment-1")
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_renamed_file_counts_as_changed_at_both_of_its_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let commit = |message: &str| {
+            git(
+                root.path(),
+                &[
+                    "-c",
+                    "user.name=Someone",
+                    "-c",
+                    "user.email=someone@example.com",
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    message,
+                ],
+            );
+        };
+        git(root.path(), &["init", "--quiet", "--initial-branch=main"]);
+        git(root.path(), &["config", "diff.renames", "true"]);
+        std::fs::write(root.path().join("old.txt"), "the same lines\n".repeat(20)).unwrap();
+        git(root.path(), &["add", "old.txt"]);
+        commit("start");
+        let repository = Git::discover(root.path()).unwrap();
+        let start = repository.head().unwrap();
+        git(root.path(), &["mv", "old.txt", "new.txt"]);
+        commit("rename");
+
+        assert_eq!(
+            repository.changed_since(&start).unwrap(),
+            ["new.txt".to_owned(), "old.txt".to_owned()]
         );
     }
 
