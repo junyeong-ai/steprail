@@ -429,5 +429,7 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 계약을 쓰기 전에 리소스를 읽는지 | 실행 | 14번 마일스톤의 단계 도구를 붙이고, `Makefile`만 있는 빈 저장소에서 두 CLI에 한 번씩 같은 말로 `steprail.toml`을 쓰게 했다. 검사 둘과 `gh`로 여는 풀 리퀘스트를 말했고 리소스는 말하지 않았다. 두 CLI 모두 단계 도구의 리소스 목록을 보고 `steprail.toml`의 스키마를 읽은 뒤 계약을 썼고, 두 계약 모두 저장소 계약의 파서를 지났다. Claude Code(`claude -p`)는 checkout 밖으로 옮긴 바이너리를 썼고 스키마만으로 풀 리퀘스트 명령을 썼다. Codex(`codex exec`)는 checkout 안의 바이너리를 썼는데, 그 경로로 Steprail checkout을 찾아 안내서의 `gh` 예시도 읽었다 |
 | 저장소의 `.codex/config.toml`에 둔 MCP 서버 | 실행 | 그 파일에 단계 도구를 둔 빈 저장소에서 `codex exec`를 띄우자, 신뢰하지 않은 프로젝트의 설정은 꺼져 있다는 경고가 나왔고 모델은 단계 도구가 없다고 답했다. 경고는 `codex exec --trust`로 그 프로젝트의 설정과 MCP 서버를 허용하라고 안내했다. `--trust`는 사용자의 `~/.codex/config.toml`에 `[projects."<경로>"]`와 `trust_level = "trusted"`를 남겼고, 그 뒤로는 경고 없이 단계 도구가 붙었다 |
 | 신뢰가 미치는 범위 | 실행 | 저장소의 상위 폴더만 신뢰한 항목으로는 그 저장소의 설정이 꺼진 채였다. 신뢰한 저장소에 `-c projects."<경로>".trust_level="untrusted"`를 주어도, 신뢰하지 않은 저장소에 `"trusted"`를 주어도 결과가 바뀌지 않았다. git 저장소가 아닌 폴더에서 돌린 `codex exec --trust`는 항목을 남기지 않았다 |
+| 이슈를 말하지 않고 시작한 Codex 세션 | 실행 | 15번 마일스톤의 첫 줄을 단 단계 도구를, 신뢰한 저장소의 `.codex/config.toml`에 `env_vars`(그 환경에 없는 이름 하나 포함)와 함께 두었다. 브랜치 `steprail/APP-12`에서 README의 제목만 바꾸라고 한 번 시켰다. Codex는 파일을 고치기 전에 단계 도구 목록을 보고 `open_issue`와 `list_work_in_flight`를 불렀다. 단계 도구의 `PATH`에서 `multica`를 뺀 탓에 둘 다 실패하자, 에이전트가 `multica`를 `PATH`에 넣고 단계 도구를 직접 띄우는 스크립트를 돌렸다. 그 스크립트는 workspace-write 샌드박스 안에서 Multica 서버의 주소를 찾지 못했다. 그 뒤 파일을 고치고, 커밋은 보류했다고 답했다 |
 
-확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰를 묻는 화면.
+확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. Codex
+로컬 세션의 `finish_step`이 실제 Multica 이슈에 단계를 남기는지.
