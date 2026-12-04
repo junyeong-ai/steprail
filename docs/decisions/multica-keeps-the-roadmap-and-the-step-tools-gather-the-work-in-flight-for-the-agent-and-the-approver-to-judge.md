@@ -92,11 +92,16 @@ created: 2026-11-29
 같은 날 메인테이너가 checkout이 push 전의 일을 이슈에 스냅숏으로 게시하고, 저장소가 선언한 범위가 같은 이슈끼리 서로 알리며, 저장소를
 구별하게 정했다([checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)). 이 변경으로 결정의 2번, 3번과 결과를 고쳤다.
 
+같은 날 메인테이너가 Steprail은 checkout, 사람, 저장소를 가로지르는 일을 맡고 저장소의 엔지니어링은 대체하지 않으며, 기록을 둘 자리는
+누가 보아야 하는지로 정한다고 했다([steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md](steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md)).
+이 변경으로 결정의 1번과 결과를 고쳤다.
+
 ## Decision
 
-1. **로드맵, 우선순위, 누가 무엇을 맡았는지, 작업 사이의 의존은 Multica가 맡는다.** 이슈의 담당과 status가 점유이고, 차단 관계와 단계가
-   순서다. Steprail은 잠금, 점유, 원장, 충돌 행렬 같은 자기 상태를 두지 않는다. 이슈를 나누는 일은 Multica CLI로 하고, Multica의 나누는
-   규칙을 따른다.
+1. **팀이 함께 보는 로드맵, 우선순위, 누가 무엇을 맡았는지, 작업 사이의 의존은 Multica가 맡는다.** 이슈의 담당과 status가 점유이고,
+   차단 관계와 단계가 순서다. Steprail은 잠금, 점유, 원장, 충돌 행렬 같은 자기 상태를 두지 않는다. 이슈를 나누는 일은 Multica CLI로 하고, Multica의 나누는
+   규칙을 따른다. 에이전트가 읽고 코드와 함께 바뀌는 작업 기록은 저장소가 git에 둘 수 있고, Steprail은 그것을 Multica로 옮기라고 하지
+   않는다.
 2. **진행 중인 작업은 끝나지 않은 이슈다. 이슈 옆에서는 그 이슈의 프로젝트, 같은 저장소를 기록한 이슈, 그 이슈에 차단 관계로 이어진
    이슈에서, 워크스페이스에서는 모든 프로젝트나 이름으로 고른 프로젝트에서 모은다.** 이슈마다 담당, status, 우선순위, 차단 관계, 최신 플랜 리비전을 Multica에서 읽는다.
    - 이슈 옆에서는 겹침도 모은다. 겹침은 같은 저장소를 기록한 이슈끼리, 그 이슈가 기록한 브랜치가 기준 커밋 뒤에 실제로 바꾼 경로와 그
@@ -117,7 +122,7 @@ created: 2026-11-29
 
 ## Consequences
 
-- 사람은 로드맵을 Multica의 프로젝트, 상위 이슈, 단계, 우선순위로 관리한다. Steprail이 따로 두는 로드맵은 없다.
+- 팀은 함께 보는 로드맵을 Multica의 프로젝트, 상위 이슈, 단계, 우선순위로 관리한다. Steprail이 따로 두는 로드맵은 없다.
 - 진행 중인 작업이 서로 보이려면, 로컬 세션과 실행이 모두 이슈가 기록한 브랜치를 써야 한다. push하지 않은 이슈의 경로는 그 checkout이
   게시하는 동안에만 보인다. 브랜치를 기록하지 않았거나 push도 게시도 하지 않은 이슈의 경로는 보이지 않지만, 그 이슈의 status와 플랜
   리비전은 Multica에 보인다.
