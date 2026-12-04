@@ -528,3 +528,24 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 받은편지함의 읽음 | 코드 | 받는 사람마다 따로 있다. 웹은 이슈를 화면에 여는 동안 그 이슈의 항목을 읽음으로 한다. 댓글을 쓴 사람 자신에게는 항목이 오지 않는다 |
 | 구독 | 코드 | 이슈에 댓글을 단 사람은 그 이슈를 구독한다(`commenter`) |
 | 댓글과 이슈의 활동 시각 | 코드, 실행 | 코드: 댓글을 다는 문장이 그 이슈의 `updated_at`과 `last_activity_at`을 함께 올린다(`CreateComment`). 글을 바꾼 수정도 `last_activity_at`을 올린다. 메타데이터를 쓰는 문장은 `clock_timestamp()`로 찍는다. 실행: `issue list`의 `last_activity_at`은 마이크로초까지 왔다 |
+
+## 19. 자기 하네스가 없는 저장소의 도입 경로
+
+2026-12-05, 팀이 운영하는 dev 배포(v0.14.0)에 시험 프로젝트를 만들고, 하네스가 없는 시험 저장소에서 README와
+[local-sessions.md](guides/local-sessions.md)의 도입 순서를 밟았다. 시험 저장소는 Python 패키지 하나다. 검사는 `Makefile`과 CI
+워크플로에만 적혀 있고, 풀 리퀘스트는 저장소의 도구 `scripts/open-pr`가 연다. 원격은 이 기계의 bare 저장소였고, 그 도구는 원격 옆에
+기록을 남기고 `example.com`의 주소를 냈다. 세션은 셋이다. 도입은 Claude Code(`claude -p`, sonnet)가 했고, 첫 일과 고친 뒤의 확인은
+Codex 0.174.0(`codex exec`, `workspace-write`, 안내서의 `-c` 플래그)이 했다. 확인에 쓴 것은 모두 지웠다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 도입 이슈 | 실행 | "이 저장소에 Steprail을 들이려고 해"로 시작하는 말로 한 번 시켰다. 에이전트는 `multica project list`로 프로젝트의 id를 찾아 이슈를 만들고, 단계 도구의 리소스에서 `steprail.toml`의 스키마를 읽었다. 검사 둘을 `Makefile`의 목표로, 풀 리퀘스트를 `scripts/open-pr`에 `STEPRAIL_*` 변수를 넘기는 명령으로 썼다. 플랜을 올리고 한 단계로 마쳤으며, 기준 커밋에 계약이 없어 검사는 돌지 않았다 |
+| 커밋하지 않은 등록 파일 | 실행 | 에이전트는 `.mcp.json`을 시키지 않은 변경으로 보고 `.git/info/exclude`에 넣어 커밋에서 뺐다 |
+| 첫 일 | 실행 | 도입 커밋을 사람이 병합한 뒤, Codex에 `--lines` 옵션을 더하는 일을 이슈로 만들어 리뷰에 넘기라고 한 번 시켰다. 플랜, 검사 둘을 지난 단계 커밋, 저장소의 도구로 연 풀 리퀘스트와 검토 요약이 이슈에 남았다 |
+| 제목으로 말한 프로젝트 | 실행 | 그때의 `create_issue`는 프로젝트의 제목을 받지 않았고, Codex 샌드박스 안의 `multica project list`는 서버에 닿지 못했다. 에이전트는 시험 폴더에 남아 있던 앞 세션의 기록에서 id를 찾았다. 제목을 받게 고친 뒤에는 같은 조건의 세션이 첫 호출에 이슈를 만들었다 |
+| 만든 이슈의 담당 | 실행 | 고치기 전의 `create_issue`가 만든 이슈는 담당이 없었다. 고친 뒤에는 로그인한 member가 담당이었고, `issue list --assignee-id`로 찾혔다 |
+| 두 이슈의 겹침 | 실행 | 고친 뒤의 세션에서 `list_work_in_flight`가 앞 이슈의 push한 브랜치도 README를 바꿨다고 보였다. 에이전트는 그 브랜치의 README를 읽은 뒤 고쳤고, 단계 보고도 그 겹침을 적었다 |
+| 이슈의 status | 실행 | 세 이슈 모두 풀 리퀘스트를 연 뒤에도 `todo`였다. 단계 도구는 status를 옮기지 않는다([pull-requests.md](design/pull-requests.md)) |
+
+확인하지 않은 것: 다른 기계에서 처음 설치하는 일(Steprail의 checkout은 이 기계에만 있다). GitHub의 풀 리퀘스트(10절에서 실행으로
+확인한 `gh` 명령은 그대로다). 대화형 세션. 두 번째 member.
