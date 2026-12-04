@@ -3,7 +3,7 @@
 상태: 구현, 2026-11-29. 3번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md),
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
-[steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](../decisions/steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)다.
+[steprail-leaves-the-network-to-the-organization.md](../decisions/steprail-leaves-the-network-to-the-organization.md)다.
 
 이 마일스톤으로, 사람이 자기 checkout의 루트에서 연 Claude Code 세션이 Multica 이슈를 만들거나 이어받는다. 단계마다 검사를 지난 커밋이
 트레일러를 달고 push되고, 이슈에 단계 보고가 남는다. 다른 PC에서는 그 이슈에서 지켜본다. 플랜 리비전과 승인은 5번, PR은 6번에서 더한다.

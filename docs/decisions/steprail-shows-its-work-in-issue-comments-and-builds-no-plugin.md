@@ -34,7 +34,7 @@ created: 2026-11-29
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](steprail-runs-on-multica-through-the-surfaces-it-promises.md)의 부분과 표면,
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md)의
 패널에 관한 결정,
-[steprail-ships-as-source-and-leaves-the-network-to-the-organization.md](steprail-ships-as-source-and-leaves-the-network-to-the-organization.md)의
+[steprail-leaves-the-network-to-the-organization.md](steprail-leaves-the-network-to-the-organization.md)의
 플러그인 배포를 고쳤다.
 
 2026-12-03에 진행 중인 작업을 워크스페이스로 넓히면서 결정의 3번을 더했다. 메인테이너의 말과 고른 답은
