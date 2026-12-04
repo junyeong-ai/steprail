@@ -545,7 +545,23 @@ Codex 0.174.0(`codex exec`, `workspace-write`, 안내서의 `-c` 플래그)이 �
 | 제목으로 말한 프로젝트 | 실행 | 그때의 `create_issue`는 프로젝트의 제목을 받지 않았고, Codex 샌드박스 안의 `multica project list`는 서버에 닿지 못했다. 에이전트는 시험 폴더에 남아 있던 앞 세션의 기록에서 id를 찾았다. 제목을 받게 고친 뒤에는 같은 조건의 세션이 첫 호출에 이슈를 만들었다 |
 | 만든 이슈의 담당 | 실행 | 고치기 전의 `create_issue`가 만든 이슈는 담당이 없었다. 고친 뒤에는 로그인한 member가 담당이었고, `issue list --assignee-id`로 찾혔다 |
 | 두 이슈의 겹침 | 실행 | 고친 뒤의 세션에서 `list_work_in_flight`가 앞 이슈의 push한 브랜치도 README를 바꿨다고 보였다. 에이전트는 그 브랜치의 README를 읽은 뒤 고쳤고, 단계 보고도 그 겹침을 적었다 |
-| 이슈의 status | 실행 | 세 이슈 모두 풀 리퀘스트를 연 뒤에도 `todo`였다. 단계 도구는 status를 옮기지 않는다([pull-requests.md](design/pull-requests.md)) |
+| 이슈의 status | 실행 | 세 이슈 모두 풀 리퀘스트를 연 뒤에도 `todo`였다. 그때의 단계 도구는 status를 옮기지 않았다 |
 
 확인하지 않은 것: 다른 기계에서 처음 설치하는 일(Steprail의 checkout은 이 기계에만 있다). GitHub의 풀 리퀘스트(10절에서 실행으로
 확인한 `gh` 명령은 그대로다). 대화형 세션. 두 번째 member.
+
+## 20. 로컬 세션의 단계 도구가 옮기는 status
+
+2026-12-05, 팀이 운영하는 dev 배포(v0.14.0)에 시험 프로젝트를 만들고, 로컬 bare 원격을 둔 시험 checkout에서 단계 도구를 MCP로 직접 불렀다.
+에이전트 CLI는 띄우지 않았다. 실행의 에이전트가 받는 status 규칙은 같은 버전의 태그 소스(`runtime_config_sections.go`, `prompt.go`)에서
+읽었다. 확인에 쓴 것은 모두 지웠다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 실행의 에이전트가 받는 status 규칙 | 코드 | 프로젝트의 workflow 안내가 없으면, 이슈가 요구한 일을 시작할 때 `in_progress`를 먼저 쓰고, 넘기고 받아들여지기를 기다리면 `in_review`, 일이 이어지면 `in_progress`, 막히면 `blocked`다. `done`은 사람의 몫이고, 이 규칙은 built-in 키를 쓴다. workflow 안내가 있으면 그 단계와 명령, 또는 status마다의 뜻과 handoff를 따른다. 그 안내는 서버가 실행마다 만들어 넘긴다(`ProjectWorkflow.Brief`) |
+| 프로젝트의 workflow | 실행 | `project list`의 프로젝트마다 `workflow_id`가 있다. dev의 기본 workflow는 built-in status 일곱 개에 handler가 없었고, 그 workflow가 목록에 둔 프로젝트도 `workflow_id`는 null이었다 |
+| 단계 도구의 이동 | 실행 | `create_issue` 뒤 `todo`, 승인이 필요 없는 `post_plan` 뒤 `in_progress`, `finish_step` 뒤 그대로, `open_pull_request` 뒤 `in_review`, 다시 커밋한 단계 뒤 `in_progress`였다. 타임라인의 세 이동은 모두 로그인한 member가 한 것으로 남았고, 이슈의 실행은 없었다 |
+| backlog의 이슈 | 실행 | 사람이 backlog로 옮긴 이슈에서 단계를 커밋하자 status는 backlog 그대로였고, 답이 그렇다고 알렸다 |
+
+확인하지 않은 것: 자기 workflow를 둔 프로젝트(시험에 workflow를 만들지 않았다). 승인을 선언한 저장소에서 승인 뒤의 이동. 에이전트가 이 답을
+받고 하는 일.

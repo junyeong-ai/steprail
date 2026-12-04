@@ -69,6 +69,11 @@ id!(
     DocId
 );
 id!(
+    /// A Multica workflow's id: the statuses a project's issues move through and what entering
+    /// each hands off to.
+    WorkflowId
+);
+id!(
     /// A status's key, such as `todo`: what an issue records as its status and what
     /// `multica issue status` takes.
     StatusKey
@@ -86,6 +91,18 @@ impl StatusKey {
     #[must_use]
     pub fn todo() -> Self {
         Self("todo".to_owned())
+    }
+
+    /// The built-in status of work under way.
+    #[must_use]
+    pub fn in_progress() -> Self {
+        Self("in_progress".to_owned())
+    }
+
+    /// The built-in status of work handed over and awaiting acceptance.
+    #[must_use]
+    pub fn in_review() -> Self {
+        Self("in_review".to_owned())
     }
 
     /// The built-in status of work that was dropped.

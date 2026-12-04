@@ -276,7 +276,8 @@ impl Server {
     /// approves the revision by moving the issue out of backlog, and until then `finish_step`
     /// commits nothing. The same plan posted again posts no revision: it finishes the relations
     /// and the move to backlog that posting the latest revision left, and is refused when nothing
-    /// was left.
+    /// was left. In a local session, a plan that needs no approval moves the issue to
+    /// `in_progress`, as Multica tells a run's agent to when its work starts.
     #[tool]
     async fn post_plan(&self, Parameters(input): Parameters<PostPlan>) -> Result<String, String> {
         self.call_at_step_boundary(move |tools| tools.post_plan(&input.plan, &input.related))
@@ -292,7 +293,8 @@ impl Server {
     /// committed but its push or its report did not go through, call it again before changing any
     /// file: with nothing changed, it pushes what the remote lacks and posts the step reports the
     /// issue lacks. Call it at the end of each step instead of committing yourself. Trailers the
-    /// repository's commit conventions require go in `trailers`, never in the summary.
+    /// repository's commit conventions require go in `trailers`, never in the summary. In a local
+    /// session, a committed step moves the issue to `in_progress`, back from `in_review` too.
     #[tool]
     async fn finish_step(
         &self,
@@ -321,7 +323,9 @@ impl Server {
     /// summary on the issue: the URL, the commits with the plan revision each step was made under,
     /// the plan's approval and the checks. When a check fails, nothing is opened: fix what its
     /// output says, finish a step and call it again. Call it instead of opening a pull request
-    /// yourself.
+    /// yourself. In a local session, it then moves the issue to `in_review`. The step tools never
+    /// move an issue out of backlog, out of a finished status or in a project that follows a
+    /// workflow of its own, and no move starts a run.
     #[tool]
     async fn open_pull_request(
         &self,

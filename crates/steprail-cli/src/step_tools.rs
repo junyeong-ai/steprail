@@ -25,6 +25,7 @@ use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::issue_comment;
+use crate::issue_status::{self, Keep};
 use crate::new_comments::{self, Heard, ReadError};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
@@ -788,10 +789,13 @@ impl StepTools {
             .comment(&linked.issue.id, linked.reply_to.as_ref(), &content)?;
         let mut told = format!("Posted plan revision {number} on {}.", linked.issue.key);
         told.push_str(&self.record_relations(&linked.issue, number, &related, previous));
-        told.push_str(&match approved_by {
-            None => " This repository needs no approval of its plans; post the plan again whenever it changes.".to_owned(),
-            Some(_) => self.park(&linked.issue),
-        });
+        match approved_by {
+            None => {
+                told.push_str(" This repository needs no approval of its plans; post the plan again whenever it changes.");
+                told.push_str(&self.keep_status(&linked.issue, &StatusKey::in_progress()));
+            }
+            Some(_) => told.push_str(&self.park(&linked.issue)),
+        }
         Ok(told)
     }
 
@@ -968,6 +972,42 @@ impl StepTools {
         told
     }
 
+    /// In a local session, keeps `issue` in `wanted` as [`issue_status::keep`] says, starting no
+    /// run, and says what came of it; nothing when it is there already. A run's agent keeps its
+    /// issue's status itself, as Multica's brief tells it. A move that fails leaves the call
+    /// standing, since what it did is done: it is told instead.
+    fn keep_status(&self, issue: &Issue, wanted: &StatusKey) -> String {
+        if self.run.is_some() || issue.status == *wanted {
+            return String::new();
+        }
+        self.move_status(issue, wanted)
+            .unwrap_or_else(|error| format!(" Could not move {} to `{wanted}`: {error}", issue.key))
+    }
+
+    /// Reads what [`issue_status::keep`] needs of `issue` and does what it says.
+    fn move_status(&self, issue: &Issue, wanted: &StatusKey) -> Result<String, MulticaError> {
+        let catalog = self.multica.status_catalog()?;
+        let follows_workflow = match &issue.project {
+            Some(project) => self
+                .multica
+                .projects()?
+                .iter()
+                .any(|listed| listed.id == *project && listed.workflow.is_some()),
+            None => false,
+        };
+        Ok(
+            match issue_status::keep(&issue.status, wanted, &catalog, follows_workflow) {
+                Keep::Already => String::new(),
+                Keep::Left(left) => left.told(&issue.key),
+                Keep::Move => {
+                    self.multica
+                        .set_status(&issue.id, wanted, RunStart::Suppressed)?;
+                    format!(" Moved {} to `{wanted}`.", issue.key)
+                }
+            },
+        )
+    }
+
     /// Moves `issue` to backlog, where it awaits approval of its latest plan revision, and says
     /// what happens next.
     fn park(&self, issue: &Issue) -> String {
@@ -1104,7 +1144,7 @@ impl StepTools {
             pictured.as_ref(),
             in_flight.as_ref().err(),
             &linked.issue.key,
-        ))
+        ) + &self.keep_status(&linked.issue, &StatusKey::in_progress()))
     }
 
     /// Finishes what earlier calls of `finish_step` left when no file changed since: pushes
@@ -1328,12 +1368,14 @@ impl StepTools {
             linked.reply_to.as_ref(),
             &report.to_string(),
         );
-        Ok(tell_handed_over(
+        let mut told = tell_handed_over(
             &report,
             posted.map(drop),
             &linked.issue.key,
             self.run.is_some(),
-        ))
+        );
+        told.push_str(&self.keep_status(&linked.issue, &StatusKey::in_review()));
+        Ok(told)
     }
 
     /// What the issue's timeline holds for a review summary, judging the latest plan revision when
@@ -3072,18 +3114,48 @@ esac
         );
     }
 
+    /// What the fake `multica` was last asked to move APP-12 to, starting no run.
+    const MOVED_TO_IN_PROGRESS: &str = "issue\nstatus\nissue-9\nin_progress\n--no-start\n";
+
     #[test]
-    fn a_plan_without_approval_leaves_the_issue_where_it_is() {
+    fn a_plan_without_approval_moves_a_local_session_s_issue_to_in_progress_and_a_run_s_nowhere() {
         let root = tempfile::tempdir().unwrap();
-        let (_, tools) = checkout(root.path(), "version = 0\n");
+        let (work, tools) = checkout(root.path(), "version = 0\n");
         let told = tools.post_plan("1. Add the form.", &[]).unwrap();
-        assert!(told.contains("needs no approval"), "{told}");
+        assert!(
+            told.contains("needs no approval") && told.ends_with(" Moved APP-12 to `in_progress`."),
+            "{told}"
+        );
         assert!(
             !fs::read_to_string(root.path().join("comment.md"))
                 .unwrap()
                 .contains("승인")
         );
-        assert!(!root.path().join("status-args").exists());
+        let moved = root.path().join("status-args");
+        assert_eq!(fs::read_to_string(&moved).unwrap(), MOVED_TO_IN_PROGRESS);
+
+        fs::remove_file(&moved).unwrap();
+        fs::write(
+            root.path().join("tasks.json"),
+            r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
+        )
+        .unwrap();
+        let run = StepTools::new(
+            Git::discover(&work).unwrap(),
+            Multica::new(root.path().join("multica")),
+            Some(RunContext {
+                run: RunId::from("run-1"),
+                agent: steprail_multica::AgentId::from("agent-1"),
+            }),
+        );
+        let told = run
+            .post_plan("1. Add the form and its label.", &[])
+            .unwrap();
+        assert!(!told.contains("Moved"), "{told}");
+        assert!(
+            !moved.exists(),
+            "a run's agent keeps its issue's status itself"
+        );
     }
 
     fn relating(issue: &str, relation: Relation, note: &str) -> Relating {
@@ -3124,8 +3196,11 @@ esac
                 && posted.contains(" related=APP-8:duplicates\n```\n"),
             "{posted}"
         );
-        assert!(
-            !root.path().join("update-args").exists() && !root.path().join("status-args").exists()
+        assert!(!root.path().join("update-args").exists());
+        assert_eq!(
+            fs::read_to_string(root.path().join("status-args")).unwrap(),
+            MOVED_TO_IN_PROGRESS,
+            "the issue is moved to work on, not closed"
         );
     }
 
@@ -3375,8 +3450,12 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             told.starts_with(
                 "The pull request https://example.com/app/pull/7 holds `steprail/APP-12` up to "
             ) && told.contains("Checks passed: e2e (")
-                && told.ends_with("Posted it on APP-12."),
+                && told.ends_with("Posted it on APP-12. Moved APP-12 to `in_review`."),
             "{told}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("status-args")).unwrap(),
+            "issue\nstatus\nissue-9\nin_review\n--no-start\n"
         );
         assert_eq!(
             fs::read_to_string(root.path().join("pr-asked")).unwrap(),

@@ -12,6 +12,7 @@ mod git;
 mod hidden;
 mod issue_branch;
 mod issue_comment;
+mod issue_status;
 mod marker;
 mod mcp;
 mod new_comments;

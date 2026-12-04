@@ -16,7 +16,7 @@ pub use cli::{
 };
 pub use ids::{
     ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
-    UserId,
+    UserId, WorkflowId,
 };
 pub use repository::RepositoryIdentity;
 pub use run::{MissingVariable, RunContext};

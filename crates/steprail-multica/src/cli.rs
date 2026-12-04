@@ -9,7 +9,7 @@ use steprail_process::{Captured, output_within};
 
 use crate::ids::{
     ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
-    UserId,
+    UserId, WorkflowId,
 };
 use crate::repository::RepositoryIdentity;
 use crate::run::RunContext;
@@ -357,6 +357,9 @@ pub struct Project {
     pub title: String,
     /// Who can see it.
     pub visibility: Visibility,
+    /// The workflow of its own it follows, if any: Multica tells its runs' agents to move its issues
+    /// as that workflow says rather than by the built-in statuses.
+    pub workflow: Option<WorkflowId>,
 }
 
 impl Project {
@@ -1460,6 +1463,8 @@ struct ListedProject {
     id: String,
     title: String,
     visibility: String,
+    #[serde(default)]
+    workflow_id: Option<String>,
 }
 
 impl From<ListedProject> for Project {
@@ -1472,6 +1477,7 @@ impl From<ListedProject> for Project {
                 "private" => Visibility::Private,
                 _ => Visibility::Other(project.visibility),
             },
+            workflow: project.workflow_id.map(WorkflowId),
         }
     }
 }
@@ -1908,7 +1914,19 @@ mod tests {
             id: ProjectId(id.to_owned()),
             title: title.to_owned(),
             visibility: Visibility::Workspace,
+            workflow: None,
         }
+    }
+
+    #[test]
+    fn a_listed_project_says_whether_it_follows_a_workflow_of_its_own() {
+        let listed = parse_projects(
+            r#"[{"id": "p-1", "title": "App", "visibility": "workspace", "workflow_id": null},
+                {"id": "p-2", "title": "Web", "visibility": "private", "workflow_id": "wf-1"}]"#,
+        )
+        .unwrap();
+        assert_eq!(listed[0].workflow, None);
+        assert_eq!(listed[1].workflow, Some(WorkflowId("wf-1".to_owned())));
     }
 
     #[test]
