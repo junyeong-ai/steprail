@@ -412,3 +412,19 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | Autopilot | 코드, 문서 | 일정, 웹훅, 수동으로 시작한다. `create_issue`는 이슈를 만들어 에이전트에게 맡기고, `run_only`는 이슈 없이 실행을 건다. 커스텀 런타임 프로필의 명령은 그 프로토콜 계열의 에이전트 CLI처럼 말해야 한다 |
 | 댓글 렌더링 | 코드 | 웹과 데스크톱은 GFM 표, 작업 목록, Mermaid, `html title="…"` 블록(`sandbox="allow-scripts"` iframe), `$$` 수식, `<details>`를 그린다. 모바일은 Mermaid, HTML 블록, 수식을 코드로 보인다. `<details>`와 `<summary>`는 태그만 지우고 안의 글을 그대로 보인다(`apps/mobile/lib/markdown/preprocess.ts`의 `stripHtml`) |
 | 알림 | 코드 | 받은편지함 목록과 OS 알림은 댓글의 첫 부분을 날 텍스트 한 줄로 보인다. 웹의 받은편지함 행은 댓글 원문을 Markdown 기호까지 그대로 한 줄에 말줄임한다(`inbox-detail-label.tsx`). 댓글 메일 알림과 모바일 푸시는 없다 |
+
+## 14. 에이전트 CLI가 MCP 서버의 안내와 리소스를 모델에게 보이는 방식
+
+2026-12-04 Codex 0.173.0에서 확인했다. 빈 git 폴더에서 `codex exec`를 읽기 전용 샌드박스로 띄우고, `-c mcp_servers.steprail.*`로 단계
+도구를 붙였다. 단계 도구는 그때 설치되어 있던 main보다 앞선 빌드였고, 그 instructions도 첫 줄과 1~5번 목록으로 되어 있었다. 모델이 받은
+입력은 Codex의 세션 기록(`~/.codex/sessions`)에서 읽었다. Claude Code는 이 확인을 한 Claude Code 2.1.336 세션 자신의 시스템 프롬프트와
+도구 목록으로 보았고, steprail이 아닌 다른 MCP 서버들로 본 것이다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| Codex가 먼저 보이는 instructions | 실행 | 단계 도구는 지연 도구 이름공간 `mcp__steprail`로 올랐고, 그 설명은 instructions의 첫 줄이었다. 첫 줄이 곧 첫 문장이어서 어느 쪽으로 자르는지는 가리지 못했다. 1~5번 목록은 모델 입력에 없었고, 모델은 받은 instructions가 없다고 답했다 |
+| 이름공간을 불러온 뒤 | 실행 | 도구는 부르지 말고 이름공간만 불러오게 하자, instructions 전문이 여섯 도구의 설명마다 덧붙어 실렸다 |
+| Codex의 리소스 도구 | 실행 | 모델 입력에 `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`가 있었다. 서버 이름과 URI로 리소스를 읽는다 |
+| Claude Code의 instructions와 리소스 도구 | 관찰 | 연결된 MCP 서버의 instructions가 서버 이름 아래 전문으로 시스템 프롬프트에 실렸다. `ListMcpResourcesTool`과 `ReadMcpResourceTool`이 지연 도구로 있었다 |
+
+확인하지 않은 것: 두 CLI의 모델이 리소스를 스스로 찾아 읽는지. Codex가 저장소의 `.codex/config.toml`에 둔 MCP 서버를 붙이는지(5절).
