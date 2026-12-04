@@ -25,7 +25,7 @@ pub(crate) enum Unfollowed {
     /// A ref that is not a branch of the remote, such as a tag or a commit, where a run only
     /// starts.
     NotABranch(String),
-    /// Refs pinned among several repositories, with nothing to tell which one the checkout is.
+    /// Refs pinned among several repositories, none or more than one of which is the checkout's.
     SeveralRepositories,
 }
 
@@ -70,13 +70,26 @@ impl BaseBranch {
         Self::of(git, &repositories)
     }
 
-    /// The base branch in the checkout `git` of a project that lists `repositories`. A pinned ref
-    /// is read as the daemon reads it: `HEAD` names the default branch, and a branch of the
+    /// The base branch in the checkout `git` of a project that lists `repositories`. Of several, the
+    /// one that is the checkout's repository is followed, as Multica tells repositories apart. A
+    /// pinned ref is read as the daemon reads it: `HEAD` names the default branch, and a branch of the
     /// remote comes before a tag or a commit. A ref the checkout knows as neither a fetched branch,
     /// a tag nor a full commit hash is asked of the remote, and fetched when it is a branch there,
     /// since it may be newer than the clone. So a tag the checkout has is read as a tag even when
     /// the remote has an unfetched branch of the same name, a name git warns of as ambiguous.
     pub(crate) fn of(git: &Git, repositories: &[Repository]) -> Result<Self, BaseBranchError> {
+        let mut repositories: Vec<&Repository> = repositories.iter().collect();
+        if repositories.len() > 1 {
+            let here = git.repository()?;
+            let own: Vec<&Repository> = repositories
+                .iter()
+                .copied()
+                .filter(|repository| repository.identity() == here)
+                .collect();
+            if !own.is_empty() {
+                repositories = own;
+            }
+        }
         let pins: Vec<&str> = repositories
             .iter()
             .filter_map(|repository| repository.pinned_ref.as_deref())
@@ -144,7 +157,7 @@ impl BaseBranch {
                 name,
                 unfollowed: Some(Unfollowed::SeveralRepositories),
             } => format!(
-                "The base branch is `{name}`, the remote's default branch: the issue's project pins refs among several repositories, and nothing tells which one this checkout is."
+                "The base branch is `{name}`, the remote's default branch: the issue's project pins refs among several repositories, and lists this checkout's repository not once but none or several times."
             ),
         }
     }
@@ -240,6 +253,28 @@ mod tests {
             of(&[pinning(Some("develop")), pinning(None)]).unwrap(),
             default(Some(Unfollowed::SeveralRepositories))
         );
+        let origin = String::from_utf8(
+            Command::new("git")
+                .args(["remote", "get-url", "origin"])
+                .current_dir(&work)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let this = Repository {
+            url: origin.trim().to_owned(),
+            pinned_ref: Some("develop".to_owned()),
+        };
+        for listed in [
+            [this.clone(), pinning(Some("v1"))],
+            [pinning(Some("v1")), this.clone()],
+        ] {
+            assert_eq!(
+                of(&listed).unwrap(),
+                BaseBranch::Pinned("develop".to_owned())
+            );
+        }
         for unpinned in [
             &[][..],
             &[pinning(None)],
