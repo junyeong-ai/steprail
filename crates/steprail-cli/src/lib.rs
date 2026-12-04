@@ -14,6 +14,7 @@ mod issue_branch;
 mod issue_comment;
 mod marker;
 mod mcp;
+mod new_comments;
 mod output;
 mod pictures;
 mod plan_revision;

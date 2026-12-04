@@ -783,6 +783,58 @@ impl Multica {
         parse_comments(&stdout).map_err(|error| error.into_multica(&args))
     }
 
+    /// The comments on `issue` written after `since`, replies included, oldest first, at most 2000.
+    /// Multica gives when each was written to the second, and counts one written later within the
+    /// second `since` names as after it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn comments_since(
+        &self,
+        issue: &IssueId,
+        since: jiff::Timestamp,
+    ) -> Result<Vec<Comment>, MulticaError> {
+        let since = since.to_string();
+        let args = [
+            "issue",
+            "comment",
+            "list",
+            issue.as_ref(),
+            "--since",
+            since.as_str(),
+            "--output",
+            "json",
+        ];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_comments(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// The thread on `issue` that `comment` is in: its first comment and every reply, unfolded.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer, such as a comment no longer there.
+    pub fn thread(
+        &self,
+        issue: &IssueId,
+        comment: &CommentId,
+    ) -> Result<Vec<Comment>, MulticaError> {
+        let args = [
+            "issue",
+            "comment",
+            "list",
+            issue.as_ref(),
+            "--thread",
+            comment.as_ref(),
+            "--full",
+            "--output",
+            "json",
+        ];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_comments(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
     /// What `issue`'s timeline holds that Steprail reads: its comments and its status changes. A
     /// timeline holds at most the latest 2000 comments and the latest 2000 activities.
     ///
