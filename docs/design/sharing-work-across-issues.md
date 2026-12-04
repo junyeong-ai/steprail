@@ -1,6 +1,6 @@
 # 이슈 사이에서 push 전의 작업과 물음을 나누기
 
-상태: 설계, 2026-12-04. 21번(게시), 22번(범위 알림), 23번(문의와 새 댓글) 마일스톤이다. 근거는
+상태: 구현, 2026-12-04. 21번(게시), 22번(범위 알림), 23번(문의와 새 댓글) 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
 [checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](../decisions/checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)이고,
 기대는 Multica의 동작은 [premises.md](../premises.md)의 13절과 18절에 있다.
 
