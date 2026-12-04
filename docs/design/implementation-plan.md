@@ -24,4 +24,8 @@
 
 ## 마일스톤
 
-끝나지 않은 마일스톤은 없다.
+### 24. 자기 기록이 없는 저장소의 도입
+
+Steprail을 처음 보는 사람이 README 하나에서 이것이 무엇이고 어떤 저장소에 맞으며 어떻게 시작하는지 안다. 자기 하네스가 없는 저장소 하나에서
+[local-sessions.md](../guides/local-sessions.md)의 "저장소에 들이기"를 설치부터 첫 풀 리퀘스트까지 실제로 밟고, 막힌 곳만 고친다. 범위는
+[steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md](../decisions/steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md)가 말한다.
