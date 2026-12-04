@@ -526,6 +526,8 @@ fn metadata_filter(key: &str, value: &str) -> String {
 /// `MULTICA_HTTP_TIMEOUT` says otherwise, and a call makes a few, so one that runs longer is taken
 /// to hang and is stopped rather than holding the step tools.
 const LIMIT: Duration = Duration::from_mins(5);
+/// The status the CLI exits with when what it was asked for is not found (`ExitNotFound`).
+const NOT_FOUND: i32 = 4;
 /// How long `multica repo checkout` may run: it clones or fetches the repository, as long as a
 /// `git` call the step tools make may.
 const CHECKOUT_LIMIT: Duration = Duration::from_mins(30);
@@ -810,16 +812,18 @@ impl Multica {
         parse_comments(&stdout).map_err(|error| error.into_multica(&args))
     }
 
-    /// The thread on `issue` that `comment` is in: its first comment and every reply, unfolded.
+    /// The thread on `issue` that `comment` is in: its first comment and every reply, unfolded, or
+    /// `None` when Multica has no such comment there, as when it was deleted. The CLI exits with 4
+    /// for what is not found, as it tells scripts to branch on.
     ///
     /// # Errors
     ///
-    /// Returns why the CLI gave no usable answer, such as a comment no longer there.
+    /// Returns why the CLI gave no usable answer.
     pub fn thread(
         &self,
         issue: &IssueId,
         comment: &CommentId,
-    ) -> Result<Vec<Comment>, MulticaError> {
+    ) -> Result<Option<Vec<Comment>>, MulticaError> {
         let args = [
             "issue",
             "comment",
@@ -831,8 +835,15 @@ impl Multica {
             "--output",
             "json",
         ];
-        let stdout = self.call(&args, None, None)?.stdout;
-        parse_comments(&stdout).map_err(|error| error.into_multica(&args))
+        match self.call(&args, None, None) {
+            Ok(answer) => parse_comments(&answer.stdout)
+                .map(Some)
+                .map_err(|error| error.into_multica(&args)),
+            Err(MulticaError::Failed { status, .. }) if status.code() == Some(NOT_FOUND) => {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// What `issue`'s timeline holds that Steprail reads: its comments and its status changes. A

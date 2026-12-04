@@ -1,7 +1,8 @@
 //! The `steprail` command. `steprail mcp` serves the step tools to an agent CLI, which starts it
 //! as an MCP server at the root of a checkout, in a local session or in a Multica run.
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
-//! `steprail publish` publishes a checkout's work to its issue.
+//! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
+//! a question for it.
 
 use clap::{Parser, Subcommand};
 
@@ -28,6 +29,10 @@ enum Command {
     /// often as you like, such as from a hook or a timer; it writes only what changed. `--all`
     /// publishes every worktree of the clone.
     Publish(steprail_cli::PublishArgs),
+    /// Ask another issue a question on that issue, for the issue this checkout's branch records.
+    /// The question is recorded there, and the answers in its thread come back as that issue's new
+    /// comments.
+    Ask(steprail_cli::AskArgs),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -36,6 +41,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Mcp => steprail_cli::serve_step_tools().await?,
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),
         Command::Publish(args) => print!("{}", steprail_cli::publish(&args)?),
+        Command::Ask(args) => print!("{}", steprail_cli::ask(&args)?),
     }
     Ok(())
 }

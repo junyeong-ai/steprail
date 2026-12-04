@@ -1,22 +1,24 @@
-//! New comments: what a checkout has not yet read of its issue's conversation. The step tools at a
-//! step boundary show them to the session and mark them read, so every session and hook of one
-//! checkout reads each comment once, whenever it was opened. A checkout keeps, for each issue, where
-//! it has read up to in its git common directory, which its worktrees share; nothing is written to
-//! Multica, whose inbox read state belongs to the person.
+//! New comments: what a checkout has not yet read of its issue's conversation, the answers to the
+//! questions the issue asked on other issues included. The step tools at a step boundary show them
+//! to the session and mark them read, so every session and hook of one checkout reads each comment
+//! once, whenever it was opened. A checkout keeps, for each issue, where it has read up to in its
+//! git common directory, which its worktrees share; nothing is written to Multica, whose inbox read
+//! state belongs to the person.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use steprail_multica::{Comment, Issue, IssueId, Multica, MulticaError, TimelineEntry};
+use steprail_multica::{Actor, Comment, Issue, IssueId, Multica, MulticaError, TimelineEntry};
 
 use crate::git::{Git, GitError};
 use crate::marker;
 use crate::plan_revision;
 use crate::pull_request;
+use crate::question::{self, Question};
 use crate::step_report;
 
 /// Where a checkout has read an issue's conversation up to.
@@ -26,6 +28,9 @@ struct ReadPosition {
     at: Timestamp,
     /// The comments read that were written in that second, which a read from it gives again.
     ids: BTreeSet<String>,
+    /// The questions the issue asked on other issues, whose threads are read with it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    questions: BTreeSet<Question>,
 }
 
 impl ReadPosition {
@@ -33,6 +38,7 @@ impl ReadPosition {
     const START: Self = Self {
         at: Timestamp::UNIX_EPOCH,
         ids: BTreeSet::new(),
+        questions: BTreeSet::new(),
     };
 
     /// Whether `comment` was written after this position.
@@ -41,9 +47,11 @@ impl ReadPosition {
             || comment.created_at == self.at && !self.ids.contains(comment.id.as_ref())
     }
 
-    /// The position after this one and every comment of `read`.
+    /// The position after this one and every comment of `read`, knowing the questions those of
+    /// them on the issue record.
     fn past<'a>(mut self, read: impl IntoIterator<Item = &'a Comment>) -> Self {
         for comment in read {
+            self.questions.extend(Question::recorded_in(comment));
             if comment.created_at > self.at {
                 self.at = comment.created_at;
                 self.ids.clear();
@@ -54,6 +62,13 @@ impl ReadPosition {
         }
         self
     }
+}
+
+/// A new comment, and the question it answers when it is a reply in the thread of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Heard {
+    pub(crate) comment: Comment,
+    pub(crate) answering: Option<Question>,
 }
 
 /// Why the new comments could not be read or marked read.
@@ -90,28 +105,120 @@ pub(crate) fn ensure(git: &Git, multica: &Multica, issue: &Issue) -> Result<(), 
     Ok(())
 }
 
-/// The comments on `issue` the checkout `git` has not read, other than reports of its work and
-/// deleted ones, oldest first, which it marks read.
+/// The comments on `issue` the checkout `git` has not read, and the replies to the questions it
+/// asked, other than reports of its work, records of its questions and deleted comments, oldest
+/// first, which it marks read. A question deleted on its issue is no longer read.
 pub(crate) fn read_new(
     git: &Git,
     multica: &Multica,
     issue: &Issue,
-) -> Result<Vec<Comment>, ReadError> {
+) -> Result<Vec<Heard>, ReadError> {
     let held = Held::hold(git, &issue.id)?;
     let position = match held.read()? {
         Some(position) => position,
         None => start(&multica.timeline(&issue.id)?),
     };
-    let read: Vec<Comment> = multica
+    let here: Vec<Comment> = multica
         .comments_since(&issue.id, position.at)?
         .into_iter()
         .filter(|comment| position.precedes(comment))
         .collect();
-    held.write(&position.past(&read))?;
-    Ok(read
+    let mut next = position.clone().past(&here);
+    let mut heard: Vec<Heard> = here
         .into_iter()
-        .filter(|comment| !comment.deleted && !reports_work(comment))
+        .map(|comment| Heard {
+            comment,
+            answering: None,
+        })
+        .collect();
+    for asked in next.questions.clone() {
+        match multica.thread(&asked.issue_id(), &asked.comment_id())? {
+            Some(thread) => heard.extend(
+                thread
+                    .into_iter()
+                    .filter(|reply| reply.id.as_ref() != asked.comment && position.precedes(reply))
+                    .map(|reply| Heard {
+                        comment: reply,
+                        answering: Some(asked.clone()),
+                    }),
+            ),
+            None => {
+                next.questions.remove(&asked);
+            }
+        }
+    }
+    next = next.past(heard.iter().map(|heard| &heard.comment));
+    name_members(multica, &mut heard);
+    held.write(&next)?;
+    heard.sort_by(|left, right| {
+        (left.comment.created_at, &left.comment.id)
+            .cmp(&(right.comment.created_at, &right.comment.id))
+    });
+    Ok(heard
+        .into_iter()
+        .filter(|heard| shown(&heard.comment))
         .collect())
+}
+
+/// The replies to `questions`, which a run asked, that `heard` does not hold, oldest first, which
+/// it then holds. A run reads no comment of its own issue, which Multica delivers to it.
+pub(crate) fn answers(
+    multica: &Multica,
+    questions: &[Question],
+    heard: &mut HashSet<String>,
+) -> Result<Vec<Heard>, MulticaError> {
+    let mut answers = Vec::new();
+    for asked in questions {
+        let Some(thread) = multica.thread(&asked.issue_id(), &asked.comment_id())? else {
+            continue;
+        };
+        answers.extend(
+            thread
+                .into_iter()
+                .filter(|reply| reply.id.as_ref() != asked.comment && shown(reply))
+                .filter(|reply| heard.insert(reply.id.to_string()))
+                .map(|reply| Heard {
+                    comment: reply,
+                    answering: Some(asked.clone()),
+                }),
+        );
+    }
+    name_members(multica, &mut answers);
+    answers.sort_by(|left, right| {
+        (left.comment.created_at, &left.comment.id)
+            .cmp(&(right.comment.created_at, &right.comment.id))
+    });
+    Ok(answers)
+}
+
+/// Names the members who wrote `heard`, which a comment listing gives by their user id alone, from
+/// the workspace's members, read only when one is unnamed. When they cannot be read, the comments
+/// still show, their authors as members without names, since a comment marked read is not shown
+/// again.
+fn name_members(multica: &Multica, heard: &mut [Heard]) {
+    let unnamed = |heard: &Heard| matches!(heard.comment.author, Actor::Member { name: None, .. });
+    if !heard.iter().any(unnamed) {
+        return;
+    }
+    let Ok(members) = multica.members() else {
+        return;
+    };
+    for heard in heard {
+        if let Actor::Member { user, name } = &mut heard.comment.author
+            && name.is_none()
+        {
+            *name = members
+                .iter()
+                .find(|member| member.id == *user)
+                .map(|member| member.name.clone());
+        }
+    }
+}
+
+/// Whether `comment` is shown as new: one that says something to the people and sessions
+/// following the work, rather than a deleted one or a record Steprail keeps.
+fn shown(comment: &Comment) -> bool {
+    !comment.deleted && !reports_work(comment) && !question::records_question(comment)
 }
 
 /// Marks read every comment of `timeline`, `issue`'s, which was just shown.
@@ -125,12 +232,16 @@ pub(crate) fn read_all(
     held.write(&position.past(comments_in(timeline)))
 }
 
-/// The position just after the latest report of the issue whose timeline is `timeline`.
+/// The position just after the latest report of the issue whose timeline is `timeline`, knowing
+/// every question the issue asked.
 fn start(timeline: &[TimelineEntry]) -> ReadPosition {
     let reported = comments_in(timeline)
         .filter(|comment| reports_work(comment))
         .map(|comment| comment.created_at)
         .max();
+    let questions = comments_in(timeline)
+        .filter_map(Question::recorded_in)
+        .collect();
     match reported {
         Some(at) => ReadPosition {
             at,
@@ -138,8 +249,12 @@ fn start(timeline: &[TimelineEntry]) -> ReadPosition {
                 .filter(|comment| comment.created_at == at)
                 .map(|comment| comment.id.to_string())
                 .collect(),
+            questions,
         },
-        None => ReadPosition::START,
+        None => ReadPosition {
+            questions,
+            ..ReadPosition::START
+        },
     }
 }
 

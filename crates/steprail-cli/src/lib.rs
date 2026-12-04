@@ -20,6 +20,7 @@ mod pictures;
 mod plan_revision;
 mod publish;
 mod pull_request;
+mod question;
 mod requirement_sources;
 mod scope_notice;
 mod setup;
@@ -232,6 +233,44 @@ pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
             }
         }
     }
+}
+
+/// What `steprail ask` is asked to ask.
+#[derive(Debug, clap::Args)]
+pub struct AskArgs {
+    /// The key of the issue to ask, such as `APP-3`.
+    key: String,
+    /// The question, in Markdown. Without it, the question is read from standard input.
+    #[arg(long)]
+    content: Option<String>,
+}
+
+/// Why `steprail ask` did not ask, or did not record what it asked.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct AskError(Box<dyn Error + Send + Sync>);
+
+/// Asks the issue `args` names a question on that issue, for the issue this checkout's branch
+/// records, and records the question there, whose new comments then hold the answers. Returns
+/// what it asked, as one line.
+///
+/// # Errors
+///
+/// Returns why it did not ask, such as a checkout whose branch no issue records, or why it asked
+/// but did not record the question.
+pub fn ask(args: &AskArgs) -> Result<String, AskError> {
+    let content = match &args.content {
+        Some(content) => content.clone(),
+        None => {
+            std::io::read_to_string(std::io::stdin()).map_err(|error| AskError(error.into()))?
+        }
+    };
+    let dir = std::env::current_dir().map_err(|error| AskError(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| AskError(error.into()))?;
+    StepTools::new(git, Multica::from_env(), None)
+        .ask_issue(&args.key, &content)
+        .map(|said| format!("{said}\n"))
+        .map_err(|error| AskError(error.into()))
 }
 
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,

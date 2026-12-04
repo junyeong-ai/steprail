@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -23,7 +25,7 @@ use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::issue_comment;
-use crate::new_comments::{self, ReadError};
+use crate::new_comments::{self, Heard, ReadError};
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
     self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements, Sources,
@@ -31,6 +33,7 @@ use crate::plan_revision::{
 use crate::pull_request::{
     self, Held, PicturesAt, PlanState, PullRequestReport, Request, Reviewed, Unopened,
 };
+use crate::question::{self, AskError, Question};
 use crate::requirement_sources::{self, Asked, Drift, Unread};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
@@ -58,6 +61,10 @@ pub(crate) struct StepTools {
     multica: Multica,
     /// The run the tools serve, or `None` in a local session.
     run: Option<RunContext>,
+    /// The questions the run asked on other issues, whose replies its step boundaries add.
+    asked: RefCell<Vec<Question>>,
+    /// The replies to those questions the run was shown.
+    heard: RefCell<HashSet<String>>,
 }
 
 /// Why the `steprail.toml` a step would commit or hand over for review cannot be read. Once on the
@@ -270,6 +277,8 @@ pub(crate) enum StepError {
     #[error(transparent)]
     Git(#[from] GitError),
     #[error(transparent)]
+    Ask(#[from] AskError),
+    #[error(transparent)]
     NewComments(#[from] ReadError),
     #[error(transparent)]
     Multica(#[from] MulticaError),
@@ -373,7 +382,13 @@ enum ApprovalState {
 
 impl StepTools {
     pub(crate) fn new(git: Git, multica: Multica, run: Option<RunContext>) -> Self {
-        Self { git, multica, run }
+        Self {
+            git,
+            multica,
+            run,
+            asked: RefCell::default(),
+            heard: RefCell::default(),
+        }
     }
 
     /// Creates an issue and links the session to it on its branch, `branch` or else the issue
@@ -613,9 +628,11 @@ impl StepTools {
 
     /// Runs `tool`, which reports the issue's work at a step boundary or refuses, and in a local
     /// session adds to what it says, done (`Ok`) or refused (`Err`), the issue's new comments: those
-    /// the checkout has not read, other than reports of the work. A checkout that never read the
-    /// issue starts after its latest report as it stood before `tool` ran. A run gets comments as
-    /// Multica delivers them, under Multica's rules on who may direct its agent.
+    /// the checkout has not read and the replies to the questions the issue asked, other than
+    /// reports of the work and records of the questions. A checkout that never read the issue
+    /// starts after its latest report as it stood before `tool` ran. A run gets the comments of its
+    /// issue as Multica delivers them, under Multica's rules on who may direct its agent, and its
+    /// step boundaries add the replies to the questions it asked, which Multica does not deliver.
     pub(crate) fn at_step_boundary(
         &self,
         tool: impl FnOnce(&Self) -> Result<String, StepError>,
@@ -631,22 +648,73 @@ impl StepTools {
             },
         };
         let said = tool(self).map_err(|error| error.to_string());
-        let Some(reading) = reading else {
-            return said;
-        };
-        let heard = match reading.and_then(|issue| {
-            Ok(describe_new_comments(
-                &issue.key,
-                &new_comments::read_new(&self.git, &self.multica, &issue)?,
-            ))
-        }) {
-            Ok(text) => text,
-            Err(error) => format!("\n\nThe issue's new comments could not be read: {error}"),
+        let heard = match reading {
+            None if self.run.is_some() => self.run_answers(),
+            None => String::new(),
+            Some(reading) => match reading.and_then(|issue| {
+                Ok(describe_new_comments(
+                    &issue.key,
+                    &new_comments::read_new(&self.git, &self.multica, &issue)?,
+                ))
+            }) {
+                Ok(text) => text,
+                Err(error) => format!("\n\nThe issue's new comments could not be read: {error}"),
+            },
         };
         match said {
             Ok(text) => Ok(text + &heard),
             Err(text) => Err(text + &heard),
         }
+    }
+
+    /// The replies to the questions the run asked that it has not been shown, as a step boundary
+    /// adds them.
+    fn run_answers(&self) -> String {
+        let asked = self.asked.borrow();
+        if asked.is_empty() {
+            return String::new();
+        }
+        match new_comments::answers(&self.multica, &asked, &mut self.heard.borrow_mut()) {
+            Ok(answers) if answers.is_empty() => String::new(),
+            Ok(answers) => {
+                let mut text = "\n\nNew replies to the questions this run asked, oldest first. Tell what they say in the plan or the work they bear on.\n".to_owned();
+                describe_heard(&mut text, &answers);
+                text
+            }
+            Err(error) => {
+                format!(
+                    "\n\nThe replies to the questions this run asked could not be read: {error}"
+                )
+            }
+        }
+    }
+
+    /// Asks the issue `key` `content` from the linked issue: posts the question on it, asking for
+    /// answers in its thread, and records it on the linked issue, whose new comments then hold the
+    /// answers.
+    pub(crate) fn ask_issue(&self, key: &str, content: &str) -> Result<String, StepError> {
+        let linked = self.linked()?;
+        let asked = self.multica.issue(key)?;
+        let question = question::ask(
+            &self.multica,
+            &linked.issue,
+            linked.reply_to.as_ref(),
+            &asked,
+            content,
+        )?;
+        let reading = if self.run.is_some() {
+            let mut questions = self.asked.borrow_mut();
+            if !questions.contains(&question) {
+                questions.push(question.clone());
+            }
+            "this run's step boundaries add the replies to what they say"
+        } else {
+            "post_plan, finish_step, open_pull_request and `steprail new-comments` show the replies as new comments"
+        };
+        Ok(format!(
+            "Asked {} in comment {} and recorded the question on {}. Answers come as replies in that comment's thread; {reading}.",
+            question.key, question.comment, linked.issue.key
+        ))
     }
 
     /// Posts `plan` as the issue's next plan revision, with what changed from the latest one and
@@ -1973,42 +2041,65 @@ fn describe(
 
 /// What a step boundary's tool adds to what it says for issue `key`'s new `comments`: nothing when
 /// there are none.
-fn describe_new_comments(key: &IssueKey, comments: &[Comment]) -> String {
-    if comments.is_empty() {
+fn describe_new_comments(key: &IssueKey, heard: &[Heard]) -> String {
+    if heard.is_empty() {
         return String::new();
     }
     let mut text = format!(
         "\n\nNew comments on {key} that this checkout has not read, oldest first. Tell the person \
          what they say; a request that changes the work waits until the person decides on it.\n"
     );
-    describe_comments(&mut text, comments);
+    describe_heard(&mut text, heard);
     text
+}
+
+/// Each of `heard`, as [`describe_comments`] says a comment, naming the question it answers.
+fn describe_heard(text: &mut String, heard: &[Heard]) {
+    for heard in heard {
+        describe_comment(text, &heard.comment, heard.answering.as_ref());
+    }
 }
 
 /// Each of `comments` with who wrote it, when, and the comment it replies to.
 fn describe_comments<'a>(text: &mut String, comments: impl IntoIterator<Item = &'a Comment>) {
     for comment in comments {
-        let author = match &comment.author {
-            Actor::Member {
-                name: Some(name), ..
-            } => name.as_str(),
-            Actor::Member { name: None, .. } => "a member",
-            Actor::Agent(_) => "an agent",
-            Actor::System => "Multica",
-            Actor::Other(kind) => kind.as_str(),
-        };
-        let _ = write!(
-            text,
-            "\n- {} by {author} at {}",
-            comment.id, comment.created_at
-        );
-        if let Some(parent) = &comment.parent {
+        describe_comment(text, comment, None);
+    }
+}
+
+/// `comment` as a line naming it, its author, when it was written and what it replies to, or the
+/// question it answers, followed by its content indented.
+fn describe_comment(text: &mut String, comment: &Comment, answering: Option<&Question>) {
+    let author = match &comment.author {
+        Actor::Member {
+            name: Some(name), ..
+        } => name.as_str(),
+        Actor::Member { name: None, .. } => "a member",
+        Actor::Agent(_) => "an agent",
+        Actor::System => "Multica",
+        Actor::Other(kind) => kind.as_str(),
+    };
+    let _ = write!(
+        text,
+        "\n- {} by {author} at {}",
+        comment.id, comment.created_at
+    );
+    match (answering, &comment.parent) {
+        (Some(question), _) => {
+            let _ = write!(
+                text,
+                ", answering the question {} asked on {}",
+                question.comment, question.key
+            );
+        }
+        (None, Some(parent)) => {
             let _ = write!(text, ", replying to {parent}");
         }
-        text.push_str(":\n");
-        for line in comment.content.trim().lines() {
-            let _ = writeln!(text, "  {line}");
-        }
+        (None, None) => {}
+    }
+    text.push_str(":\n");
+    for line in comment.content.trim().lines() {
+        let _ = writeln!(text, "  {line}");
     }
 }
 
@@ -2025,8 +2116,9 @@ mod tests {
     /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
     /// one, reading `issue-9` as APP-12, else with APP-7 or APP-8 when asked for one, refuses
     /// `issue-41`, and answers anything else with APP-12, which records the branch
-    /// `steprail/APP-12`. It lists the comments since a time as `timeline.json` holds them, and
-    /// other comment listings as `comments.json` does. A listing filtered by a repository is `same-repository.json` when there is
+    /// `steprail/APP-12`. It lists the comments since a time as `timeline.json` holds them, a
+    /// comment's thread as `thread-<comment>.json` does or else as not found, and other comment
+    /// listings as `comments.json` does. A listing filtered by a repository is `same-repository.json` when there is
     /// one, else empty; one filtered by a branch is `recorded.json` when there is one, else APP-12
     /// for that branch and nothing for another. It keeps the comment it is given,
     /// apart for another issue's, refuses one on APP-12 while `refuse-comments` is beside it, and
@@ -2057,6 +2149,9 @@ case "$1 $2" in
   "issue comment")
     case "$3 $*" in
       "list "*--since*) cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]'; exit 0 ;;
+      "list "*--thread*)
+        [ -f "$(dirname "$0")/thread-$6.json" ] || { echo "thread anchor not found in this issue" >&2; exit 4; }
+        cat "$(dirname "$0")/thread-$6.json"; exit 0 ;;
       "list "*) cat "$(dirname "$0")/comments.json" 2>/dev/null || printf '[]'; exit 0 ;;
     esac
     [ "$4" = issue-9 ] || { cat > "$(dirname "$0")/comment-$4.md"; printf '%s' '{"id": "comment-2", "revision": 1}'; exit 0; }
@@ -2084,6 +2179,7 @@ case "$1 $2" in
   "project resource") cat "$(dirname "$0")/resources.json" 2>/dev/null || printf '[]' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
   "user profile") printf '%s' '{"id": "kim", "name": "Kim"}' ;;
+  "workspace member") printf '%s' '[{"user_id": "lee", "name": "LEE"}]' ;;
   "issue-status list") printf '%s' '[{"key": "backlog", "category": "backlog"}, {"key": "todo", "category": "todo"}]' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
@@ -2393,6 +2489,107 @@ esac
         );
     }
 
+    /// A comment of the timeline and comment listing fake `multica` gives, by `author`, written at
+    /// minute `minute` past ten, replying to `parent` when given.
+    fn listed_comment(
+        id: &str,
+        minute: u32,
+        parent: Option<&str>,
+        content: &str,
+    ) -> serde_json::Value {
+        let at = format!("2026-12-04T10:{minute:02}:00Z");
+        serde_json::json!({
+            "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee", "actor_name": "LEE",
+            "author_type": "member", "author_id": "lee", "parent_id": parent,
+            "created_at": at, "updated_at": at, "content": content,
+        })
+    }
+
+    #[test]
+    fn asking_another_issue_posts_there_records_here_and_shows_each_answer_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work, tools) = checkout(root.path(), "version = 0\n");
+        assert!(matches!(
+            tools.ask_issue("APP-12", "Which field?"),
+            Err(StepError::Ask(AskError::Itself(_)))
+        ));
+
+        let said = tools
+            .ask_issue("APP-7", "Which field does the sign-in API expect?")
+            .unwrap();
+        assert!(
+            said.starts_with(
+                "Asked APP-7 in comment comment-2 and recorded the question on APP-12."
+            ),
+            "{said}"
+        );
+        let asked = fs::read_to_string(root.path().join("comment-issue-7.md")).unwrap();
+        assert!(
+            asked.starts_with(
+                "APP-12의 작업에서 이 이슈에 묻습니다.\n\n> **답:** 이 댓글에 답글로 답합니다."
+            ) && asked.contains("Which field does the sign-in API expect?")
+                && asked.ends_with("question version=0 issue=issue-9\n```\n"),
+            "{asked}"
+        );
+        let record = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            record.starts_with("/note APP-7에 물었습니다.\n\n> Which field")
+                && record.contains("asked version=0 issue=issue-7 key=APP-7 comment=comment-2"),
+            "{record}"
+        );
+        assert!(
+            fs::read_to_string(root.path().join("comment-args"))
+                .unwrap()
+                .contains("--idempotency-key")
+        );
+
+        let write = |file: &str, entries: &[serde_json::Value]| {
+            fs::write(
+                root.path().join(file),
+                serde_json::Value::from(entries.to_vec()).to_string(),
+            )
+            .unwrap();
+        };
+        write(
+            "timeline.json",
+            &[listed_comment("comment-1", 1, None, &record)],
+        );
+        write(
+            "thread-comment-2.json",
+            &[
+                listed_comment("comment-2", 1, None, &asked),
+                listed_comment("comment-3", 2, Some("comment-2"), "Use the email field."),
+            ],
+        );
+        let told = tools
+            .at_step_boundary(|_| Ok("Posted.".to_owned()))
+            .unwrap();
+        assert!(
+            told.contains("- comment-3 by LEE at 2026-12-04T10:02:00Z, answering the question comment-2 asked on APP-7:\n  Use the email field.")
+                && !told.contains("물었습니다"),
+            "{told}"
+        );
+        assert_eq!(
+            tools.at_step_boundary(|_| Ok("Posted.".to_owned())),
+            Ok("Posted.".to_owned())
+        );
+
+        fs::remove_file(root.path().join("thread-comment-2.json")).unwrap();
+        assert_eq!(
+            tools.at_step_boundary(|_| Ok("Posted.".to_owned())),
+            Ok("Posted.".to_owned())
+        );
+        write(
+            "thread-comment-2.json",
+            &[listed_comment("comment-4", 3, Some("comment-2"), "Late.")],
+        );
+        assert_eq!(
+            tools.at_step_boundary(|_| Ok("Posted.".to_owned())),
+            Ok("Posted.".to_owned()),
+            "a deleted question was read again"
+        );
+    }
+
     #[test]
     fn a_run_is_shown_no_comment_of_its_issue_at_a_step_boundary() {
         let root = tempfile::tempdir().unwrap();
@@ -2414,6 +2611,30 @@ esac
                 run: RunId::from("run-1"),
                 agent: steprail_multica::AgentId::from("agent-1"),
             }),
+        );
+        assert_eq!(
+            run.at_step_boundary(|_| Ok("Posted.".to_owned())),
+            Ok("Posted.".to_owned())
+        );
+
+        run.ask_issue("APP-7", "Which field?").unwrap();
+        fs::write(
+            root.path().join("thread-comment-2.json"),
+            serde_json::json!([listed_comment(
+                "comment-5",
+                3,
+                Some("comment-2"),
+                "Use the email field."
+            )])
+            .to_string(),
+        )
+        .unwrap();
+        let told = run.at_step_boundary(|_| Ok("Posted.".to_owned())).unwrap();
+        assert!(
+            told.starts_with("Posted.\n\nNew replies to the questions this run asked")
+                && told.contains("Use the email field.")
+                && !told.contains("Keep the label too."),
+            "{told}"
         );
         assert_eq!(
             run.at_step_boundary(|_| Ok("Posted.".to_owned())),

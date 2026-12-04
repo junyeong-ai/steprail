@@ -25,7 +25,8 @@ Multica run, is already linked; open_issue without a key reads its issue.
 2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project \
 and the work a blocker ties to this issue. \
 Post the plan with post_plan before the first step, and again whenever it changes, naming the issues \
-it depends on, conflicts with or duplicates. When the \
+it depends on, conflicts with or duplicates. When the work needs an answer only another issue's \
+people or work can give, ask that issue with ask_issue rather than guessing. When the \
 repository requires approval of its plans, no step commits until a member approves the latest \
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
 run.
@@ -125,6 +126,15 @@ struct OpenIssue {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct AskIssue {
+    /// The key of the issue to ask, such as `APP-3`: another issue whose work or people hold the
+    /// answer, as `list_work_in_flight` or a scope notice names it.
+    key: String,
+    /// The question, in Markdown, as that issue's people will read it.
+    question: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ListWorkInFlight {
     /// Whose unfinished work to list. `project`, the default: the other unfinished issues of
     /// the linked issue's project, with the paths their branches changed, and the unfinished issues
@@ -199,6 +209,19 @@ impl Server {
             )
         })
         .await
+    }
+
+    /// Asks another issue a question on that issue, for an answer this work needs from that work or
+    /// its people. The question asks for answers in its thread, where a person answers as they
+    /// always do; a question from a person starts the agent that issue is assigned to. It is
+    /// recorded on the linked issue, and its answers come back as new comments with the next
+    /// `post_plan`, `finish_step` or `open_pull_request`, which in a Multica run add the replies to
+    /// the questions the run asked. Asking again with the same words asks nothing twice. Do not wait for
+    /// the answer: go on with what does not need it, and tell the person what you asked.
+    #[tool]
+    async fn ask_issue(&self, Parameters(input): Parameters<AskIssue>) -> Result<String, String> {
+        self.call(move |tools| tools.ask_issue(&input.key, &input.question))
+            .await
     }
 
     /// Reads a Multica issue, with its status, description, base branch, latest plan revision and
