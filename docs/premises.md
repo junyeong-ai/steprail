@@ -12,6 +12,7 @@ Multica의 버전은 두 가지다. 실행은 2026-11-29 이 기계의 Multica v
 | 확인한 것 | 방법 | 결과 |
 | --- | --- | --- |
 | 커스텀 런타임 프로필로 실행이 걸린다 | 실행 | `multica runtime profile create --protocol-family claude --command-name <이름>`로 런타임이 생겼다. 그 런타임으로 `multica agent create`한 에이전트에게 이슈를 맡기자 실행이 걸렸다. `--command-name`은 데몬의 PATH에서 찾았다 |
+| 에이전트의 이름 | 코드 | 에이전트는 워크스페이스에 속하고 런타임 하나에 묶인다. 이름은 워크스페이스 안에서 유일하다(마이그레이션 046의 `agent_workspace_name_unique`). 같은 이름으로 만들거나 바꾸면 거절된다 |
 | 실행 토큰이 환경 변수로 온다 | 실행 | 커스텀 런타임의 명령은 `MULTICA_TOKEN`(`mat_`로 시작하는 44자)을 환경 변수로 바로 받았다. 기본 Claude 런타임은 토큰을 `MULTICA_TASK_ENV_FILE`이 가리키는 파일에 두었다 |
 | `claude` 계열의 출력 | 실행 | stream-json을 내지 않고 끝난 명령의 실행은 "claude stream ended without terminal result"로 끝났다 |
 | 명령의 모양 | 코드, 문서 | `command_name`은 토큰 하나여야 한다(`runtime_profile.go`의 검증). 고정 인자 `fixed_args`는 UI와 REST로만 정하고 CLI로는 정하지 못한다. 실행 인자는 `<명령> <fixed_args> <Multica의 프로토콜 인자> <에이전트의 사용자 인자>` 순서다 |
