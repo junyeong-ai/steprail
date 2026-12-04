@@ -2,19 +2,24 @@
 //! snapshot, outside any agent CLI. The repository's tooling calls it as often as it likes; it
 //! writes only what changed, or what is about to expire.
 
-use std::collections::BTreeSet;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use steprail_contract::{PullRequestCommand, ScopesCommand};
-use steprail_multica::{Issue, IssueKey, Multica, MulticaError, RepositoryIdentity};
+use steprail_multica::{
+    Issue, IssueKey, Multica, MulticaError, ProjectId, Repository, RepositoryIdentity,
+    StatusCatalog,
+};
 use steprail_process::{Captured, output_within};
 
-use crate::base_branch::{BaseBranch, BaseBranchError};
+use crate::base_branch::{self, BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
 use crate::git::{Git, GitError};
 use crate::issue_branch::{self, BranchError};
@@ -76,6 +81,8 @@ pub(crate) enum Nothing {
     HandedOver {
         key: IssueKey,
     },
+    /// The worktree's directory was removed without telling git, which still lists it.
+    Gone,
 }
 
 /// Why a publish wrote nothing it was asked to.
@@ -125,13 +132,133 @@ pub(crate) fn publish(
     publishing: &Publishing,
     now: Timestamp,
 ) -> Result<Outcome, PublishError> {
+    publish_worktree(git, &mut Reads::new(multica, git)?, publishing, now)
+}
+
+/// What publishing every worktree of a clone did in each, in the order git lists them.
+#[derive(Debug)]
+pub(crate) struct WorktreeOutcomes(Vec<(PathBuf, Result<Outcome, PublishError>)>);
+
+impl WorktreeOutcomes {
+    /// How many worktrees could not be published.
+    pub(crate) fn failed(&self) -> usize {
+        self.0
+            .iter()
+            .filter(|(_, outcome)| outcome.is_err())
+            .count()
+    }
+}
+
+/// Publishes the work of every worktree of the clone `git` is in whose branch an issue records,
+/// holding for `valid_for`, at `now`. What the worktrees share is read of Multica once: the status
+/// catalog, the unfinished issues that record the repository, and each project's repositories.
+/// A worktree that cannot be published does not keep the others from it.
+pub(crate) fn publish_all(
+    git: &Git,
+    multica: &Multica,
+    valid_for: SignedDuration,
+    now: Timestamp,
+) -> Result<WorktreeOutcomes, PublishError> {
+    let mut reads = Reads::new(multica, git)?;
+    reads.recording = Some(issue_branch::recording(
+        multica,
+        &reads.repository,
+        &reads.catalog.unfinished(),
+    )?);
+    let publishing = Publishing::Work {
+        valid_for,
+        issue: None,
+        take_over: false,
+    };
+    Ok(WorktreeOutcomes(
+        git.worktrees()?
+            .into_iter()
+            .map(|root| {
+                let outcome = if root.is_dir() {
+                    Git::discover(&root)
+                        .map_err(PublishError::from)
+                        .and_then(|worktree| {
+                            publish_worktree(&worktree, &mut reads, &publishing, now)
+                        })
+                } else {
+                    Ok(Outcome::Nothing(Nothing::Gone))
+                };
+                (root, outcome)
+            })
+            .collect(),
+    ))
+}
+
+/// What a publish reads of Multica once, however many worktrees of the clone it publishes.
+struct Reads<'a> {
+    multica: &'a Multica,
+    repository: RepositoryIdentity,
+    catalog: StatusCatalog,
+    /// The unfinished issues that record the repository, when every worktree is published: a
+    /// branch one of them records is found without asking Multica for it.
+    recording: Option<Vec<Issue>>,
+    /// The repositories each project lists, as first read.
+    repositories: HashMap<ProjectId, Vec<Repository>>,
+}
+
+impl<'a> Reads<'a> {
+    fn new(multica: &'a Multica, git: &Git) -> Result<Self, PublishError> {
+        Ok(Self {
+            multica,
+            repository: git.repository()?,
+            catalog: multica.status_catalog()?,
+            recording: None,
+            repositories: HashMap::new(),
+        })
+    }
+
+    /// The issue that records `branch` in the repository, or `None` when none does.
+    fn issue_on(&self, branch: &str) -> Result<Option<Issue>, BranchError> {
+        let listed: Vec<&Issue> = self
+            .recording
+            .iter()
+            .flatten()
+            .filter(|issue| matches!(issue_branch::recorded(issue), Ok(Some(recorded)) if recorded == branch))
+            .collect();
+        match listed[..] {
+            [] => issue_branch::issue_on(self.multica, &self.catalog, branch, &self.repository),
+            [issue] => Ok(Some(issue.clone())),
+            _ => Err(BranchError::Several {
+                branch: branch.to_owned(),
+                keys: listed.iter().map(|issue| issue.key.clone()).collect(),
+            }),
+        }
+    }
+
+    /// The base branch of `issue`'s work in the worktree `git`.
+    fn base_branch(&mut self, git: &Git, issue: &Issue) -> Result<BaseBranch, BaseBranchError> {
+        let Some(project) = &issue.project else {
+            return BaseBranch::of(git, &[]);
+        };
+        let repositories = match self.repositories.entry(project.clone()) {
+            Entry::Occupied(read) => read.into_mut(),
+            Entry::Vacant(unread) => {
+                unread.insert(base_branch::repositories_of(self.multica, project)?)
+            }
+        };
+        BaseBranch::of(git, repositories)
+    }
+}
+
+/// Publishes the work of the worktree `git` as `publishing` asks, at `now`, with what `reads`
+/// holds of Multica.
+fn publish_worktree(
+    git: &Git,
+    reads: &mut Reads<'_>,
+    publishing: &Publishing,
+    now: Timestamp,
+) -> Result<Outcome, PublishError> {
     let Some(_held) = hold(git)? else {
         return Ok(Outcome::Busy);
     };
     let Some(branch) = git.current_branch()? else {
         return Ok(Outcome::Nothing(Nothing::Detached));
     };
-    let repository = git.repository()?;
     let asked = match publishing {
         Publishing::Work {
             issue: Some(key), ..
@@ -139,21 +266,17 @@ pub(crate) fn publish(
         Publishing::Work { issue: None, .. } | Publishing::Clear => None,
     };
     let issue = match asked {
-        Some(key) => bind(git, multica, key, &branch, &repository)?,
-        None => match issue_branch::issue_on(multica, &branch, &repository)? {
+        Some(key) => bind(git, reads, key, &branch)?,
+        None => match reads.issue_on(&branch)? {
             Some(issue) => issue,
             None => return Ok(Outcome::Nothing(Nothing::NoIssue { branch })),
         },
     };
     let key = issue.key.clone();
-    if !multica
-        .status_catalog()?
-        .unfinished()
-        .contains(&issue.status)
-    {
+    if !reads.catalog.unfinished().contains(&issue.status) {
         return Ok(Outcome::Nothing(Nothing::Finished { key }));
     }
-    let base_branch = BaseBranch::of_issue(multica, git, &issue)?;
+    let base_branch = reads.base_branch(git, &issue)?;
     if branch == base_branch.name() {
         return Ok(Outcome::Nothing(Nothing::BaseBranch { branch }));
     }
@@ -163,7 +286,7 @@ pub(crate) fn publish(
         ..
     } = publishing
     else {
-        multica.delete_metadata(&issue.id, snapshot::KEY)?;
+        reads.multica.delete_metadata(&issue.id, snapshot::KEY)?;
         return Ok(Outcome::Cleared { key });
     };
     let me = checkout_id(git)?;
@@ -217,8 +340,10 @@ pub(crate) fn publish(
             until: earlier.valid_until,
         });
     }
-    issue_branch::record(multica, &issue, &branch, &repository)?;
-    multica.set_metadata(&issue.id, snapshot::KEY, &json)?;
+    issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
+    reads
+        .multica
+        .set_metadata(&issue.id, snapshot::KEY, &json)?;
     Ok(Outcome::Published {
         key,
         snapshot: written,
@@ -299,17 +424,12 @@ fn checkout_id(git: &Git) -> Result<CheckoutId, PublishError> {
     Ok(made)
 }
 
-/// The issue `key` names, recording `branch` in `repository` for it when it records no branch yet.
-/// The checkout stays where it is.
-fn bind(
-    git: &Git,
-    multica: &Multica,
-    key: &str,
-    branch: &str,
-    repository: &RepositoryIdentity,
-) -> Result<Issue, PublishError> {
+/// The issue `key` names, recording `branch` in the repository for it when it records no branch
+/// yet. The checkout stays where it is.
+fn bind(git: &Git, reads: &mut Reads<'_>, key: &str, branch: &str) -> Result<Issue, PublishError> {
+    let multica = reads.multica;
     let issue = multica.issue(key)?;
-    issue_branch::in_repository(&issue, repository)?;
+    issue_branch::in_repository(&issue, &reads.repository)?;
     match issue_branch::recorded(&issue)? {
         Some(recorded) if recorded == branch => Ok(issue),
         Some(recorded) => Err(BranchError::Differs {
@@ -318,16 +438,16 @@ fn bind(
         }
         .into()),
         None => {
-            let base_branch = BaseBranch::of_issue(multica, git, &issue)?;
+            let base_branch = reads.base_branch(git, &issue)?;
             issue_branch::claim(
                 multica,
-                &multica.status_catalog()?,
+                &reads.catalog,
                 Some(&issue.id),
                 branch,
                 base_branch.name(),
-                repository,
+                &reads.repository,
             )?;
-            issue_branch::record(multica, &issue, branch, repository)?;
+            issue_branch::record(multica, &issue, branch, &reads.repository)?;
             Ok(multica.issue(issue.id.as_ref())?)
         }
     }
@@ -408,6 +528,9 @@ impl fmt::Display for Outcome {
                 f,
                 "Nothing to publish: {key} was taken over from this checkout by another. Publish with --take-over to take it back."
             ),
+            Self::Nothing(Nothing::Gone) => f.write_str(
+                "Nothing to publish: the worktree's directory is gone; `git worktree prune` forgets it.",
+            ),
             Self::Cleared { key } => write!(f, "Removed the snapshot of {key}."),
             Self::Unchanged { key, until } => write!(
                 f,
@@ -443,6 +566,19 @@ impl fmt::Display for Outcome {
     }
 }
 
+/// One line for each worktree: its root, and what was done there or why it could not be.
+impl fmt::Display for WorktreeOutcomes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (root, outcome) in &self.0 {
+            match outcome {
+                Ok(outcome) => writeln!(f, "{}: {outcome}", root.display())?,
+                Err(error) => writeln!(f, "{}: {error}", root.display())?,
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -453,10 +589,11 @@ mod tests {
 
     /// A `multica` holding one issue, APP-12, with no project, whose metadata is the files
     /// `meta-<key>` beside it and whose status is `status` when that file is there. A listing
-    /// filtered by a branch lists APP-12 when it records that branch. Each metadata write is
-    /// appended to `writes` as its verb and key.
+    /// filtered by a branch or a repository lists APP-12 when it records that one. Each call is
+    /// appended to `calls`, and each metadata write to `writes` as its verb and key.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
+echo "$*" >> "$dir/calls"
 meta() {
   sep=''
   printf '{'
@@ -472,9 +609,10 @@ issue() {
 }
 case "$1 $2" in
   "issue list")
-    filter="\"steprail.branch=\"\"$(cat "$dir/meta-steprail.branch" 2>/dev/null)\"\"\""
+    branch="\"steprail.branch=\"\"$(cat "$dir/meta-steprail.branch" 2>/dev/null)\"\"\""
+    repository="\"steprail.repository=\"\"$(cat "$dir/meta-steprail.repository" 2>/dev/null)\"\"\""
     case "$*" in
-      *"$filter"*) printf '{"issues": [%s], "has_more": false}' "$(issue)" ;;
+      *"$branch"*|*"$repository"*) printf '{"issues": [%s], "has_more": false}' "$(issue)" ;;
       *) printf '{"issues": [], "has_more": false}' ;;
     esac ;;
   "issue get") issue ;;
@@ -751,5 +889,91 @@ esac
             publish(&checkout, &multica, &binding, at(2)),
             Err(PublishError::Branch(BranchError::Differs { .. }))
         ));
+    }
+
+    #[test]
+    fn publishing_every_worktree_reads_what_they_share_once_and_passes_over_what_it_cannot_publish()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), "version = 0\n");
+        let add = |name: &str, how: &[&str]| {
+            let path = root.path().join(name);
+            let mut args = vec!["worktree", "add", "--quiet"];
+            args.extend(how);
+            args.push(path.to_str().unwrap());
+            git(&work_tree, &args);
+            path
+        };
+        let other = add("other", &["-b", "plan/other"]);
+        add("detached", &["--detach"]);
+        fs::remove_dir_all(add("gone", &["-b", "plan/gone"])).unwrap();
+        fs::remove_file(add("broken", &["-b", "plan/broken"]).join(".git")).unwrap();
+        fs::write(work_tree.join("form.txt"), "my form").unwrap();
+        let in_worktree = |outcomes: &WorktreeOutcomes, name: &str| {
+            let (_, outcome) = outcomes
+                .0
+                .iter()
+                .find(|(root, _)| root.file_name() == Some(name.as_ref()))
+                .unwrap();
+            match outcome {
+                Ok(outcome) => outcome.to_string(),
+                Err(error) => format!("refused: {error}"),
+            }
+        };
+        let calls = || fs::read_to_string(root.path().join("calls")).unwrap();
+
+        let first = publish_all(&checkout, &multica, SignedDuration::from_mins(20), at(0)).unwrap();
+        assert_eq!(first.failed(), 1, "{first}");
+        assert!(
+            in_worktree(&first, "work").starts_with("Published the snapshot of APP-12"),
+            "{first}"
+        );
+        assert!(
+            in_worktree(&first, "other").contains("no issue records the branch `plan/other`"),
+            "{first}"
+        );
+        assert!(
+            in_worktree(&first, "detached").contains("HEAD is on no branch"),
+            "{first}"
+        );
+        assert!(
+            in_worktree(&first, "gone").contains("directory is gone"),
+            "{first}"
+        );
+        assert!(
+            in_worktree(&first, "broken").starts_with("refused: "),
+            "{first}"
+        );
+        assert_eq!(published(root.path()).paths, ["form.txt"]);
+        let asked = calls();
+        assert!(
+            asked.lines().count() == 4
+                && asked.matches("issue-status list").count() == 1
+                && asked.matches("steprail.repository=").count() == 1
+                && asked.matches("steprail.branch=").count() == 1
+                && asked.contains("plan/other"),
+            "{asked}"
+        );
+
+        let held = File::create(
+            Git::discover(&other)
+                .unwrap()
+                .git_dir()
+                .unwrap()
+                .join("steprail-publish.lock"),
+        )
+        .unwrap();
+        held.try_lock().unwrap();
+        let second =
+            publish_all(&checkout, &multica, SignedDuration::from_mins(20), at(1)).unwrap();
+        assert!(
+            in_worktree(&second, "work").starts_with("The snapshot of APP-12 is unchanged"),
+            "{second}"
+        );
+        assert!(
+            in_worktree(&second, "other").starts_with("Another publish holds this worktree"),
+            "{second}"
+        );
+        assert_eq!(calls().lines().count(), 6, "{}", calls());
     }
 }

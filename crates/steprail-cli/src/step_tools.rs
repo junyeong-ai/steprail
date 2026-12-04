@@ -1566,8 +1566,13 @@ impl StepTools {
             });
         }
         let branch = current.ok_or(StepError::NotLinked)?;
-        let listed = issue_branch::issue_on(&self.multica, &branch, &self.git.repository()?)?
-            .ok_or(StepError::NotLinked)?;
+        let listed = issue_branch::issue_on(
+            &self.multica,
+            &self.multica.status_catalog()?,
+            &branch,
+            &self.git.repository()?,
+        )?
+        .ok_or(StepError::NotLinked)?;
         Ok(Linked {
             // Read by itself, the issue names the issues waiting on it, which a listing leaves out.
             issue: self.multica.issue(listed.id.as_ref())?,

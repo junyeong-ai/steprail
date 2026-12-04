@@ -132,10 +132,10 @@ pub(crate) fn claim(
 /// unfinished, are refused rather than guessed between.
 pub(crate) fn issue_on(
     multica: &Multica,
+    catalog: &StatusCatalog,
     branch: &str,
     repository: &RepositoryIdentity,
 ) -> Result<Option<Issue>, BranchError> {
-    let catalog = multica.status_catalog()?;
     let mut recording: Vec<Issue> = multica
         .issues_with_metadata(BRANCH_KEY, branch, &catalog.all())?
         .into_iter()

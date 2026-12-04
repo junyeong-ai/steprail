@@ -40,6 +40,21 @@ pub(crate) enum BaseBranchError {
     Multica(#[from] MulticaError),
 }
 
+/// The repositories `project` lists, which its issues' base branch is read from.
+pub(crate) fn repositories_of(
+    multica: &Multica,
+    project: &ProjectId,
+) -> Result<Vec<Repository>, MulticaError> {
+    Ok(multica
+        .project_resources(project)?
+        .into_iter()
+        .filter_map(|resource| match resource {
+            ProjectResource::Repository(repository) => Some(repository),
+            ProjectResource::LocalDirectory | ProjectResource::Other(_) => None,
+        })
+        .collect())
+}
+
 impl BaseBranch {
     /// The base branch of `issue`'s work in the checkout `git`.
     pub(crate) fn of_issue(
@@ -56,16 +71,9 @@ impl BaseBranch {
         git: &Git,
         project: Option<&ProjectId>,
     ) -> Result<Self, BaseBranchError> {
-        let repositories: Vec<Repository> = match project {
+        let repositories = match project {
             None => Vec::new(),
-            Some(project) => multica
-                .project_resources(project)?
-                .into_iter()
-                .filter_map(|resource| match resource {
-                    ProjectResource::Repository(repository) => Some(repository),
-                    ProjectResource::LocalDirectory | ProjectResource::Other(_) => None,
-                })
-                .collect(),
+            Some(project) => repositories_of(multica, project)?,
         };
         Self::of(git, &repositories)
     }

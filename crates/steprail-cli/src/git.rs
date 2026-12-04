@@ -221,6 +221,24 @@ impl Git {
             .map(drop)
     }
 
+    /// The roots of the repository's worktrees that have a working tree, as `git worktree list`
+    /// lists them, the main one first. A root whose directory was removed without telling git is
+    /// listed until git prunes it.
+    pub(crate) fn worktrees(&self) -> Result<Vec<PathBuf>, GitError> {
+        let args = ["worktree", "list", "--porcelain", "-z"];
+        let listed = text(&args, self.success(&args)?)?;
+        Ok(listed
+            .split("\0\0")
+            .filter_map(|record| {
+                let fields: Vec<&str> = record.split('\0').collect();
+                let root = fields
+                    .iter()
+                    .find_map(|field| field.strip_prefix("worktree "))?;
+                (!fields.contains(&"bare")).then(|| PathBuf::from(root))
+            })
+            .collect())
+    }
+
     /// This checkout's own git directory: a worktree's, not the one its worktrees share.
     pub(crate) fn git_dir(&self) -> Result<PathBuf, GitError> {
         let args = ["rev-parse", "--path-format=absolute", "--git-dir"];
@@ -799,6 +817,32 @@ mod tests {
             .git_dirs()
             .unwrap();
         assert_eq!(dirs, [common.join("worktrees/work"), common]);
+    }
+
+    #[test]
+    fn a_bare_clone_lists_only_the_worktrees_that_have_a_working_tree() {
+        let root = tempfile::tempdir().unwrap();
+        git(
+            root.path(),
+            &[
+                "init",
+                "--quiet",
+                "--bare",
+                "--initial-branch=main",
+                "bare.git",
+            ],
+        );
+        git(
+            &root.path().join("bare.git"),
+            &[
+                "worktree", "add", "--quiet", "--orphan", "-b", "work", "../work",
+            ],
+        );
+        let roots = Git::discover(&root.path().join("work"))
+            .unwrap()
+            .worktrees()
+            .unwrap();
+        assert_eq!(roots, [root.path().join("work").canonicalize().unwrap()]);
     }
 
     #[test]

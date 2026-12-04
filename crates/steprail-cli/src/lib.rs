@@ -163,6 +163,10 @@ pub struct PublishArgs {
     /// Remove the issue's snapshot, whichever checkout published it.
     #[arg(long)]
     clear: bool,
+    /// Publish every worktree of this clone whose branch an issue records, reading what they
+    /// share of Multica once. A worktree another publish holds is passed over this time.
+    #[arg(long, conflicts_with_all = ["issue", "take_over", "clear"])]
+    all: bool,
 }
 
 /// A positive duration with units, as the repository contract writes one.
@@ -182,13 +186,15 @@ fn positive_duration(text: &str) -> Result<SignedDuration, String> {
 pub struct PublishError(Box<dyn Error + Send + Sync>);
 
 /// Publishes the work of the checkout the current directory is in to the issue its branch
-/// records, as a snapshot in the issue's metadata, as `args` asks. Returns what it did, or why
-/// there was nothing to publish, as one line.
+/// records, as a snapshot in the issue's metadata, as `args` asks, or of every worktree of its
+/// clone with `--all`. Returns what it did, or why there was nothing to publish, a line for each
+/// worktree.
 ///
 /// # Errors
 ///
 /// Returns why it could not publish what it was asked to, such as another checkout's snapshot
-/// that still holds.
+/// that still holds. With `--all`, it returns every worktree's line when one could not be
+/// published, after publishing the others.
 pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
     let publishing = match args.valid_for {
         _ if args.clear => publish::Publishing::Clear,
@@ -201,14 +207,23 @@ pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
     };
     let dir = std::env::current_dir().map_err(|error| PublishError(error.into()))?;
     let git = Git::discover(&dir).map_err(|error| PublishError(error.into()))?;
-    publish::publish(
-        &git,
-        &Multica::from_env(),
-        &publishing,
-        jiff::Timestamp::now(),
-    )
-    .map(|outcome| format!("{outcome}\n"))
-    .map_err(|error| PublishError(error.into()))
+    let (multica, now) = (Multica::from_env(), jiff::Timestamp::now());
+    match publishing {
+        publish::Publishing::Work { valid_for, .. } if args.all => {
+            let outcomes = publish::publish_all(&git, &multica, valid_for, now)
+                .map_err(|error| PublishError(error.into()))?;
+            match outcomes.failed() {
+                0 => Ok(outcomes.to_string()),
+                failed => Err(PublishError(
+                    format!("{failed} of these worktrees could not be published:\n{outcomes}")
+                        .into(),
+                )),
+            }
+        }
+        publishing => publish::publish(&git, &multica, &publishing, now)
+            .map(|outcome| format!("{outcome}\n"))
+            .map_err(|error| PublishError(error.into())),
+    }
 }
 
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,

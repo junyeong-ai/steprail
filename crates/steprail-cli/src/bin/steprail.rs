@@ -25,7 +25,8 @@ enum Command {
     WorkInFlight(steprail_cli::WorkInFlightArgs),
     /// Publish what this checkout holds of its issue's work, pushed or not, to the issue as a
     /// snapshot: the paths it changed and the scopes the repository's contract names. Run it as
-    /// often as you like, such as from a hook or a timer; it writes only what changed.
+    /// often as you like, such as from a hook or a timer; it writes only what changed. `--all`
+    /// publishes every worktree of the clone.
     Publish(steprail_cli::PublishArgs),
 }
 
