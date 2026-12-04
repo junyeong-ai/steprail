@@ -12,7 +12,7 @@ use steprail_contract::{
     PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
-    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue,
+    Actor, Assignee, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue,
     RepositoryIdentity, RunContext, RunId, RunStart, StatusKey, TimelineEntry,
 };
 use tempfile::TempDir;
@@ -578,6 +578,12 @@ impl StepTools {
             &plan,
             &comments,
         );
+        let described = match (&self.run, &issue.assignee) {
+            (None, Some(Assignee::Agent(_) | Assignee::Squad(_))) => {
+                described + &agent_assigned(&issue.key)
+            }
+            _ => described,
+        };
         Ok(
             match new_comments::read_all(&self.git, &issue.id, &timeline) {
                 Ok(()) => described,
@@ -2046,6 +2052,17 @@ fn describe(
 
 /// What a step boundary's tool adds to what it says for issue `key`'s new `comments`: nothing when
 /// there are none.
+/// What a local session is told of an issue it links to that an agent or a squad is assigned to.
+fn agent_assigned(key: &IssueKey) -> String {
+    format!(
+        "\n\n{key} is assigned to a Multica agent or squad. Multica starts it on each plan revision, step report and \
+         review summary the step tools post here as the person, and on the move out of backlog that approves a \
+         plan, so its runs would work on this issue's branch beside this session. Tell the person, who decides: \
+         to work on it here, they assign it to themselves, as `multica issue assign {key} --to <their name>` does; \
+         to leave it to the agent, this session does not work on it."
+    )
+}
+
 fn describe_new_comments(key: &IssueKey, heard: &[Heard]) -> String {
     if heard.is_empty() {
         return String::new();
@@ -2550,6 +2567,27 @@ esac
             Ok("Posted.".to_owned()),
             "a deleted question was read again"
         );
+    }
+
+    #[test]
+    fn a_local_session_is_told_when_the_issue_it_links_to_is_assigned_to_an_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work, tools) = checkout(root.path(), "version = 0\n");
+        let assigned = |kind: &str, id: &str| {
+            fs::write(
+                root.path().join("get-APP-12.json"),
+                serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null,
+                    "status": "todo", "project_id": "project-3", "assignee_type": kind, "assignee_id": id,
+                    "metadata": {"steprail.branch": "steprail/APP-12"}})
+                .to_string(),
+            )
+            .unwrap();
+            tools.open_issue(None, None).unwrap()
+        };
+        let told = "APP-12 is assigned to a Multica agent or squad.";
+        assert!(assigned("agent", "agent-1").contains(told));
+        assert!(assigned("squad", "squad-1").contains(told));
+        assert!(!assigned("member", "lee").contains(told));
     }
 
     #[test]
