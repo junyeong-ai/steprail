@@ -277,27 +277,48 @@ impl Git {
     /// Stages every change and commits it with `message` and then `trailers` as the message's last
     /// paragraph, through the repository's hooks. The trailers are written into the message rather
     /// than through `--trailer`, so the repository's `trailer.*` settings cannot drop or merge
-    /// them, and lines at the end of `message` that look like trailers stay in the body. When the
-    /// commit is refused, the index is put back as it was, so what a person staged stays staged and
-    /// nothing else is.
+    /// them, and lines at the end of `message` that look like trailers stay in the body. When no
+    /// commit is made, whether a hook refused it or the call failed or ran past its limit, the
+    /// index is put back as it was, so what a person staged stays staged and nothing else is.
     pub(crate) fn commit_all(
         &self,
         message: &str,
         trailers: &[String],
     ) -> Result<CommitSha, GitError> {
+        self.commit_all_within(message, trailers, LIMIT)
+    }
+
+    /// [`Self::commit_all`], with the commit's own call bounded by `limit`. A call stopped after
+    /// HEAD moved, in a `post-commit` hook, made the commit, so the commit is what it answers.
+    fn commit_all_within(
+        &self,
+        message: &str,
+        trailers: &[String],
+        limit: Duration,
+    ) -> Result<CommitSha, GitError> {
+        let before = self.head()?;
         let staged = text(&["write-tree"], self.success(&["write-tree"])?)?
             .trim()
             .to_owned();
-        self.success(&["add", "--all"])?;
         let message = format!("{}\n\n{}\n", message.trim_end(), trailers.join("\n"));
         let args = ["commit", "--file=-"];
-        let output = self.call(&args, Some(&message))?;
-        if !output.status.success() {
-            let refused = failed(&args, &output);
-            self.success(&["read-tree", &staged])?;
-            return Err(refused);
+        let committed = self.success(&["add", "--all"]).and_then(|_| {
+            let output = call_within(&self.root, &args, Some(&message), None, limit)?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(failed(&args, &output))
+            }
+        });
+        let head = self.head()?;
+        match committed {
+            Ok(()) => Ok(head),
+            Err(_) if head != before => Ok(head),
+            Err(error) => {
+                self.success(&["read-tree", &staged])?;
+                Err(error)
+            }
         }
-        self.head()
     }
 
     /// The remote's default branch as the last fetch recorded it, such as `main`: the fetched
@@ -882,6 +903,61 @@ mod tests {
         };
         assert_eq!(staged(&["diff", "--cached", "--name-only"]), "a.txt\n");
         assert_eq!(staged(&["show", ":a.txt"]), "two\n");
+    }
+
+    #[test]
+    fn a_commit_stopped_before_it_is_made_leaves_the_index_as_it_was_and_one_stopped_after_stands()
+    {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "--quiet", "--initial-branch=main"]);
+        git(root.path(), &["config", "user.name", "Someone"]);
+        git(
+            root.path(),
+            &["config", "user.email", "someone@example.com"],
+        );
+        std::fs::write(root.path().join("a.txt"), "one\n").unwrap();
+        git(root.path(), &["add", "a.txt"]);
+        git(root.path(), &["commit", "--quiet", "--message", "start"]);
+        std::fs::write(root.path().join("b.txt"), "scratch\n").unwrap();
+        let hook = |name: &str| {
+            let hook = root.path().join(".git/hooks").join(name);
+            std::fs::write(&hook, "#!/bin/sh\nsleep 30\n").unwrap();
+            std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            hook
+        };
+        let repository = Git::discover(root.path()).unwrap();
+        let before = repository.head().unwrap();
+        let waiting = hook("pre-commit");
+        assert!(matches!(
+            repository.commit_all_within("Add b", &[], Duration::from_millis(500)),
+            Err(GitError::TimedOut { .. })
+        ));
+        assert_eq!(repository.head().unwrap(), before);
+        assert_eq!(
+            git_output(root.path(), &["diff", "--cached", "--name-only"]),
+            ""
+        );
+
+        std::fs::remove_file(waiting).unwrap();
+        hook("post-commit");
+        let committed = repository
+            .commit_all_within("Add b", &[], Duration::from_millis(500))
+            .unwrap();
+        assert_ne!(committed, before);
+        assert_eq!(repository.head().unwrap(), committed);
+    }
+
+    fn git_output(dir: &Path, args: &[&str]) -> String {
+        String::from_utf8(
+            Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
     }
 
     #[test]
