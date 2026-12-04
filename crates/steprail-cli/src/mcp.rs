@@ -1,10 +1,16 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::model::{
+    ErrorData, Implementation, ListResourcesResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use steprail_contract::schemas;
 
 use crate::step_tools::{InFlightScope, Relating, StepError, StepTools};
 
@@ -26,7 +32,59 @@ run.
 pass it commits every change, pushes the branch and posts a step report on the issue.
 4. When the plan's last step is finished, hand the work over for review with open_pull_request.
 5. Do not commit, push or open a pull request yourself. A commit made outside finish_step carries no \
-trailers, and the next step report lists it as made outside the step tools.";
+trailers, and the next step report lists it as made outside the step tools.
+6. The formats of `steprail.toml` and of the picture manifest a pictures command writes are this \
+server's resources: read them before writing either.";
+
+/// Where the step tools serve the public contracts' schemas, one resource per schema file.
+const CONTRACTS: &str = "steprail://contracts/";
+
+/// What a contract's schema is served as.
+const SCHEMA_MIME_TYPE: &str = "application/schema+json";
+
+/// The resource that serves the schema published as `file`.
+pub(crate) fn contract_resource(file: &str) -> String {
+    format!("{CONTRACTS}{file}")
+}
+
+/// The public contracts' schemas, as the resources an agent lists.
+fn resources() -> Vec<Resource> {
+    schemas()
+        .into_iter()
+        .map(|contract| {
+            let said = |key| contract.schema.get(key).and_then(serde_json::Value::as_str);
+            let mut resource =
+                Resource::new(contract_resource(&contract.file), contract.file.clone())
+                    .with_mime_type(SCHEMA_MIME_TYPE);
+            if let Some(title) = said("title") {
+                resource = resource.with_title(title);
+            }
+            if let Some(description) = said("description") {
+                resource = resource.with_description(description);
+            }
+            resource
+        })
+        .collect()
+}
+
+/// The schema the resource `uri` serves.
+fn read(uri: &str) -> Result<ReadResourceResult, ErrorData> {
+    let contract = schemas()
+        .into_iter()
+        .find(|contract| contract_resource(&contract.file) == uri)
+        .ok_or_else(|| {
+            ErrorData::resource_not_found(
+                format!("the step tools serve no resource {uri}; list their resources for the ones they serve"),
+                None,
+            )
+        })?;
+    let text = contract
+        .text()
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    Ok(ReadResourceResult::new(vec![
+        ResourceContents::text(text, uri).with_mime_type(SCHEMA_MIME_TYPE),
+    ]))
+}
 
 /// The step tools as an MCP server. A call runs on a blocking thread, one at a time, since each
 /// moves the one checkout the tools serve.
@@ -224,8 +282,58 @@ impl Server {
 )]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("steprail", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .build(),
+        )
+        .with_server_info(Implementation::new("steprail", env!("CARGO_PKG_VERSION")))
+        .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult::with_all_items(resources()))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        read(&request.uri).map(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn each_contract_schema_is_a_resource_that_reads_as_its_file_under_contracts() {
+        let contracts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts");
+        let listed = resources();
+        assert_eq!(listed.len(), schemas().len());
+        for resource in &listed {
+            let read = read(&resource.uri).unwrap();
+            let [ResourceContents::TextResourceContents { text, .. }] = read.contents.as_slice()
+            else {
+                panic!("{} did not read as one text", resource.uri);
+            };
+            let file = std::fs::read_to_string(contracts.join(&resource.name)).unwrap();
+            assert_eq!(text, &file, "{}", resource.uri);
+        }
+        let toml = listed
+            .iter()
+            .find(|resource| resource.uri == "steprail://contracts/steprail-toml.v0.schema.json")
+            .unwrap();
+        assert_eq!(toml.title.as_deref(), Some("steprail.toml"));
+        assert!(read("steprail://contracts/steprail-toml.v9.schema.json").is_err());
     }
 }

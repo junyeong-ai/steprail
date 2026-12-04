@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use steprail_contract::Writable;
+use steprail_contract::{ContractError, RepoContract, Writable};
 use steprail_multica::{IssueId, Multica, MulticaError, ProjectResource, Repository, RunIssue};
 
 use crate::base_branch::{BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
-use crate::git::{Git, GitError};
+use crate::git::{CommitSha, Git, GitError};
 use crate::issue_branch::{self, BranchError};
 use crate::issue_comment;
 use crate::setup::{self, SetupError};
@@ -103,7 +103,16 @@ pub(crate) enum Refusal {
     #[error("기준 브랜치를 정하지 못했습니다.\n\n```\n{0}\n```")]
     BaseBranch(#[from] BaseBranchError),
     #[error("기준 커밋이나 그 커밋의 저장소 계약을 읽지 못했습니다.\n\n```\n{0}\n```")]
-    Base(#[from] BaseError),
+    BaseCommit(GitError),
+    #[error(
+        "기준 커밋 {}의 `{file}`을 읽지 못했습니다. 이 이슈의 브랜치가 계약을 읽을 수 있는 기준 브랜치의 커밋에서 시작할 때까지 실행은 시작되지 않습니다. 기준 브랜치에서 단계 도구 없이 계약을 고치고, 이 이슈의 브랜치가 이미 push되어 있으면 그 브랜치를 고친 커밋 위로 rebase하거나 고친 커밋을 병합합니다.\n\n```\n{source}\n```",
+        commit.short(),
+        file = RepoContract::FILE
+    )]
+    Contract {
+        commit: CommitSha,
+        source: ContractError,
+    },
     #[error(
         "준비 명령이 {} 실행을 시작하지 않았습니다. 출력은 비밀을 담을 수 있어 이슈에 올리지 않고, 데몬이 도는 기계의 작업 폴더에 있는 `steprail-setup.log`에 남겼습니다.\n\n```\n{run}\n```",
         .failed.in_korean()
@@ -247,6 +256,15 @@ pub(crate) fn step_tools() -> Result<PathBuf, Refusal> {
     }
 }
 
+impl From<BaseError> for Refusal {
+    fn from(error: BaseError) -> Self {
+        match error {
+            BaseError::Contract { commit, source } => Self::Contract { commit, source },
+            BaseError::Git(error) => Self::BaseCommit(error),
+        }
+    }
+}
+
 impl From<SetupError> for Refusal {
     fn from(error: SetupError) -> Self {
         match error {
@@ -297,6 +315,19 @@ mod tests {
             url: url.to_owned(),
             pinned_ref: None,
         })
+    }
+
+    #[test]
+    fn an_unreadable_contract_at_the_base_commit_says_how_a_run_gets_past_it() {
+        let commit = CommitSha::parse("0123456789abcdef0123456789abcdef01234567").unwrap();
+        let source = RepoContract::parse("version = 0\nunknown = 1\n").unwrap_err();
+        let told = Refusal::from(BaseError::Contract { commit, source }).to_string();
+        assert!(
+            told.starts_with("기준 커밋 0123456789ab의 `steprail.toml`을 읽지 못했습니다. ")
+                && told.contains("rebase하거나 고친 커밋을 병합합니다.")
+                && told.contains("unknown"),
+            "{told}"
+        );
     }
 
     #[test]

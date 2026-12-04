@@ -104,6 +104,13 @@ impl PictureManifest {
     pub fn schema() -> schemars::Schema {
         schemars::schema_for!(Self)
     }
+
+    /// The file name its schema is published under, in `contracts/` and among the step tools'
+    /// resources.
+    #[must_use]
+    pub fn schema_file() -> String {
+        format!("steprail-pictures.v{}.schema.json", Self::VERSION)
+    }
 }
 
 fn is_label(value: &str) -> bool {

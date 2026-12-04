@@ -166,4 +166,11 @@ impl StepTrailers {
     pub fn schema() -> schemars::Schema {
         schemars::schema_for!(Self)
     }
+
+    /// The file name its schema is published under, in `contracts/` and among the step tools'
+    /// resources.
+    #[must_use]
+    pub fn schema_file() -> String {
+        format!("steprail-trailers.v{}.schema.json", Self::VERSION)
+    }
 }

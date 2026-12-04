@@ -19,11 +19,12 @@ pub struct RepoContract {
     pub setup: Vec<SetupCommand>,
     /// Where the agent CLI's commands may write outside the workdir and the temporary folder, such as
     /// the caches of the tools they run. The wrapper's and the step tools' own commands need none of
-    /// it, since they run outside the sandbox.
+    /// it, since they run outside the sandbox. Each path is listed once.
     #[serde(default)]
     pub writable: Vec<Writable>,
     /// Commands whose exit status says whether the work holds. The step tools run them in order,
     /// outside any sandbox, as each one's `when` says, and go on only when every one exits zero.
+    /// Each has a name no other check has.
     #[serde(default)]
     pub checks: Vec<Check>,
     /// Commands that record what a commit looks like for people to see.
@@ -105,7 +106,8 @@ pub enum CheckWhen {
     #[default]
     Step,
     /// Only before the pull request is opened or updated: a check too slow to run at every step,
-    /// such as a whole test suite.
+    /// such as a whole test suite. The contract must then declare `[pull_request]`, without which
+    /// no pull request is opened and the check would never run.
     PullRequest,
 }
 
@@ -233,6 +235,13 @@ impl RepoContract {
     #[must_use]
     pub fn schema() -> schemars::Schema {
         schemars::schema_for!(Self)
+    }
+
+    /// The file name its schema is published under, in `contracts/` and among the step tools'
+    /// resources.
+    #[must_use]
+    pub fn schema_file() -> String {
+        format!("steprail-toml.v{}.schema.json", Self::VERSION)
     }
 
     fn problems(&self) -> Vec<String> {

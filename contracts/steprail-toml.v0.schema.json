@@ -65,7 +65,7 @@
         },
         {
           "const": "pull_request",
-          "description": "Only before the pull request is opened or updated: a check too slow to run at every step,\nsuch as a whole test suite.",
+          "description": "Only before the pull request is opened or updated: a check too slow to run at every step,\nsuch as a whole test suite. The contract must then declare `[pull_request]`, without which\nno pull request is opened and the check would never run.",
           "type": "string"
         }
       ]
@@ -196,7 +196,7 @@
       "description": "Whose approval the work needs before the step tools commit it."
     },
     "checks": {
-      "description": "Commands whose exit status says whether the work holds. The step tools run them in order,\noutside any sandbox, as each one's `when` says, and go on only when every one exits zero.",
+      "description": "Commands whose exit status says whether the work holds. The step tools run them in order,\noutside any sandbox, as each one's `when` says, and go on only when every one exits zero.\nEach has a name no other check has.",
       "items": {
         "$ref": "#/$defs/Check"
       },
@@ -231,7 +231,7 @@
       "type": "integer"
     },
     "writable": {
-      "description": "Where the agent CLI's commands may write outside the workdir and the temporary folder, such as\nthe caches of the tools they run. The wrapper's and the step tools' own commands need none of\nit, since they run outside the sandbox.",
+      "description": "Where the agent CLI's commands may write outside the workdir and the temporary folder, such as\nthe caches of the tools they run. The wrapper's and the step tools' own commands need none of\nit, since they run outside the sandbox. Each path is listed once.",
       "items": {
         "$ref": "#/$defs/Writable"
       },

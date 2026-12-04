@@ -5,8 +5,8 @@ use std::num::NonZeroU32;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use steprail_contract::{
-    ApprovalTrailers, Approver, ApprovingMember, CheckWhen, PicturesCommand, PlanRevisionTrailers,
-    RepoContract, StepTrailers,
+    ApprovalTrailers, Approver, ApprovingMember, CheckWhen, ContractError, PicturesCommand,
+    PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
     Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
@@ -49,6 +49,73 @@ pub(crate) struct StepTools {
     run: Option<RunContext>,
 }
 
+/// Why the `steprail.toml` a step would commit or hand over for review cannot be read. Once on the
+/// base branch, such a contract would stop every step and run there.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum UnreadableContract {
+    /// A symbolic link or anything else git would not commit as the file's text.
+    #[error(
+        "`{file}` in this checkout is not a regular file, so git would commit something other than the text the step tools read. {stakes}",
+        file = RepoContract::FILE,
+        stakes = stakes()
+    )]
+    NotRegular,
+    #[error("`{file}` in this checkout cannot be read: {0}. {stakes}", file = RepoContract::FILE, stakes = stakes())]
+    File(io::Error),
+    #[error("`{file}` on this branch cannot be read: {0}. {stakes}", file = RepoContract::FILE, stakes = stakes())]
+    Git(GitError),
+    #[error("`{file}` cannot be read: {}", told(.0), file = RepoContract::FILE)]
+    Contract(ContractError),
+}
+
+/// What an unreadable contract would do on the base branch, and where its format is.
+fn stakes() -> String {
+    format!(
+        "On the base branch it would stop every step and every Multica run, so fix it first. Its format is the resource {}.",
+        crate::mcp::contract_resource(&RepoContract::schema_file())
+    )
+}
+
+/// A contract's parse error, with what it would do on the base branch. A contract of a version
+/// this Steprail does not read may be one a newer Steprail reads, so the error alone says what to do.
+fn told(source: &ContractError) -> String {
+    match source {
+        ContractError::UnsupportedVersion { .. } => source.to_string(),
+        _ => format!("{source}\n{}", stakes()),
+    }
+}
+
+/// Reads the `steprail.toml` a step commits, as the step tools will read it from the base branch.
+/// Git commits a symbolic link as the path it names, so only a regular file is read. A checkout
+/// without one has no contract, which is readable.
+fn read_checkout_contract(git: &Git) -> Result<(), UnreadableContract> {
+    let path = git.root().join(RepoContract::FILE);
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(UnreadableContract::NotRegular),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(UnreadableContract::File(error)),
+    }
+    let text = std::fs::read_to_string(&path).map_err(UnreadableContract::File)?;
+    RepoContract::parse(&text)
+        .map(drop)
+        .map_err(UnreadableContract::Contract)
+}
+
+/// Reads the `steprail.toml` of the commit `head`, which a pull request hands over, as the step
+/// tools will read it from the base branch.
+fn read_branch_contract(git: &Git, head: &CommitSha) -> Result<(), UnreadableContract> {
+    match git
+        .file_at(head, RepoContract::FILE)
+        .map_err(UnreadableContract::Git)?
+    {
+        None => Ok(()),
+        Some(text) => RepoContract::parse(&text)
+            .map(drop)
+            .map_err(UnreadableContract::Contract),
+    }
+}
+
 /// Why a step tool did not do what it was asked, told to the agent.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StepError {
@@ -77,6 +144,10 @@ pub(crate) enum StepError {
     CheckFailed(Box<Failure>),
     #[error("No pull request was opened or updated: {0}")]
     PullRequestCheckFailed(Box<Failure>),
+    #[error("Nothing was committed: {0}")]
+    ContractRefused(UnreadableContract),
+    #[error("No pull request was opened or updated: {0}")]
+    PullRequestContractRefused(UnreadableContract),
     #[error("the pull request title is blank or spans lines")]
     PullRequestTitle,
     #[error(
@@ -520,6 +591,7 @@ impl StepTools {
         if !self.git.has_changes()? {
             return Err(StepError::NothingChanged);
         }
+        read_checkout_contract(&self.git).map_err(StepError::ContractRefused)?;
         let outside_commits = self.outside_commits(&base.commit, &linked)?;
         let timeline = self.multica.timeline(&linked.issue.id)?;
         let revisions = plan_revision::revisions(&timeline)?;
@@ -627,6 +699,8 @@ impl StepTools {
         if commits.is_empty() {
             return Err(StepError::NothingToReview { branch });
         }
+        read_branch_contract(&self.git, &self.git.head()?)
+            .map_err(StepError::PullRequestContractRefused)?;
         let reviewed = self.reviewed(&linked.issue, contract.approval.plan.is_some());
         let passed = match checks::run(self.git.root(), &contract.checks, CheckWhen::PullRequest)
             .map_err(StepError::Checks)?
@@ -1767,6 +1841,100 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
                     "\n```steprail\npull-request version=0 url=https://example.com/app/pull/7 head="
                 ),
             "{posted}"
+        );
+    }
+
+    #[test]
+    fn a_contract_the_step_tools_cannot_read_is_neither_committed_nor_handed_over() {
+        let root = tempfile::tempdir().unwrap();
+        let at = root.path().display();
+        let contract = format!(
+            "version = 0\n[pull_request]\nrun = 'touch {at}/pr-asked; echo https://example.com/app/pull/7'\n"
+        );
+        let (work, tools) = checkout(root.path(), &contract);
+        let unreadable = format!("{contract}[[checks]]\nname = \"lint\"\n");
+        fs::write(work.join("steprail.toml"), &unreadable).unwrap();
+        let refused = tools.finish_step("Add lint", "").unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                StepError::ContractRefused(UnreadableContract::Contract(_))
+            ) && refused.to_string().contains(
+                "Its format is the resource steprail://contracts/steprail-toml.v0.schema.json."
+            ),
+            "{refused}"
+        );
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n"
+        );
+
+        git(
+            &work,
+            &["commit", "--quiet", "--all", "--message", "by hand"],
+        );
+        assert!(matches!(
+            tools.open_pull_request("Add lint", "Adds lint."),
+            Err(StepError::PullRequestContractRefused(
+                UnreadableContract::Contract(_)
+            ))
+        ));
+        assert!(!root.path().join("pr-asked").exists());
+
+        fs::write(
+            work.join("steprail.toml"),
+            format!("{unreadable}run = \"true\"\n"),
+        )
+        .unwrap();
+        tools.finish_step("Add lint", "").unwrap();
+        tools.open_pull_request("Add lint", "Adds lint.").unwrap();
+        assert!(root.path().join("pr-asked").exists());
+    }
+
+    #[test]
+    fn a_repository_adopts_only_a_regular_contract_the_step_tools_can_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout_with(root.path(), &[("README.md", "app")]);
+        let contract = work.join("steprail.toml");
+        fs::write(
+            root.path().join("netrc"),
+            "machine example.com password s3cret\n",
+        )
+        .unwrap();
+        for target in ["netrc", "nowhere"] {
+            std::os::unix::fs::symlink(root.path().join(target), &contract).unwrap();
+            let refused = tools.finish_step("Adopt Steprail", "").unwrap_err();
+            assert!(
+                matches!(
+                    refused,
+                    StepError::ContractRefused(UnreadableContract::NotRegular)
+                ) && !refused.to_string().contains("s3cret"),
+                "{refused}"
+            );
+            fs::remove_file(&contract).unwrap();
+        }
+
+        fs::write(&contract, "version = 1\n").unwrap();
+        let refused = tools
+            .finish_step("Adopt Steprail", "")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("install the Steprail that reads it")
+                && !refused.contains("fix it first"),
+            "{refused}"
+        );
+        fs::write(
+            &contract,
+            "version = 0\n[[checks]]\nname = \"lint\"\nrun = \"true\"\n",
+        )
+        .unwrap();
+        tools.finish_step("Adopt Steprail", "").unwrap();
+        fs::remove_file(&contract).unwrap();
+        tools.finish_step("Drop Steprail", "").unwrap();
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "2\n"
         );
     }
 
