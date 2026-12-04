@@ -1,6 +1,7 @@
 # 저장소 도입
 
-상태: 설계, 2026-12-04. 14번 마일스톤이다. 근거는 [premises.md](../premises.md)의 14절이고, 계약의 스키마를 공개하는 일은
+상태: 구현, 2026-12-04. 14번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는 [premises.md](../premises.md)의 14절이고, 계약의 스키마를 공개하는 일은
 [steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md](../decisions/steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md)가
 정한다.
 
@@ -69,6 +70,7 @@ Steprail checkout의 `contracts/`에만 있다. 그리고 단계 도구와 래�
 - 기준 커밋의 계약이 읽히지 않아 거절된 실행과 단계 도구 호출의 수. 단계 도구를 거친 계약으로는 0이어야 한다.
 - 도입 이슈에서 `finish_step`이 계약을 거절한 횟수. 에이전트가 형식을 읽고 썼다면 적다.
 
-## 확인할 것
+## 확인한 것
 
-- 도입 이슈에서 Claude Code와 Codex의 에이전트가 계약을 쓰기 전에 리소스를 스스로 읽는지.
+두 에이전트 CLI에 한 번씩, 리소스를 말하지 않고 `steprail.toml`을 쓰게 했다. 둘 다 리소스의 스키마를 읽고 저장소 계약의 파서를 지나는
+계약을 썼다([premises.md](../premises.md)의 14절). 도입을 이슈 안의 단계로 주는 흐름 전체는 실제 Multica에서 돌리지 않았다.

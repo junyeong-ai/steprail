@@ -426,5 +426,8 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 이름공간을 불러온 뒤 | 실행 | 도구는 부르지 말고 이름공간만 불러오게 하자, instructions 전문이 여섯 도구의 설명마다 덧붙어 실렸다 |
 | Codex의 리소스 도구 | 실행 | 모델 입력에 `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`가 있었다. 서버 이름과 URI로 리소스를 읽는다 |
 | Claude Code의 instructions와 리소스 도구 | 관찰 | 연결된 MCP 서버의 instructions가 서버 이름 아래 전문으로 시스템 프롬프트에 실렸다. `ListMcpResourcesTool`과 `ReadMcpResourceTool`이 지연 도구로 있었다 |
+| 계약을 쓰기 전에 리소스를 읽는지 | 실행 | 14번 마일스톤의 단계 도구를 붙이고, `Makefile`만 있는 빈 저장소에서 두 CLI에 한 번씩 같은 말로 `steprail.toml`을 쓰게 했다. 검사 둘과 `gh`로 여는 풀 리퀘스트를 말했고 리소스는 말하지 않았다. 두 CLI 모두 단계 도구의 리소스 목록을 보고 `steprail.toml`의 스키마를 읽은 뒤 계약을 썼고, 두 계약 모두 저장소 계약의 파서를 지났다. Claude Code(`claude -p`)는 checkout 밖으로 옮긴 바이너리를 썼고 스키마만으로 풀 리퀘스트 명령을 썼다. Codex(`codex exec`)는 checkout 안의 바이너리를 썼는데, 그 경로로 Steprail checkout을 찾아 안내서의 `gh` 예시도 읽었다 |
+| 저장소의 `.codex/config.toml`에 둔 MCP 서버 | 실행 | 그 파일에 단계 도구를 둔 빈 저장소에서 `codex exec`를 띄우자, 신뢰하지 않은 프로젝트의 설정은 꺼져 있다는 경고가 나왔고 모델은 단계 도구가 없다고 답했다. `-c projects."<경로>".trust_level="trusted"`를 주어도 같았다. 경고는 `codex exec --trust`로 그 프로젝트의 설정과 MCP 서버를 허용하라고 안내했다 |
 
-확인하지 않은 것: 두 CLI의 모델이 리소스를 스스로 찾아 읽는지. Codex가 저장소의 `.codex/config.toml`에 둔 MCP 서버를 붙이는지(5절).
+확인하지 않은 것: 프로젝트를 신뢰한 뒤 Codex가 저장소의 `.codex/config.toml`에 둔 MCP 서버를 붙이는지(5절). 계약을 쓰는 일이 이슈 안의
+단계로 주어질 때도 같은지.
