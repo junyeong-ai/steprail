@@ -244,7 +244,7 @@ pub(crate) enum StepError {
         source: MulticaError,
     },
     #[error(
-        "the plan, the issues it relates to and the description it answers are those of plan revision {number}; post a plan revision when one of them changes"
+        "the plan, the issues it relates to, the description it answers and the requirement sources, if the repository declares them, are those of plan revision {number}; post a plan revision when one of them changes"
     )]
     PlanUnchanged { number: u32 },
     #[error("{key} cannot commit a step yet: {reason}.{}", if *in_run { RUN_WAITS } else { "" })]
