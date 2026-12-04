@@ -1,6 +1,7 @@
 //! The `steprail` command. `steprail mcp` serves the step tools to an agent CLI, which starts it
 //! as an MCP server at the root of a checkout, in a local session or in a Multica run.
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
+//! `steprail publish` publishes a checkout's work to its issue.
 
 use clap::{Parser, Subcommand};
 
@@ -22,6 +23,10 @@ enum Command {
     /// on an approval, the runs that stopped, the issues waiting on others, and the unfinished
     /// issues by project. Prints Markdown, or writes it to a Multica doc.
     WorkInFlight(steprail_cli::WorkInFlightArgs),
+    /// Publish what this checkout holds of its issue's work, pushed or not, to the issue as a
+    /// snapshot: the paths it changed and the scopes the repository's contract names. Run it as
+    /// often as you like, such as from a hook or a timer; it writes only what changed.
+    Publish(steprail_cli::PublishArgs),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -29,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Mcp => steprail_cli::serve_step_tools().await?,
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),
+        Command::Publish(args) => print!("{}", steprail_cli::publish(&args)?),
     }
     Ok(())
 }

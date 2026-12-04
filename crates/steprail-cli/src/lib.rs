@@ -1,6 +1,6 @@
 //! What the `steprail` binaries do: the step tools, the MCP server an agent CLI starts at the root
 //! of a checkout in a local session or a Multica run; the work in flight of a workspace, for the
-//! people who follow it; the wrappers, the commands custom runtime profiles name, which prepare a
+//! people who follow it; the snapshot a checkout publishes of its issue's work; the wrappers, the commands custom runtime profiles name, which prepare a
 //! run and become its agent CLI in a sandbox; and the smoke test of a Multica deployment.
 
 mod agent_cli;
@@ -17,11 +17,13 @@ mod mcp;
 mod output;
 mod pictures;
 mod plan_revision;
+mod publish;
 mod pull_request;
 mod requirement_sources;
 mod setup;
 mod sha256;
 mod smoke;
+mod snapshot;
 mod step_report;
 mod step_tools;
 mod timeout;
@@ -32,6 +34,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use rmcp::ServiceExt;
 use steprail_multica::{DocId, MissingVariable, Multica, RunContext};
@@ -139,6 +142,73 @@ fn gather_work_in_flight(args: &WorkInFlightArgs) -> Result<String, Box<dyn Erro
             format!("Doc {id} was written from the same facts, so it was not rewritten.\n")
         }
     })
+}
+
+/// What `steprail publish` is asked to publish.
+#[derive(Debug, clap::Args)]
+pub struct PublishArgs {
+    /// How long the snapshot holds, such as `20m`: how long a publish that stopped is still
+    /// believed. How soon a change is seen depends on how often you publish, not on this. Needed
+    /// unless `--clear`.
+    #[arg(long, value_name = "DURATION", value_parser = positive_duration, required_unless_present = "clear")]
+    valid_for: Option<SignedDuration>,
+    /// The issue to record the current branch for, when neither records anything yet. The
+    /// checkout stays where it is.
+    #[arg(long, value_name = "KEY", conflicts_with = "clear")]
+    issue: Option<String>,
+    /// Publish even though another checkout's snapshot of the issue still holds. That checkout
+    /// publishes the issue no more until it takes it back the same way.
+    #[arg(long, conflicts_with = "clear")]
+    take_over: bool,
+    /// Remove the issue's snapshot, whichever checkout published it.
+    #[arg(long)]
+    clear: bool,
+}
+
+/// A positive duration with units, as the repository contract writes one.
+fn positive_duration(text: &str) -> Result<SignedDuration, String> {
+    match text.parse::<SignedDuration>() {
+        Ok(duration) if duration.is_positive() => Ok(duration),
+        Ok(_) => Err(format!("`{text}` is not positive")),
+        Err(_) => Err(format!(
+            "`{text}` is not a duration with units, such as `90s`, `20m` or `1h 30m`"
+        )),
+    }
+}
+
+/// Why `steprail publish` did not publish what it was asked to.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct PublishError(Box<dyn Error + Send + Sync>);
+
+/// Publishes the work of the checkout the current directory is in to the issue its branch
+/// records, as a snapshot in the issue's metadata, as `args` asks. Returns what it did, or why
+/// there was nothing to publish, as one line.
+///
+/// # Errors
+///
+/// Returns why it could not publish what it was asked to, such as another checkout's snapshot
+/// that still holds.
+pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
+    let publishing = match args.valid_for {
+        _ if args.clear => publish::Publishing::Clear,
+        Some(valid_for) => publish::Publishing::Work {
+            valid_for,
+            issue: args.issue.clone(),
+            take_over: args.take_over,
+        },
+        None => unreachable!("clap requires --valid-for unless --clear"),
+    };
+    let dir = std::env::current_dir().map_err(|error| PublishError(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| PublishError(error.into()))?;
+    publish::publish(
+        &git,
+        &Multica::from_env(),
+        &publishing,
+        jiff::Timestamp::now(),
+    )
+    .map(|outcome| format!("{outcome}\n"))
+    .map_err(|error| PublishError(error.into()))
 }
 
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,

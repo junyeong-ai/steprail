@@ -1,0 +1,755 @@
+//! `steprail publish`: writes what this checkout holds of its issue's work to the issue as a
+//! snapshot, outside any agent CLI. The repository's tooling calls it as often as it likes; it
+//! writes only what changed, or what is about to expire.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
+use std::process::Command;
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use steprail_contract::{PullRequestCommand, ScopesCommand};
+use steprail_multica::{Issue, IssueKey, Multica, MulticaError, RepositoryIdentity};
+use steprail_process::{Captured, output_within};
+
+use crate::base_branch::{BaseBranch, BaseBranchError};
+use crate::base_commit::{Base, BaseError};
+use crate::git::{Git, GitError};
+use crate::issue_branch::{self, BranchError};
+use crate::output;
+use crate::requirement_sources::Asked;
+use crate::snapshot::{self, CheckoutId, Oversized, Published, Scope, Snapshot};
+use crate::timeout::Failed;
+
+/// What a publish is asked to do.
+#[derive(Debug, Clone)]
+pub(crate) enum Publishing {
+    /// Write the checkout's work, holding for `valid_for`. `issue` names the issue to record the
+    /// current branch for when neither records anything yet; `take_over` writes even over another
+    /// checkout's snapshot that still holds.
+    Work {
+        valid_for: SignedDuration,
+        issue: Option<String>,
+        take_over: bool,
+    },
+    /// Remove the issue's snapshot, whichever checkout wrote it.
+    Clear,
+}
+
+/// What a publish did.
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    /// Another publish holds this worktree.
+    Busy,
+    /// There is nothing to publish here.
+    Nothing(Nothing),
+    Cleared {
+        key: IssueKey,
+    },
+    /// The snapshot says the same and holds long enough, so nothing was written.
+    Unchanged {
+        key: IssueKey,
+        until: Timestamp,
+    },
+    Published {
+        key: IssueKey,
+        snapshot: Snapshot,
+    },
+}
+
+/// Why there is nothing to publish, which a periodic publish meets on any branch.
+#[derive(Debug)]
+pub(crate) enum Nothing {
+    Detached,
+    NoIssue {
+        branch: String,
+    },
+    BaseBranch {
+        branch: String,
+    },
+    Finished {
+        key: IssueKey,
+    },
+    /// This checkout handed the issue over to another.
+    HandedOver {
+        key: IssueKey,
+    },
+}
+
+/// Why a publish wrote nothing it was asked to.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PublishError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Multica(#[from] MulticaError),
+    #[error(transparent)]
+    Branch(#[from] BranchError),
+    #[error(transparent)]
+    BaseBranch(#[from] BaseBranchError),
+    #[error(transparent)]
+    Base(#[from] BaseError),
+    #[error("cannot hold this worktree to publish: {0}")]
+    Hold(#[source] io::Error),
+    #[error("cannot make this clone's id: {0}")]
+    Id(#[source] getrandom::Error),
+    #[error(transparent)]
+    Scopes(#[from] ScopesUnread),
+    #[error(transparent)]
+    Oversized(#[from] Oversized),
+    #[error("a snapshot valid for {0:#} would hold past the last time Steprail can write")]
+    TooLong(SignedDuration),
+    #[error(
+        "{key} is published from another checkout until {until}; publish with --take-over to publish it from here, or remove its snapshot with --clear"
+    )]
+    HeldElsewhere { key: IssueKey, until: Timestamp },
+}
+
+/// Why the scopes command named no scopes.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ScopesUnread {
+    #[error("the scopes command could not be started: {0}")]
+    Spawn(#[source] io::Error),
+    #[error("the scopes command {failed}. Its output:\n{output}")]
+    Failed { failed: Failed, output: String },
+    #[error("the scopes command printed {0}")]
+    Invalid(String),
+}
+
+/// Publishes the work of the checkout `git` as `publishing` asks, at `now`.
+pub(crate) fn publish(
+    git: &Git,
+    multica: &Multica,
+    publishing: &Publishing,
+    now: Timestamp,
+) -> Result<Outcome, PublishError> {
+    let Some(_held) = hold(git)? else {
+        return Ok(Outcome::Busy);
+    };
+    let Some(branch) = git.current_branch()? else {
+        return Ok(Outcome::Nothing(Nothing::Detached));
+    };
+    let repository = git.repository()?;
+    let asked = match publishing {
+        Publishing::Work {
+            issue: Some(key), ..
+        } => Some(key.as_str()),
+        Publishing::Work { issue: None, .. } | Publishing::Clear => None,
+    };
+    let issue = match asked {
+        Some(key) => bind(git, multica, key, &branch, &repository)?,
+        None => match issue_branch::issue_on(multica, &branch, &repository)? {
+            Some(issue) => issue,
+            None => return Ok(Outcome::Nothing(Nothing::NoIssue { branch })),
+        },
+    };
+    let key = issue.key.clone();
+    if !multica
+        .status_catalog()?
+        .unfinished()
+        .contains(&issue.status)
+    {
+        return Ok(Outcome::Nothing(Nothing::Finished { key }));
+    }
+    let base_branch = BaseBranch::of_issue(multica, git, &issue)?;
+    if branch == base_branch.name() {
+        return Ok(Outcome::Nothing(Nothing::BaseBranch { branch }));
+    }
+    let Publishing::Work {
+        valid_for,
+        take_over,
+        ..
+    } = publishing
+    else {
+        multica.delete_metadata(&issue.id, snapshot::KEY)?;
+        return Ok(Outcome::Cleared { key });
+    };
+    let me = checkout_id(git)?;
+    let earlier = Published::of(&issue, now);
+    if !take_over {
+        if let Some(earlier) = earlier.snapshot()
+            && earlier.handed_over.contains(&me)
+        {
+            return Ok(Outcome::Nothing(Nothing::HandedOver { key }));
+        }
+        if let Published::Current(earlier) = &earlier
+            && earlier.checkout != me
+        {
+            return Err(PublishError::HeldElsewhere {
+                key,
+                until: earlier.valid_until,
+            });
+        }
+    }
+    let base = Base::read(git, base_branch)?;
+    let (paths, scopes) = observe(git, &base, &key, &branch)?;
+    let earlier = earlier.snapshot();
+    let (written, json) = Snapshot {
+        handed_over: handed_over(earlier, &me, *take_over),
+        checkout: me,
+        published_at: now,
+        valid_until: now
+            .checked_add(*valid_for)
+            .map_err(|_| PublishError::TooLong(*valid_for))?,
+        base: base.commit.clone(),
+        scopes: scopes
+            .into_iter()
+            .map(|scope| {
+                let since = earlier
+                    .and_then(|earlier| earlier.scopes.get(&scope))
+                    .copied()
+                    .unwrap_or(now);
+                (scope, since)
+            })
+            .collect(),
+        paths_total: paths.len(),
+        paths,
+    }
+    .fitted()?;
+    if let Some(earlier) = earlier
+        && written.same_work(earlier)
+        && !earlier.wants_renewal(now, *valid_for)
+    {
+        return Ok(Outcome::Unchanged {
+            key,
+            until: earlier.valid_until,
+        });
+    }
+    issue_branch::record(multica, &issue, &branch, &repository)?;
+    multica.set_metadata(&issue.id, snapshot::KEY, &json)?;
+    Ok(Outcome::Published {
+        key,
+        snapshot: written,
+    })
+}
+
+/// The paths the checkout changed since `base`'s commit, and the scopes its contract's command
+/// names for them, if it declares one.
+fn observe(
+    git: &Git,
+    base: &Base,
+    key: &IssueKey,
+    branch: &str,
+) -> Result<(Vec<String>, BTreeSet<Scope>), PublishError> {
+    let paths = git.changed_since(&base.commit)?;
+    let scopes = match base
+        .contract
+        .as_ref()
+        .and_then(|contract| contract.scopes.as_ref())
+    {
+        Some(command) => scopes_of(
+            git,
+            command,
+            &Asked {
+                issue_key: key.as_ref(),
+                issue_branch: branch,
+                base_branch: base.branch.name(),
+            },
+            &paths,
+        )?,
+        None => BTreeSet::new(),
+    };
+    Ok((paths, scopes))
+}
+
+/// The clones the issue was taken over from once `me` publishes it after `earlier`: the earlier
+/// holder joins them when `me` takes it over, and `me` leaves them.
+fn handed_over(
+    earlier: Option<&Snapshot>,
+    me: &CheckoutId,
+    take_over: bool,
+) -> BTreeSet<CheckoutId> {
+    let mut handed_over = earlier.map_or_else(BTreeSet::new, |earlier| earlier.handed_over.clone());
+    if let Some(earlier) = earlier
+        && take_over
+        && earlier.checkout != *me
+    {
+        handed_over.insert(earlier.checkout.clone());
+    }
+    handed_over.remove(me);
+    handed_over
+}
+
+/// Holds this worktree for one publish, or `None` while another publish holds it. The lock goes
+/// with the process, so a publish that dies holds nothing.
+fn hold(git: &Git) -> Result<Option<File>, PublishError> {
+    let path = git.git_dir()?.join("steprail-publish.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(PublishError::Hold)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(PublishError::Hold(error)),
+    }
+}
+
+/// This clone's id, made and kept in its git configuration the first time.
+fn checkout_id(git: &Git) -> Result<CheckoutId, PublishError> {
+    if let Some(kept) = git.local_config(CheckoutId::CONFIG)? {
+        return Ok(CheckoutId::kept(kept));
+    }
+    let made = CheckoutId::new().map_err(PublishError::Id)?;
+    git.set_local_config(CheckoutId::CONFIG, made.as_str())?;
+    Ok(made)
+}
+
+/// The issue `key` names, recording `branch` in `repository` for it when it records no branch yet.
+/// The checkout stays where it is.
+fn bind(
+    git: &Git,
+    multica: &Multica,
+    key: &str,
+    branch: &str,
+    repository: &RepositoryIdentity,
+) -> Result<Issue, PublishError> {
+    let issue = multica.issue(key)?;
+    issue_branch::in_repository(&issue, repository)?;
+    match issue_branch::recorded(&issue)? {
+        Some(recorded) if recorded == branch => Ok(issue),
+        Some(recorded) => Err(BranchError::Differs {
+            key: issue.key.clone(),
+            recorded: recorded.to_owned(),
+        }
+        .into()),
+        None => {
+            let base_branch = BaseBranch::of_issue(multica, git, &issue)?;
+            issue_branch::claim(
+                multica,
+                &multica.status_catalog()?,
+                Some(&issue.id),
+                branch,
+                base_branch.name(),
+                repository,
+            )?;
+            issue_branch::record(multica, &issue, branch, repository)?;
+            Ok(multica.issue(issue.id.as_ref())?)
+        }
+    }
+}
+
+/// The scopes `command` names for the work `asked` describes, given the changed `paths`.
+fn scopes_of(
+    git: &Git,
+    command: &ScopesCommand,
+    asked: &Asked<'_>,
+    paths: &[String],
+) -> Result<BTreeSet<Scope>, ScopesUnread> {
+    let mut run = Command::new("sh");
+    run.arg("-c")
+        .arg(command.run.as_ref())
+        .current_dir(git.root())
+        .env(PullRequestCommand::ISSUE_KEY_VARIABLE, asked.issue_key)
+        .env(
+            PullRequestCommand::ISSUE_BRANCH_VARIABLE,
+            asked.issue_branch,
+        )
+        .env(PullRequestCommand::BASE_BRANCH_VARIABLE, asked.base_branch);
+    let input = paths.iter().fold(String::new(), |mut input, path| {
+        input.push_str(path);
+        input.push('\n');
+        input
+    });
+    let limit =
+        Duration::try_from(command.timeout.duration()).expect("a timeout is a positive duration");
+    match output_within(&mut run, Some(input.as_bytes()), limit).map_err(ScopesUnread::Spawn)? {
+        Captured::TimedOut => Err(ScopesUnread::Failed {
+            failed: Failed::TimedOut(command.timeout),
+            output: String::new(),
+        }),
+        Captured::Exited(printed) if printed.status.success() => {
+            let printed = String::from_utf8(printed.stdout)
+                .map_err(|_| ScopesUnread::Invalid("what is not UTF-8".to_owned()))?;
+            let mut scopes = BTreeSet::new();
+            for line in printed.lines() {
+                if let Some(scope) = Scope::of_line(line).map_err(ScopesUnread::Invalid)? {
+                    scopes.insert(scope);
+                }
+            }
+            Ok(scopes)
+        }
+        Captured::Exited(printed) => {
+            let mut written = printed.stdout;
+            written.extend(printed.stderr);
+            Err(ScopesUnread::Failed {
+                failed: Failed::Exited(printed.status),
+                output: output::tail(&written),
+            })
+        }
+    }
+}
+
+/// As the person or the hook that called the publish reads it.
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy => {
+                f.write_str("Another publish holds this worktree, so this one published nothing.")
+            }
+            Self::Nothing(Nothing::Detached) => {
+                f.write_str("Nothing to publish: HEAD is on no branch.")
+            }
+            Self::Nothing(Nothing::NoIssue { branch }) => write!(
+                f,
+                "Nothing to publish: no issue records the branch `{branch}` in this repository. Publish with --issue <key> to record it for one."
+            ),
+            Self::Nothing(Nothing::BaseBranch { branch }) => {
+                write!(f, "Nothing to publish: `{branch}` is the base branch.")
+            }
+            Self::Nothing(Nothing::Finished { key }) => {
+                write!(f, "Nothing to publish: {key} is finished.")
+            }
+            Self::Nothing(Nothing::HandedOver { key }) => write!(
+                f,
+                "Nothing to publish: {key} was taken over from this checkout by another. Publish with --take-over to take it back."
+            ),
+            Self::Cleared { key } => write!(f, "Removed the snapshot of {key}."),
+            Self::Unchanged { key, until } => write!(
+                f,
+                "The snapshot of {key} is unchanged and holds until {until}; nothing was written."
+            ),
+            Self::Published { key, snapshot } => {
+                let paths = if snapshot.paths.len() < snapshot.paths_total {
+                    format!(
+                        "{} changed paths, of which the first {} fit",
+                        snapshot.paths_total,
+                        snapshot.paths.len()
+                    )
+                } else {
+                    format!("{} changed paths", snapshot.paths_total)
+                };
+                let scopes: Vec<String> = snapshot
+                    .scopes
+                    .keys()
+                    .map(|scope| format!("`{scope}`"))
+                    .collect();
+                write!(
+                    f,
+                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.",
+                    if scopes.is_empty() {
+                        "no scopes".to_owned()
+                    } else {
+                        format!("scopes {}", scopes.join(", "))
+                    },
+                    snapshot.valid_until
+                )
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    /// A `multica` holding one issue, APP-12, with no project, whose metadata is the files
+    /// `meta-<key>` beside it and whose status is `status` when that file is there. A listing
+    /// filtered by a branch lists APP-12 when it records that branch. Each metadata write is
+    /// appended to `writes` as its verb and key.
+    const FAKE_MULTICA: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+meta() {
+  sep=''
+  printf '{'
+  for file in "$dir"/meta-*; do
+    [ -f "$file" ] || continue
+    printf '%s"%s": "%s"' "$sep" "${file##*/meta-}" "$(sed 's/\\/\\\\/g; s/"/\\"/g' "$file")"
+    sep=', '
+  done
+  printf '}'
+}
+issue() {
+  printf '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "%s", "project_id": null, "metadata": %s}' "$(cat "$dir/status" 2>/dev/null || echo todo)" "$(meta)"
+}
+case "$1 $2" in
+  "issue list")
+    filter="\"steprail.branch=\"\"$(cat "$dir/meta-steprail.branch" 2>/dev/null)\"\"\""
+    case "$*" in
+      *"$filter"*) printf '{"issues": [%s], "has_more": false}' "$(issue)" ;;
+      *) printf '{"issues": [], "has_more": false}' ;;
+    esac ;;
+  "issue get") issue ;;
+  "issue-status list") printf '%s' '[{"key": "todo", "category": "todo"}, {"key": "done", "category": "done"}]' ;;
+  "issue metadata")
+    echo "$3 $6" >> "$dir/writes"
+    case "$3" in
+      set) printf '%s' "$8" > "$dir/meta-$6" ;;
+      delete) rm -f "$dir/meta-$6" ;;
+    esac ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"#;
+
+    /// The scopes command of the contract: `area:<directory>` for each path under `src/`.
+    const CONTRACT: &str = "version = 0\n[scopes]\nrun = \"sed -n 's|^src/\\\\([a-z]*\\\\)/.*|area:\\\\1|p' | sort -u\"\n";
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
+    /// A checkout on `steprail/APP-12`, which APP-12 records in its repository, cloned from a
+    /// remote whose `main` holds `contract`, and the fake `multica` beside it.
+    fn checkout(root: &Path, contract: &str) -> (PathBuf, Git, Multica) {
+        git(
+            root,
+            &[
+                "init",
+                "--quiet",
+                "--bare",
+                "--initial-branch=main",
+                "remote.git",
+            ],
+        );
+        git(root, &["clone", "--quiet", "remote.git", "work"]);
+        let work = root.join("work");
+        fs::write(work.join("steprail.toml"), contract).unwrap();
+        git(&work, &["add", "--all"]);
+        git(
+            &work,
+            &[
+                "-c",
+                "user.name=Someone",
+                "-c",
+                "user.email=someone@example.com",
+                "commit",
+                "--quiet",
+                "--message",
+                "start",
+            ],
+        );
+        git(&work, &["push", "--quiet", "origin", "main"]);
+        git(&work, &["remote", "set-head", "origin", "--auto"]);
+        git(&work, &["switch", "--quiet", "--create", "steprail/APP-12"]);
+        let checkout = Git::discover(&work).unwrap();
+        fs::write(root.join("meta-steprail.branch"), "steprail/APP-12").unwrap();
+        fs::write(
+            root.join("meta-steprail.repository"),
+            checkout.repository().unwrap().as_str(),
+        )
+        .unwrap();
+        let multica = root.join("multica");
+        fs::write(&multica, FAKE_MULTICA).unwrap();
+        fs::set_permissions(&multica, fs::Permissions::from_mode(0o755)).unwrap();
+        (work, checkout, Multica::new(multica))
+    }
+
+    fn at(minutes: i64) -> Timestamp {
+        "2026-12-04T10:00:00Z".parse::<Timestamp>().unwrap() + SignedDuration::from_mins(minutes)
+    }
+
+    fn work(take_over: bool) -> Publishing {
+        Publishing::Work {
+            valid_for: SignedDuration::from_mins(20),
+            issue: None,
+            take_over,
+        }
+    }
+
+    fn published(root: &Path) -> Snapshot {
+        serde_json::from_str(&fs::read_to_string(root.join("meta-steprail.snapshot")).unwrap())
+            .unwrap()
+    }
+
+    fn writes(root: &Path) -> String {
+        fs::read_to_string(root.join("writes")).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_publish_writes_what_changed_renews_at_half_its_life_and_keeps_when_a_scope_was_first_named()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+
+        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        assert!(matches!(outcome, Outcome::Published { .. }), "{outcome}");
+        let first = published(root.path());
+        assert_eq!(first.paths, ["src/orders/create.rs"]);
+        assert_eq!(first.valid_until, at(20));
+        let orders = Scope::of_line("area:orders").unwrap().unwrap();
+        assert_eq!(first.scopes.get(&orders), Some(&at(0)));
+        assert_eq!(writes(root.path()), "set steprail.snapshot\n");
+
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(1)).unwrap(),
+            Outcome::Unchanged { .. }
+        ));
+        assert_eq!(writes(root.path()), "set steprail.snapshot\n");
+
+        fs::create_dir_all(work_tree.join("src/billing")).unwrap();
+        fs::write(work_tree.join("src/billing/charge.rs"), "fn charge() {}").unwrap();
+        publish(&checkout, &multica, &work(false), at(2)).unwrap();
+        let second = published(root.path());
+        let billing = Scope::of_line("area:billing").unwrap().unwrap();
+        assert_eq!(
+            (second.scopes.get(&orders), second.scopes.get(&billing)),
+            (Some(&at(0)), Some(&at(2)))
+        );
+
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(12)).unwrap(),
+            Outcome::Unchanged { .. }
+        ));
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(13)).unwrap(),
+            Outcome::Published { .. }
+        ));
+        assert_eq!(published(root.path()).valid_until, at(33));
+
+        fs::remove_dir_all(work_tree.join("src/orders")).unwrap();
+        publish(&checkout, &multica, &work(false), at(14)).unwrap();
+        assert_eq!(published(root.path()).scopes.get(&orders), None);
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        publish(&checkout, &multica, &work(false), at(15)).unwrap();
+        assert_eq!(published(root.path()).scopes.get(&orders), Some(&at(15)));
+    }
+
+    #[test]
+    fn one_checkout_publishes_an_issue_until_another_takes_it_over() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), "version = 0\n");
+        let be = |id: &str| git(&work_tree, &["config", "--local", CheckoutId::CONFIG, id]);
+        be("laptop");
+        publish(&checkout, &multica, &work(false), at(0)).unwrap();
+
+        be("desktop");
+        let Err(PublishError::HeldElsewhere { until, .. }) =
+            publish(&checkout, &multica, &work(false), at(1))
+        else {
+            panic!("a checkout published over another's snapshot that still holds");
+        };
+        assert_eq!(until, at(20));
+        publish(&checkout, &multica, &work(true), at(1)).unwrap();
+        let taken = published(root.path());
+        assert_eq!(taken.checkout.as_str(), "desktop");
+        assert_eq!(
+            taken
+                .handed_over
+                .iter()
+                .map(CheckoutId::as_str)
+                .collect::<Vec<_>>(),
+            ["laptop"]
+        );
+
+        be("laptop");
+        for later in [2, 60] {
+            assert!(matches!(
+                publish(&checkout, &multica, &work(false), at(later)).unwrap(),
+                Outcome::Nothing(Nothing::HandedOver { .. })
+            ));
+        }
+        publish(&checkout, &multica, &work(true), at(61)).unwrap();
+        let back = published(root.path());
+        assert_eq!(
+            (
+                back.checkout.as_str(),
+                back.handed_over
+                    .iter()
+                    .map(CheckoutId::as_str)
+                    .collect::<Vec<_>>()
+            ),
+            ("laptop", vec!["desktop"])
+        );
+
+        assert!(matches!(
+            publish(&checkout, &multica, &Publishing::Clear, at(62)).unwrap(),
+            Outcome::Cleared { .. }
+        ));
+        assert!(!root.path().join("meta-steprail.snapshot").exists());
+        be("desktop");
+        publish(&checkout, &multica, &work(false), at(63)).unwrap();
+        assert_eq!(published(root.path()).checkout.as_str(), "desktop");
+    }
+
+    #[test]
+    fn a_checkout_with_nothing_to_publish_says_why_and_a_failing_scopes_command_writes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(
+            root.path(),
+            "version = 0\n[scopes]\nrun = \"echo broken >&2; exit 3\"\n",
+        );
+        let Err(PublishError::Scopes(ScopesUnread::Failed { output, .. })) =
+            publish(&checkout, &multica, &work(false), at(0))
+        else {
+            panic!("a failing scopes command published");
+        };
+        assert_eq!(output, "broken\n");
+        assert_eq!(writes(root.path()), "");
+
+        fs::write(root.path().join("status"), "done").unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(0)).unwrap(),
+            Outcome::Nothing(Nothing::Finished { .. })
+        ));
+        git(
+            &work_tree,
+            &["switch", "--quiet", "--create", "worktree-other"],
+        );
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(0)).unwrap(),
+            Outcome::Nothing(Nothing::NoIssue { .. })
+        ));
+        git(&work_tree, &["switch", "--quiet", "--detach"]);
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(0)).unwrap(),
+            Outcome::Nothing(Nothing::Detached)
+        ));
+        assert_eq!(writes(root.path()), "");
+    }
+
+    #[test]
+    fn a_publish_records_the_branch_it_is_on_for_the_issue_it_names_without_moving() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), "version = 0\n");
+        fs::remove_file(root.path().join("meta-steprail.branch")).unwrap();
+        fs::remove_file(root.path().join("meta-steprail.repository")).unwrap();
+        git(
+            &work_tree,
+            &["switch", "--quiet", "--create", "plan/sign-in"],
+        );
+        let binding = Publishing::Work {
+            valid_for: SignedDuration::from_mins(20),
+            issue: Some("APP-12".to_owned()),
+            take_over: false,
+        };
+        publish(&checkout, &multica, &binding, at(0)).unwrap();
+        assert_eq!(
+            writes(root.path()),
+            "set steprail.branch\nset steprail.repository\nset steprail.snapshot\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("meta-steprail.branch")).unwrap(),
+            "plan/sign-in"
+        );
+        assert_eq!(
+            checkout.current_branch().unwrap().as_deref(),
+            Some("plan/sign-in")
+        );
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(1)).unwrap(),
+            Outcome::Unchanged { .. }
+        ));
+
+        git(&work_tree, &["switch", "--quiet", "--create", "plan/other"]);
+        assert!(matches!(
+            publish(&checkout, &multica, &binding, at(2)),
+            Err(PublishError::Branch(BranchError::Differs { .. }))
+        ));
+    }
+}

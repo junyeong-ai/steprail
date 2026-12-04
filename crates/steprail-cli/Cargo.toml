@@ -26,6 +26,7 @@ path = "src/bin/steprail_smoke.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 rmcp.workspace = true
 schemars.workspace = true

@@ -33,6 +33,10 @@ plan = "another_member"
 [requirements]
 run = "scripts/requirement-sources"
 on_change = "refuse"
+
+[scopes]
+run = "scripts/scopes"
+timeout = "30s"
 "#;
 
 #[test]
@@ -82,10 +86,21 @@ fn a_contract_reads_with_its_defaults() {
         ),
         ("scripts/requirement-sources", 600, ChangedSources::Refuse)
     );
+    let scopes = contract.scopes.unwrap();
+    assert_eq!(
+        (
+            scopes.run.as_ref(),
+            scopes.timeout.duration().as_secs().unsigned_abs()
+        ),
+        ("scripts/scopes", 30)
+    );
 
     let bare = RepoContract::parse("version = 0").unwrap();
     assert!(bare.setup.is_empty() && bare.writable.is_empty() && bare.checks.is_empty());
-    assert_eq!((bare.approval.plan, bare.requirements), (None, None));
+    assert_eq!(
+        (bare.approval.plan, bare.requirements, bare.scopes),
+        (None, None, None)
+    );
     let reported = RepoContract::parse("version = 0\n[requirements]\nrun = \"true\"\n").unwrap();
     assert_eq!(
         reported.requirements.unwrap().on_change,

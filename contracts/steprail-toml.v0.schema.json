@@ -172,6 +172,24 @@
       "pattern": "\\S",
       "type": "string"
     },
+    "ScopesCommand": {
+      "additionalProperties": false,
+      "description": "A command that names the scopes a checkout's work touches. `steprail publish` runs it at the\ncheckout's root, outside any sandbox, with the paths the checkout changed since its base commit\non its standard input, one per line, and the issue key, the issue branch and the base branch in\n`STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per\nline: text without whitespace, whose meaning the repository decides, such as an API, a migration\nchain or a path it must never change silently.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
     "SetupCommand": {
       "additionalProperties": false,
       "description": "A command that prepares a fresh checkout.",
@@ -264,6 +282,17 @@
         }
       ],
       "description": "Reads the requirements the repository keeps in its own files, which each plan revision is\nbound to beside the issue's description. Without it, a plan revision answers the\ndescription alone."
+    },
+    "scopes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScopesCommand"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Names the scopes a checkout's work touches, which `steprail publish` puts in the issue's\nsnapshot so that issues sharing a scope are told of each other. Without it, a snapshot names\nthe changed paths alone."
     },
     "setup": {
       "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",

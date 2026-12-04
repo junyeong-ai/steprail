@@ -12,7 +12,7 @@ mod values;
 pub use pictures::{ManifestError, Picture, PictureManifest};
 pub use repo_contract::{
     Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, PicturesCommand,
-    PullRequestCommand, RepoContract, RequirementsCommand, SetupCommand, Writable,
+    PullRequestCommand, RepoContract, RequirementsCommand, ScopesCommand, SetupCommand, Writable,
 };
 pub use schemas::{ContractSchema, schemas};
 pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};

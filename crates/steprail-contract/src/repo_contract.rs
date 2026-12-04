@@ -40,6 +40,10 @@ pub struct RepoContract {
     /// bound to beside the issue's description. Without it, a plan revision answers the
     /// description alone.
     pub requirements: Option<RequirementsCommand>,
+    /// Names the scopes a checkout's work touches, which `steprail publish` puts in the issue's
+    /// snapshot so that issues sharing a scope are told of each other. Without it, a snapshot names
+    /// the changed paths alone.
+    pub scopes: Option<ScopesCommand>,
 }
 
 /// Whose approval the work needs.
@@ -173,6 +177,22 @@ impl RequirementsCommand {
     /// The variable that holds the commit the remote's base branch is at, fetched just before the
     /// command runs.
     pub const BASE_BRANCH_HEAD_VARIABLE: &str = "STEPRAIL_BASE_BRANCH_HEAD";
+}
+
+/// A command that names the scopes a checkout's work touches. `steprail publish` runs it at the
+/// checkout's root, outside any sandbox, with the paths the checkout changed since its base commit
+/// on its standard input, one per line, and the issue key, the issue branch and the base branch in
+/// `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per
+/// line: text without whitespace, whose meaning the repository decides, such as an API, a migration
+/// chain or a path it must never change silently.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScopesCommand {
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
 }
 
 /// What happens when the requirement sources changed since the latest plan revision.

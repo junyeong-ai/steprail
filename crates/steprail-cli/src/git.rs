@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 use std::time::Duration;
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
 use crate::output;
 use steprail_multica::RepositoryIdentity;
 use steprail_process::{Captured, output_within};
@@ -46,6 +48,20 @@ impl CommitSha {
 impl fmt::Display for CommitSha {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl Serialize for CommitSha {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for CommitSha {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text)
+            .ok_or_else(|| de::Error::custom(format!("`{text}` is not a full commit hash")))
     }
 }
 
@@ -344,6 +360,22 @@ impl Git {
             });
         };
         Ok(self.has_fetched_branch(branch)?.then(|| branch.to_owned()))
+    }
+
+    /// The value this clone's own configuration gives `key`, or `None` when it gives none.
+    pub(crate) fn local_config(&self, key: &str) -> Result<Option<String>, GitError> {
+        let args = ["config", "--local", "--get", key];
+        let output = self.call(&args, None)?;
+        match output.status.code() {
+            Some(0) => Ok(Some(text(&args, output)?.trim_end().to_owned())),
+            Some(1) => Ok(None),
+            _ => Err(failed(&args, &output)),
+        }
+    }
+
+    /// Sets `key` to `value` in this clone's own configuration.
+    pub(crate) fn set_local_config(&self, key: &str, value: &str) -> Result<(), GitError> {
+        self.success(&["config", "--local", key, value]).map(drop)
     }
 
     /// The repository the remote is, as Multica tells repositories apart, from its URL with git's

@@ -708,6 +708,25 @@ impl Multica {
         self.call(&args, None, None).map(drop)
     }
 
+    /// Removes `key` from `issue`'s metadata; a key it does not hold is already gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not.
+    pub fn delete_metadata(&self, issue: &IssueId, key: &str) -> Result<(), MulticaError> {
+        let args = [
+            "issue",
+            "metadata",
+            "delete",
+            issue.as_ref(),
+            "--key",
+            key,
+            "--output",
+            "json",
+        ];
+        self.call(&args, None, None).map(drop)
+    }
+
     /// Makes `issue` wait on `blocker`, by its key: Multica starts no run of `issue` until
     /// `blocker` is finished or dropped.
     ///
