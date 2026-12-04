@@ -220,7 +220,9 @@ impl Server {
     /// one if they find the work is the same. When
     /// the repository requires approval of its plans, it also moves the issue to backlog: a member
     /// approves the revision by moving the issue out of backlog, and until then `finish_step`
-    /// commits nothing.
+    /// commits nothing. The same plan posted again posts no revision: it finishes the relations
+    /// and the move to backlog that posting the latest revision left, and is refused when nothing
+    /// was left.
     #[tool]
     async fn post_plan(&self, Parameters(input): Parameters<PostPlan>) -> Result<String, String> {
         self.call_at_step_boundary(move |tools| tools.post_plan(&input.plan, &input.related))

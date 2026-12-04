@@ -20,6 +20,9 @@ const VERSION: u32 = 0;
 /// The kind of the marker that follows a plan. Its block ends the plan, so a plan holding the
 /// block's opening line could end itself early.
 pub(crate) const KIND: &str = "plan-revision";
+/// The kind of the marker that ends the comment telling another issue what a plan revision says of
+/// it, by which a later call finds that it was told.
+const RELATION_KIND: &str = "relation";
 
 /// The digest of an issue's description when a plan revision was posted: the requirements the plan
 /// answers. An approval lapses when the description no longer matches it.
@@ -227,6 +230,43 @@ pub(crate) fn revisions(timeline: &[TimelineEntry]) -> Result<Vec<PlanRevision>,
             _ => None,
         })
         .collect()
+}
+
+/// The marker that ends the comment telling another issue that plan revision `number` of `issue`
+/// names `relation` to it.
+pub(crate) fn relation_marker(issue: &IssueId, number: u32, relation: Relation) -> String {
+    marker::block(
+        RELATION_KIND,
+        &format!(
+            "version={VERSION} issue={issue} revision={number} relation={}",
+            relation.name()
+        ),
+    )
+}
+
+/// Whether `timeline`, another issue's, holds a comment telling it that plan revision `number` of
+/// `issue` names `relation` to it, leaving out deleted comments.
+pub(crate) fn told(
+    timeline: &[TimelineEntry],
+    issue: &IssueId,
+    number: u32,
+    relation: Relation,
+) -> bool {
+    let (issue, number) = (issue.to_string(), number.to_string());
+    timeline
+        .iter()
+        .filter_map(|entry| match entry {
+            TimelineEntry::Comment(comment) if !comment.deleted => {
+                marker::last(&comment.content, RELATION_KIND)
+            }
+            _ => None,
+        })
+        .any(|found| {
+            let field = |key| marker::field(found.fields, key);
+            field("issue") == Some(issue.as_str())
+                && field("revision") == Some(number.as_str())
+                && field("relation") == Some(relation.name())
+        })
 }
 
 /// The number the next plan revision takes.
