@@ -44,8 +44,3 @@ Steprail이 이슈에 다는 모든 댓글이 같은 틀을 따른다. 첫 줄�
 
 프로젝트가 기본 브랜치가 아닌 브랜치를 고정하면, 기준 커밋, 저장소 계약, 겹침, 풀 리퀘스트의 대상이 모두 그 브랜치를 따른다. 설계는
 [base-branch.md](base-branch.md)다.
-
-### 18. 여러 세션을 나란히 돌리기
-
-단계 보고가 그 단계를 마친 에이전트 CLI와, Claude Code가 알려 준 세션 id를 적는다. 안내서가 오케스트레이터와 작업 세션 여럿을 나란히 돌리는
-법을 보이고, worktree에서 Claude Code와 Codex 작업 세션이 단계를 마치는 것을 확인한다. 설계는 [parallel-sessions.md](parallel-sessions.md)다.
