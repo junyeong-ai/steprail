@@ -134,9 +134,29 @@ fn read_branch_contract(git: &Git, head: &CommitSha) -> Result<(), UnreadableCon
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StepError {
     #[error(
-        "this session is not linked to an issue: call open_issue with the issue's key, or create_issue for new work"
+        "this session is not linked to an issue, since no issue records the branch the checkout is on: call open_issue with the issue's key, or create_issue for new work"
     )]
     NotLinked,
+    #[error(
+        "a Multica run works on the branch its issue records, which the wrapper moved the checkout to; `branch` is for local sessions"
+    )]
+    BranchInRun,
+    #[error(
+        "`branch` names the branch of the issue `key` names; give the key with it, or leave both out to read the linked issue"
+    )]
+    BranchWithoutKey,
+    #[error(
+        "{key} records no branch, so this Multica run cannot tell where its steps go; the wrapper records it when the run starts, so end this run and let the next start again"
+    )]
+    NoRecordedBranch { key: IssueKey },
+    #[error(
+        "{key} records `{recorded}` as its branch, but the checkout is on {}; the step tools work only on the issue's branch", current.as_deref().map_or_else(|| "a detached HEAD".to_owned(), |branch| format!("`{branch}`"))
+    )]
+    OffIssueBranch {
+        key: IssueKey,
+        recorded: String,
+        current: Option<String>,
+    },
     #[error("this Multica run has no issue, so there is no issue to link or report to")]
     RunWithoutIssue,
     #[error(
@@ -203,7 +223,15 @@ pub(crate) enum StepError {
     #[error(
         "created {key}, but could not move to its branch: {source}\ncall open_issue with {key} once that is fixed"
     )]
-    BranchNotMade { key: IssueKey, source: GitError },
+    BranchNotMade { key: IssueKey, source: BranchError },
+    #[error(
+        "the checkout is on `{branch}` for {key}, but the issue could not record it: {source}\ncall open_issue with {key} and the branch `{branch}` once that is fixed"
+    )]
+    BranchNotRecorded {
+        key: IssueKey,
+        branch: String,
+        source: MulticaError,
+    },
     #[error(
         "the plan, the issues it relates to and the description it answers are those of plan revision {number}; post a plan revision when one of them changes"
     )]
@@ -344,47 +372,118 @@ impl StepTools {
         }
     }
 
-    /// Creates an issue and links the session to it on a new branch from HEAD.
+    /// Creates an issue and links the session to it on its branch, `branch` or else the issue
+    /// key's, which the issue records. A branch named here is checked before the issue is created,
+    /// so a refused one leaves no issue behind.
     pub(crate) fn create_issue(
         &self,
         title: &str,
         description: &str,
         project: &str,
+        branch: Option<&str>,
     ) -> Result<String, StepError> {
         let _held = self.hold_checkout()?;
         if self.run.is_some() {
             return Err(StepError::CreateInRun);
         }
-        let from = self.git.current_branch()?;
+        let project = self.multica.project(project)?;
+        let base_branch = BaseBranch::of_project(&self.multica, &self.git, Some(&project.id))?;
+        let catalog = self.multica.status_catalog()?;
+        if let Some(branch) = branch {
+            issue_branch::claim(&self.multica, &catalog, None, branch, base_branch.name())?;
+        }
         let issue = self.multica.create_issue(&NewIssue {
             title,
             description,
-            project,
+            project: project.id.as_ref(),
             assignee: None,
             status: None,
         })?;
-        let branch = issue_branch::name(&issue.key);
-        self.git
-            .switch_new(&branch)
-            .map_err(|source| StepError::BranchNotMade {
-                key: issue.key.clone(),
-                source,
-            })?;
+        let not_made = |source| StepError::BranchNotMade {
+            key: issue.key.clone(),
+            source,
+        };
+        let branch = if let Some(branch) = branch {
+            branch.to_owned()
+        } else {
+            let branch = issue_branch::default_name(&issue.key);
+            issue_branch::claim(
+                &self.multica,
+                &catalog,
+                Some(&issue.id),
+                &branch,
+                base_branch.name(),
+            )
+            .map_err(not_made)?;
+            branch
+        };
+        let followed =
+            issue_branch::follow(&self.git, &branch, Checkout::Person).map_err(not_made)?;
+        self.record_branch(&issue, &branch)?;
         Ok(format!(
-            "Created {key} ({id}) and linked this session to it on the branch `{branch}`, {how}. \
+            "Created {key} ({id}) and linked this session to it on the branch `{branch}`, {how}, which the issue now records. \
              Uncommitted changes came along. {base} End each step with finish_step.",
             key = issue.key,
             id = issue.id,
-            how = Followed::Created { from }.how(),
-            base = describe_base_branch(
-                BaseBranch::of_issue(&self.multica, &self.git, &issue).as_ref()
-            ),
+            how = followed.how(),
+            base = base_branch.describe(),
         ))
     }
 
-    /// Reads an issue with its recent comments and links the session to it.
-    pub(crate) fn open_issue(&self, key: Option<&str>) -> Result<String, StepError> {
+    /// Records `branch` as `issue`'s, once the checkout is on it.
+    fn record_branch(&self, issue: &Issue, branch: &str) -> Result<(), StepError> {
+        issue_branch::record(&self.multica, &issue.id, branch).map_err(|source| {
+            StepError::BranchNotRecorded {
+                key: issue.key.clone(),
+                branch: branch.to_owned(),
+                source,
+            }
+        })
+    }
+
+    /// The branch `issue` works on: the one it records, or else `asked` or the issue key's, checked
+    /// before the issue records it; and whether it records none yet.
+    fn branch_of(&self, issue: &Issue, asked: Option<&str>) -> Result<(String, bool), StepError> {
+        match (issue_branch::recorded(issue)?, asked) {
+            (Some(recorded), Some(asked)) if recorded != asked => {
+                Err(StepError::Branch(BranchError::Differs {
+                    key: issue.key.clone(),
+                    recorded: recorded.to_owned(),
+                }))
+            }
+            (Some(recorded), _) => Ok((recorded.to_owned(), false)),
+            (None, asked) => {
+                let branch =
+                    asked.map_or_else(|| issue_branch::default_name(&issue.key), str::to_owned);
+                let base_branch = BaseBranch::of_issue(&self.multica, &self.git, issue)?;
+                issue_branch::claim(
+                    &self.multica,
+                    &self.multica.status_catalog()?,
+                    Some(&issue.id),
+                    &branch,
+                    base_branch.name(),
+                )?;
+                Ok((branch, true))
+            }
+        }
+    }
+
+    /// Reads an issue with its recent comments and links the session to it, on `branch` when the
+    /// issue records none yet.
+    pub(crate) fn open_issue(
+        &self,
+        key: Option<&str>,
+        branch: Option<&str>,
+    ) -> Result<String, StepError> {
         let _held = self.hold_checkout()?;
+        if branch.is_some() {
+            if self.run.is_some() {
+                return Err(StepError::BranchInRun);
+            }
+            if key.is_none() {
+                return Err(StepError::BranchWithoutKey);
+            }
+        }
         let (issue, followed) = match (&self.run, key) {
             (Some(_), key) => {
                 let linked = self.linked()?;
@@ -402,7 +501,11 @@ impl StepTools {
             (None, None) => (self.linked()?.issue, Followed::Stayed),
             (None, Some(key)) => {
                 let issue = self.multica.issue(key)?;
-                let followed = issue_branch::follow(&self.git, &issue.key, Checkout::Person)?;
+                let (branch, unrecorded) = self.branch_of(&issue, branch)?;
+                let followed = issue_branch::follow(&self.git, &branch, Checkout::Person)?;
+                if unrecorded {
+                    self.record_branch(&issue, &branch)?;
+                }
                 (issue, followed)
             }
         };
@@ -1325,27 +1428,39 @@ impl StepTools {
         }
     }
 
-    /// The issue the session is linked to: the run's issue in a run, or the issue a local
-    /// session's branch is named for.
+    /// The issue the session is linked to: the run's issue in a run, refused unless the checkout
+    /// is on the branch it records, or the issue that records a local session's branch.
     fn linked(&self) -> Result<Linked, StepError> {
+        let current = self.git.current_branch()?;
         if let Some(run) = &self.run {
             let run_issue = self
                 .multica
                 .run_issue(run)?
                 .ok_or(StepError::RunWithoutIssue)?;
+            let issue = self.multica.issue(run_issue.issue.as_ref())?;
+            let recorded = issue_branch::recorded(&issue)?
+                .ok_or_else(|| StepError::NoRecordedBranch {
+                    key: issue.key.clone(),
+                })?
+                .to_owned();
+            if current.as_deref() != Some(recorded.as_str()) {
+                return Err(StepError::OffIssueBranch {
+                    key: issue.key,
+                    recorded,
+                    current,
+                });
+            }
             return Ok(Linked {
-                issue: self.multica.issue(run_issue.issue.as_ref())?,
+                issue,
                 run: Some(run.run.clone()),
                 reply_to: run_issue.trigger_comment,
             });
         }
-        let branch = self.git.current_branch()?;
-        let key = branch
-            .as_deref()
-            .and_then(issue_branch::key_of)
-            .ok_or(StepError::NotLinked)?;
+        let branch = current.ok_or(StepError::NotLinked)?;
+        let listed = issue_branch::issue_on(&self.multica, &branch)?.ok_or(StepError::NotLinked)?;
         Ok(Linked {
-            issue: self.multica.issue(key)?,
+            // Read by itself, the issue names the issues waiting on it, which a listing leaves out.
+            issue: self.multica.issue(listed.id.as_ref())?,
             run: None,
             reply_to: None,
         })
@@ -1758,19 +1873,31 @@ mod tests {
     use super::*;
 
     /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
-    /// one, else with APP-7 or APP-8 when asked for one, refuses `issue-41`, and answers anything
-    /// else with APP-12. It keeps the comment it is given, apart for another issue's, refuses one
-    /// on APP-12 while `refuse-comments` is beside it, and refuses a blocker other than APP-7. It
-    /// answers `issue timeline` with `timeline-<id>.json` when there is one, else `timeline.json`.
+    /// one, reading `issue-9` as APP-12, else with APP-7 or APP-8 when asked for one, refuses
+    /// `issue-41`, and answers anything else with APP-12, which records the branch
+    /// `steprail/APP-12`. A listing filtered by metadata is `recorded.json` when there is one,
+    /// else APP-12 for that branch and nothing for another. It keeps the comment it is given,
+    /// apart for another issue's, refuses one on APP-12 while `refuse-comments` is beside it, and
+    /// refuses a blocker other than APP-7. It answers `issue timeline` with `timeline-<id>.json`
+    /// when there is one, else `timeline.json`. It creates APP-13 in project-3, keeping the
+    /// description in `created`, and keeps the arguments of each metadata write in
+    /// `metadata-args`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
+APP_12='{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12"}}'
 case "$1 $2" in
   "issue get")
-    [ -f "$(dirname "$0")/get-$3.json" ] && { cat "$(dirname "$0")/get-$3.json"; exit 0; }
-    case "$3" in
+    ref="$3"; [ "$ref" = issue-9 ] && ref=APP-12
+    [ -f "$(dirname "$0")/get-$ref.json" ] && { cat "$(dirname "$0")/get-$ref.json"; exit 0; }
+    case "$ref" in
       issue-41) echo "issue not found" >&2; exit 1 ;;
-      APP-7|APP-8) printf '{"id": "issue-%s", "identifier": "%s", "title": "Form", "description": null, "status": "todo", "project_id": "project-3"}' "${3#APP-}" "$3" ;;
-      *) printf '%s' '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}' ;;
+      APP-7|APP-8) printf '{"id": "issue-%s", "identifier": "%s", "title": "Form", "description": null, "status": "todo", "project_id": "project-3"}' "${ref#APP-}" "$ref" ;;
+      *) printf '%s' "$APP_12" ;;
     esac ;;
+  "issue create")
+    cat > "$(dirname "$0")/created"
+    printf '%s' '{"id": "issue-13", "identifier": "APP-13", "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}' ;;
+  "issue metadata") printf '%s\n' "$@" >> "$(dirname "$0")/metadata-args" ;;
+  "project get") printf '%s' '{"id": "project-3", "title": "App", "visibility": "workspace"}' ;;
   "issue update")
     printf '%s\n' "$@" >> "$(dirname "$0")/update-args"
     [ "$5" = APP-7 ] || { echo "a blocker would make a cycle" >&2; exit 1; } ;;
@@ -1784,7 +1911,16 @@ case "$1 $2" in
     printf '%s' '{"id": "comment-1", "revision": 1}' ;;
   "issue timeline") cat "$(dirname "$0")/timeline-$3.json" 2>/dev/null || cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
   "agent tasks") cat "$(dirname "$0")/tasks.json" 2>/dev/null || printf '[]' ;;
-  "issue list") cat "$(dirname "$0")/issues.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;
+  "issue list")
+    case "$*" in
+      *--metadata*)
+        [ -f "$(dirname "$0")/recorded.json" ] && { cat "$(dirname "$0")/recorded.json"; exit 0; }
+        case "$*" in
+          *'steprail.branch="steprail/APP-12"'*) printf '{"issues": [%s], "has_more": false}' "$APP_12" ;;
+          *) printf '{"issues": [], "has_more": false}' ;;
+        esac ;;
+      *) cat "$(dirname "$0")/issues.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;
+    esac ;;
   "project resource") cat "$(dirname "$0")/resources.json" 2>/dev/null || printf '[]' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
   "user profile") printf '%s' '{"id": "kim", "name": "Kim"}' ;;
@@ -2062,7 +2198,7 @@ esac
         write("comments.json", &[answer]);
         assert!(
             tools
-                .open_issue(None)
+                .open_issue(None, None)
                 .unwrap()
                 .contains("Answered on the thread.")
         );
@@ -2119,10 +2255,7 @@ esac
                 "theirs",
             ],
         );
-        git(
-            &theirs,
-            &["switch", "--quiet", "--create", "steprail/APP-7"],
-        );
+        git(&theirs, &["switch", "--quiet", "--create", "worktree-form"]);
         fs::write(theirs.join("form.txt"), "their form").unwrap();
         git(&theirs, &["add", "form.txt"]);
         git(
@@ -2138,12 +2271,23 @@ esac
                 "their step",
             ],
         );
-        git(&theirs, &["push", "--quiet", "origin", "steprail/APP-7"]);
-        let issue = |id: &str, key: &str, status: &str, priority: &str| serde_json::json!({"id": id, "identifier": key, "title": key, "status": status, "priority": priority, "project_id": "project-3"});
+        git(&theirs, &["push", "--quiet", "origin", "worktree-form"]);
+        git(
+            &theirs,
+            &["push", "--quiet", "origin", "worktree-form:steprail/APP-9"],
+        );
+        let issue = |id: &str, key: &str, status: &str, priority: &str, branch: Option<&str>| {
+            let mut issue = serde_json::json!({"id": id, "identifier": key, "title": key, "status": status, "priority": priority, "project_id": "project-3"});
+            if let Some(branch) = branch {
+                issue["metadata"] = serde_json::json!({"steprail.branch": branch});
+            }
+            issue
+        };
         let issues = serde_json::json!({"issues": [
-            issue("issue-8", "APP-9", "todo", "urgent"),
-            issue("issue-9", "APP-12", "in_progress", "none"),
-            issue("issue-7", "APP-7", "in_progress", "low"),
+            issue("issue-8", "APP-9", "todo", "urgent", None),
+            issue("issue-9", "APP-12", "in_progress", "none", Some("steprail/APP-12")),
+            issue("issue-7", "APP-7", "in_progress", "low", Some("worktree-form")),
+            issue("issue-10", "APP-10", "todo", "none", Some("steprail/APP-10")),
         ], "has_more": false});
         fs::write(root.path().join("issues.json"), issues.to_string()).unwrap();
 
@@ -2160,8 +2304,17 @@ esac
         assert!(seven < nine && !listed.contains("- APP-12 "), "{listed}");
         assert!(
             listed.contains("This checkout changed the same paths: `form.txt`")
+                && listed.contains("- APP-9 ")
+                && listed.contains("It records no branch yet")
                 && listed.contains("Its branch is not pushed"),
             "{listed}"
+        );
+        assert_eq!(
+            listed
+                .matches("This checkout changed the same paths")
+                .count(),
+            1,
+            "a branch no issue records was read: {listed}"
         );
 
         let told = tools.finish_step("Add the form", "", &[], None).unwrap();
@@ -2169,7 +2322,7 @@ esac
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
             report.contains("> **확인할 것:** 진행 중인 다른 이슈 APP-7의 브랜치와 함께 바꾼 경로가 있습니다.\n")
-                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n브랜치를 push하지 않았거나 읽지 못한 이슈 1개는 알 수 없습니다.\n"),
+                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n브랜치를 기록하지 않았거나, push하지 않았거나, 읽지 못한 이슈 2개는 알 수 없습니다.\n"),
             "{report}"
         );
     }
@@ -2219,7 +2372,7 @@ esac
         git(&theirs, &["push", "--quiet", "origin", "--all"]);
         let mut listed: Vec<serde_json::Value> = keys
             .iter()
-            .map(|key| serde_json::json!({"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3"}))
+            .map(|key| serde_json::json!({"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": format!("steprail/{key}")}}))
             .collect();
         listed.push(serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "project_id": "project-3"}));
         fs::write(
@@ -2869,7 +3022,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         )
         .unwrap();
 
-        let opened = tools.open_issue(None).unwrap();
+        let opened = tools.open_issue(None, None).unwrap();
         assert!(
             opened.contains("\nThe base branch is `develop`, the branch the issue's project pins its repository to.\n"),
             "{opened}"
@@ -3172,6 +3325,173 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     fn an_approver_is_shown_by_the_name_the_trailer_gives_or_else_by_the_user_id() {
         assert_eq!(approver_of("Lee Min <u1>"), "Lee Min");
         assert_eq!(approver_of("<u1>"), "u1");
+    }
+
+    /// APP-13, recording no branch, as `multica issue get` reads it.
+    const UNRECORDED: &str = r#"{"id": "issue-13", "identifier": "APP-13", "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}"#;
+
+    /// A listing of `issues`, each `(id, key, status)` recording the same branch.
+    fn recording(issues: &[(&str, &str, &str)]) -> String {
+        let listed: Vec<serde_json::Value> = issues
+            .iter()
+            .map(|(id, key, status)| serde_json::json!({"id": id, "identifier": key, "title": key, "status": status, "project_id": "project-3"}))
+            .collect();
+        serde_json::json!({"issues": listed, "has_more": false}).to_string()
+    }
+
+    #[test]
+    fn an_issue_records_the_branch_a_session_names_and_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let written = root.path().join("metadata-args");
+        git(&work, &["switch", "--quiet", "--create", "worktree-reset"]);
+        fs::write(root.path().join("get-APP-13.json"), UNRECORDED).unwrap();
+        let opened = tools
+            .open_issue(Some("APP-13"), Some("worktree-reset"))
+            .unwrap();
+        assert!(
+            opened.contains("Branch: `worktree-reset`, where the checkout already was"),
+            "{opened}"
+        );
+        assert_eq!(
+            fs::read_to_string(&written).unwrap(),
+            "issue\nmetadata\nset\nissue-13\n--key\nsteprail.branch\n--value\nworktree-reset\n--type\nstring\n--output\njson\n"
+        );
+
+        fs::remove_file(&written).unwrap();
+        assert!(matches!(
+            tools.open_issue(Some("APP-12"), Some("worktree-reset")),
+            Err(StepError::Branch(BranchError::Differs { .. }))
+        ));
+        tools.open_issue(Some("APP-12"), None).unwrap();
+        assert_eq!(
+            git(&work, &["branch", "--show-current"]),
+            "steprail/APP-12\n"
+        );
+        assert!(!written.exists());
+
+        let created = tools
+            .create_issue("Reset", "Reset a forgotten password.", "project-3", None)
+            .unwrap();
+        assert!(
+            created.starts_with("Created APP-13 (issue-13) and linked this session to it on the branch `steprail/APP-13`, made now from `steprail/APP-12`, which the issue now records."),
+            "{created}"
+        );
+        assert!(
+            fs::read_to_string(&written)
+                .unwrap()
+                .contains("\n--value\nsteprail/APP-13\n")
+        );
+    }
+
+    #[test]
+    fn a_branch_is_refused_when_it_is_the_base_branch_or_another_unfinished_issue_s() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        fs::write(root.path().join("get-APP-13.json"), UNRECORDED).unwrap();
+        assert!(matches!(
+            tools.open_issue(Some("APP-13"), Some("main")),
+            Err(StepError::Branch(BranchError::BaseBranch { .. }))
+        ));
+        fs::write(
+            root.path().join("recorded.json"),
+            recording(&[("issue-7", "APP-7", "todo")]),
+        )
+        .unwrap();
+        let Err(StepError::Branch(BranchError::Taken { holder, .. })) =
+            tools.open_issue(Some("APP-13"), Some("worktree-reset"))
+        else {
+            panic!("a branch another unfinished issue records was taken");
+        };
+        assert_eq!(holder.as_ref(), "APP-7");
+        assert!(matches!(
+            tools.create_issue("Reset", "", "project-3", Some("worktree-reset")),
+            Err(StepError::Branch(BranchError::Taken { .. }))
+        ));
+        assert!(matches!(
+            tools.open_issue(None, Some("worktree-reset")),
+            Err(StepError::BranchWithoutKey)
+        ));
+        assert!(!root.path().join("created").exists());
+        assert!(!root.path().join("metadata-args").exists());
+        assert_eq!(
+            git(&work, &["branch", "--show-current"]),
+            "steprail/APP-12\n"
+        );
+    }
+
+    #[test]
+    fn a_local_session_is_linked_to_the_unfinished_issue_that_records_its_branch() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let recorded = root.path().join("recorded.json");
+        fs::write(
+            &recorded,
+            recording(&[("issue-7", "APP-7", "done"), ("issue-9", "APP-12", "todo")]),
+        )
+        .unwrap();
+        assert!(
+            tools
+                .open_issue(None, None)
+                .unwrap()
+                .starts_with("APP-12: ")
+        );
+        fs::write(
+            &recorded,
+            recording(&[("issue-7", "APP-7", "todo"), ("issue-9", "APP-12", "todo")]),
+        )
+        .unwrap();
+        let Err(StepError::Branch(BranchError::Several { keys, .. })) =
+            tools.open_issue(None, None)
+        else {
+            panic!("a branch two unfinished issues record was linked to one");
+        };
+        assert_eq!(keys, [IssueKey::from("APP-7"), IssueKey::from("APP-12")]);
+
+        fs::remove_file(&recorded).unwrap();
+        git(&work, &["switch", "--quiet", "--create", "elsewhere"]);
+        assert!(matches!(
+            tools.open_issue(None, None),
+            Err(StepError::NotLinked)
+        ));
+    }
+
+    #[test]
+    fn a_run_works_only_on_the_branch_its_issue_records() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, _) = checkout(root.path(), "version = 0\n");
+        fs::write(
+            root.path().join("tasks.json"),
+            r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
+        )
+        .unwrap();
+        let run = StepTools::new(
+            Git::discover(&work).unwrap(),
+            Multica::new(root.path().join("multica")),
+            Some(RunContext {
+                run: RunId::from("run-1"),
+                agent: steprail_multica::AgentId::from("agent-1"),
+            }),
+        );
+        run.open_issue(None, None).unwrap();
+        assert!(matches!(
+            run.open_issue(None, Some("worktree-reset")),
+            Err(StepError::BranchInRun)
+        ));
+        git(&work, &["switch", "--quiet", "--create", "elsewhere"]);
+        assert!(matches!(
+            run.open_issue(None, None),
+            Err(StepError::OffIssueBranch { current: Some(current), .. }) if current == "elsewhere"
+        ));
+        fs::write(
+            root.path().join("get-APP-12.json"),
+            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            run.open_issue(None, None),
+            Err(StepError::NoRecordedBranch { .. })
+        ));
     }
 
     #[test]

@@ -510,26 +510,33 @@ impl Git {
         Ok(!self.is_ancestor(&local, &remote_ref(base_branch))?)
     }
 
-    /// The branches the remote has whose names start with `prefix`, asking the remote rather than
-    /// the last fetch.
-    pub(crate) fn remote_branches(&self, prefix: &str) -> Result<Vec<String>, GitError> {
-        let pattern = format!("refs/heads/{prefix}*");
-        let args = ["ls-remote", "--heads", REMOTE, &pattern];
+    /// Of `branches`, those the remote has, asking the remote rather than the last fetch.
+    pub(crate) fn remote_branches(&self, branches: &[&str]) -> Result<Vec<String>, GitError> {
+        if branches.is_empty() {
+            return Ok(Vec::new());
+        }
+        let references: Vec<String> = branches
+            .iter()
+            .map(|branch| format!("refs/heads/{branch}"))
+            .collect();
+        let mut args = vec!["ls-remote", "--heads", REMOTE];
+        args.extend(references.iter().map(String::as_str));
         let listed = text(&args, self.success(&args)?)?;
+        // A pattern also matches a longer name ending in it, so only an exact name counts.
         Ok(listed
             .lines()
             .filter_map(|line| line.split_once('\t'))
             .filter_map(|(_, reference)| reference.strip_prefix("refs/heads/"))
+            .filter(|branch| branches.contains(branch))
             .map(str::to_owned)
             .collect())
     }
 
-    /// Fetches the remote's branches `patterns` name, each a branch or a glob ending in `*`, into
-    /// their remote-tracking refs, in one fetch.
-    pub(crate) fn fetch_branches(&self, patterns: &[&str]) -> Result<(), GitError> {
-        let refspecs: Vec<String> = patterns
+    /// Fetches the remote's `branches` into their remote-tracking refs, in one fetch.
+    pub(crate) fn fetch_branches(&self, branches: &[&str]) -> Result<(), GitError> {
+        let refspecs: Vec<String> = branches
             .iter()
-            .map(|pattern| format!("+refs/heads/{pattern}:{}", remote_ref(pattern)))
+            .map(|branch| format!("+refs/heads/{branch}:{}", remote_ref(branch)))
             .collect();
         let mut args = vec!["fetch", "--quiet", REMOTE];
         args.extend(refspecs.iter().map(String::as_str));

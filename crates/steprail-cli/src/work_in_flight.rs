@@ -36,7 +36,7 @@ pub(crate) struct WorkInFlight {
     /// How many more unfinished issues the project has.
     pub(crate) more: usize,
     /// How many of the project's unfinished issues, shown or not, have changes nobody can tell:
-    /// a branch not pushed, or a remote that could not be read.
+    /// no branch recorded, a branch not pushed, or a remote that could not be read.
     pub(crate) unknown: usize,
     /// The keys of the project's unfinished issues, this one's included, to name a parent by.
     keys: BTreeMap<IssueId, IssueKey>,
@@ -65,6 +65,8 @@ pub(crate) enum LatestPlan {
 #[derive(Debug)]
 pub(crate) enum Paths {
     Changed(Vec<String>),
+    /// It records no branch yet, so what it changes is not known.
+    NoBranch,
     /// Its branch is not on the remote yet, so what it changes is not known.
     NotPushed,
     /// The remote could not be read.
@@ -136,18 +138,36 @@ pub(crate) fn gather(
         .collect();
     let base_branch = base.branch.name();
     let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
-    let pushed = issue_branch::fetch_pushed(git, base_branch)
-        .map(|keys| keys.into_iter().collect::<BTreeSet<_>>());
+    let branches: Vec<Result<Option<String>, String>> = others
+        .iter()
+        .map(|other| {
+            issue_branch::recorded(other)
+                .map(|branch| branch.map(str::to_owned))
+                .map_err(|error| error.to_string())
+        })
+        .collect();
+    let pushed = {
+        let named: Vec<&str> = branches
+            .iter()
+            .filter_map(|branch| branch.as_ref().ok()?.as_deref())
+            .collect();
+        issue_branch::fetch_pushed(git, &named, base_branch)
+    };
     let mut gathered: Vec<InFlight> = others
         .into_iter()
-        .map(|other| {
-            let paths = match &pushed {
-                Err(error) => Paths::Unknown(error.to_string()),
-                Ok(keys) if !keys.contains(other.key.as_ref()) => Paths::NotPushed,
-                Ok(_) => match issue_branch::changed_paths(git, other.key.as_ref(), base_branch) {
-                    Ok(changed) => Paths::Changed(changed),
-                    Err(error) => Paths::Unknown(error.to_string()),
-                },
+        .zip(branches)
+        .map(|(other, branch)| {
+            let paths = match (&pushed, branch) {
+                (_, Err(error)) => Paths::Unknown(error),
+                (_, Ok(None)) => Paths::NoBranch,
+                (Err(error), _) => Paths::Unknown(error.to_string()),
+                (Ok(pushed), Ok(Some(branch))) if !pushed.contains(&branch) => Paths::NotPushed,
+                (Ok(_), Ok(Some(branch))) => {
+                    match issue_branch::changed_paths(git, &branch, base_branch) {
+                        Ok(changed) => Paths::Changed(changed),
+                        Err(error) => Paths::Unknown(error.to_string()),
+                    }
+                }
             };
             let overlaps = match &paths {
                 Paths::Changed(changed) => changed
@@ -155,7 +175,7 @@ pub(crate) fn gather(
                     .filter(|path| own.contains(*path))
                     .cloned()
                     .collect(),
-                Paths::NotPushed | Paths::Unknown(_) => Vec::new(),
+                Paths::NoBranch | Paths::NotPushed | Paths::Unknown(_) => Vec::new(),
             };
             InFlight {
                 issue: other,
@@ -331,6 +351,9 @@ impl InFlight {
                         ""
                     }
                 );
+            }
+            Paths::NoBranch => {
+                text.push_str("  It records no branch yet, so what it changes is not known.\n");
             }
             Paths::NotPushed => {
                 text.push_str("  Its branch is not pushed, so what it changes is not known.\n");

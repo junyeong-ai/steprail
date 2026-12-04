@@ -157,6 +157,13 @@ pub(crate) enum Refusal {
     Git(#[from] GitError),
     #[error("checkout을 이슈의 브랜치로 옮기지 못했습니다.\n\n```\n{0}\n```")]
     Branch(#[from] BranchError),
+    #[error(
+        "checkout을 `{branch}`로 옮겼지만 이슈에 그 브랜치를 기록하지 못했습니다. 기록되기 전에는 단계 도구가 이 실행의 단계를 커밋하지 않습니다.\n\n```\n{source}\n```"
+    )]
+    BranchNotRecorded {
+        branch: String,
+        source: MulticaError,
+    },
 }
 
 /// Prepares the run of `issue` for its agent CLI, in `workdir`. A run without an issue, such as a
@@ -173,11 +180,11 @@ pub(crate) fn prepare(
             match &issue.project {
                 None => None,
                 Some(project) => only_repository(multica.project_resources(project)?)?
-                    .map(|repository| (issue.key, repository)),
+                    .map(|repository| (issue, repository)),
             }
         }
     };
-    let Some((key, repository)) = repository else {
+    let Some((issue, repository)) = repository else {
         return Ok(Prepared {
             workdir,
             checkout: None,
@@ -185,16 +192,37 @@ pub(crate) fn prepare(
     };
     let git = Git::discover(&multica.checkout(&workdir, &repository)?)?;
     let base_branch = BaseBranch::of(&git, std::slice::from_ref(&repository))?;
+    let recorded = issue_branch::recorded(&issue)?.map(str::to_owned);
+    let branch = if let Some(branch) = &recorded {
+        branch.clone()
+    } else {
+        let branch = issue_branch::default_name(&issue.key);
+        issue_branch::claim(
+            multica,
+            &multica.status_catalog()?,
+            Some(&issue.id),
+            &branch,
+            base_branch.name(),
+        )?;
+        branch
+    };
     let followed = issue_branch::follow(
         &git,
-        &key,
+        &branch,
         issue_branch::Checkout::Run {
             base_branch: base_branch.name(),
         },
     )?;
+    if recorded.is_none() {
+        issue_branch::record(multica, &issue.id, &branch).map_err(|source| {
+            Refusal::BranchNotRecorded {
+                branch: branch.clone(),
+                source,
+            }
+        })?;
+    }
     eprintln!(
-        "steprail: the run works on `{}`, {}. {}",
-        issue_branch::name(&key),
+        "steprail: the run works on `{branch}`, {}. {}",
         followed.how(),
         base_branch.describe()
     );

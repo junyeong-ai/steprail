@@ -503,17 +503,20 @@ mod tests {
         ));
     }
 
-    fn git(dir: &Path, args: &[&str]) {
+    fn git(dir: &Path, args: &[&str]) -> String {
         let output = Process::new("git")
             .args(args)
             .current_dir(dir)
             .output()
             .unwrap();
         assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
     }
 
     /// A bare repository whose default branch has `contract` as its `steprail.toml`, and a fake
-    /// `multica` whose run's project lists it and checks it out by cloning.
+    /// `multica` whose run's project lists it and checks it out by cloning. The run's issue is
+    /// APP-12, recording no branch unless `issue.json` beside the fake says otherwise; no other
+    /// issue records one, and the fake keeps the arguments of a metadata write in `metadata-args`.
     fn daemon(root: &Path, contract: &str) -> Multica {
         let seed = root.join("seed");
         fs::create_dir(&seed).unwrap();
@@ -538,7 +541,10 @@ mod tests {
         let script = format!(
             r#"#!/bin/sh
 case "$1 $2" in
-  "issue get") printf '%s' '{{"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3"}}' ;;
+  "issue get") cat "$(dirname "$0")/issue.json" 2>/dev/null || printf '%s' '{{"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3"}}' ;;
+  "issue-status list") printf '%s' '[{{"key": "todo", "category": "todo"}}]' ;;
+  "issue list") printf '%s' '{{"issues": [], "has_more": false}}' ;;
+  "issue metadata") printf '%s\n' "$@" > "$(dirname "$0")/metadata-args" ;;
   "project resource") printf '%s' '[{{"resource_type": "github_repo", "resource_ref": {{"url": "{remote}"}}}}]' ;;
   "repo checkout") git clone --quiet "$3" app >&2 && printf '%s\n' "$PWD/app" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
@@ -575,6 +581,14 @@ esac
         assert!(
             checkout.join("prepared").exists(),
             "the setup command did not run"
+        );
+        assert_eq!(
+            git(&checkout, &["branch", "--show-current"]),
+            "steprail/APP-12\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("metadata-args")).unwrap(),
+            "issue\nmetadata\nset\nissue-9\n--key\nsteprail.branch\n--value\nsteprail/APP-12\n--type\nstring\n--output\njson\n"
         );
 
         let arguments = Arguments::parse(daemon_args(daemon_settings.to_str().unwrap())).unwrap();
@@ -640,6 +654,26 @@ esac
             }})
         );
         assert_eq!(&given[6..8], ["-p", "--output-format"]);
+    }
+
+    #[test]
+    fn a_run_continues_on_the_branch_its_issue_records_and_records_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let multica = daemon(root.path(), "version = 0\n");
+        fs::write(
+            root.path().join("issue.json"),
+            r#"{"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-sign-in"}}"#,
+        )
+        .unwrap();
+        let workdir = root.path().join("workdir");
+        fs::create_dir(&workdir).unwrap();
+        let issue = multica.issue("APP-12").unwrap().id;
+        let prepared = super::super::prepare(&multica, Some(&issue), workdir).unwrap();
+        assert_eq!(
+            git(prepared.start(), &["branch", "--show-current"]),
+            "worktree-sign-in\n"
+        );
+        assert!(!root.path().join("metadata-args").exists());
     }
 
     #[test]

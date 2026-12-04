@@ -1,45 +1,115 @@
-//! The issue's branch `steprail/<issue key>`, where an issue's step commits go in a local session
-//! and in a Multica run alike, so that either picks up what the other pushed.
+//! The issue's branch, where an issue's step commits go in a local session and in a Multica run
+//! alike, so that either picks up what the other pushed. An issue records it in its metadata when a
+//! session or a run first links to it, and every reader reads it there: a local session finds its
+//! issue by the branch it is on, and the work in flight reads what other issues' branches changed.
 
-use steprail_multica::IssueKey;
+use std::collections::BTreeSet;
+
+use steprail_multica::{
+    Issue, IssueId, IssueKey, MetadataValue, Multica, MulticaError, StatusCatalog,
+};
 
 use crate::git::{Git, GitError, Standing};
 
-const PREFIX: &str = "steprail/";
+/// The metadata key an issue records its branch under.
+const KEY: &str = "steprail.branch";
 
-/// The branch of the issue `key` names.
-pub(crate) fn name(key: &IssueKey) -> String {
-    format!("{PREFIX}{key}")
+/// The branch Steprail names for the issue `key` when the session names none.
+pub(crate) fn default_name(key: &IssueKey) -> String {
+    format!("steprail/{key}")
 }
 
-/// The issue key `branch` is named for, when it is an issue's branch.
-pub(crate) fn key_of(branch: &str) -> Option<&str> {
-    branch.strip_prefix(PREFIX).filter(|key| !key.is_empty())
+/// The branch `issue` records, or `None` when it records none yet.
+pub(crate) fn recorded(issue: &Issue) -> Result<Option<&str>, BranchError> {
+    match issue.metadata.get(KEY) {
+        None => Ok(None),
+        Some(MetadataValue::String(branch)) if !branch.is_empty() => Ok(Some(branch)),
+        Some(_) => Err(BranchError::Unreadable {
+            key: issue.key.clone(),
+        }),
+    }
 }
 
-/// The keys of the issues whose branches the remote has, fetched with `base_branch` so that their
+/// Records `branch` as the branch of `issue`, which records none yet.
+pub(crate) fn record(multica: &Multica, issue: &IssueId, branch: &str) -> Result<(), MulticaError> {
+    multica.set_metadata(issue, KEY, branch)
+}
+
+/// Refuses `branch` as the branch an issue is to record: the base branch `base_branch`, where step
+/// commits would land on what every issue starts from, or a branch an unfinished issue other than
+/// `issue` records, since a branch holds the work of one issue. `issue` is `None` for an issue not
+/// created yet.
+pub(crate) fn claim(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    issue: Option<&IssueId>,
+    branch: &str,
+    base_branch: &str,
+) -> Result<(), BranchError> {
+    if branch == base_branch {
+        return Err(BranchError::BaseBranch {
+            branch: branch.to_owned(),
+        });
+    }
+    let holder = multica
+        .issues_with_metadata(KEY, branch, &catalog.unfinished())?
+        .into_iter()
+        .find(|other| Some(&other.id) != issue);
+    match holder {
+        Some(holder) => Err(BranchError::Taken {
+            branch: branch.to_owned(),
+            holder: holder.key,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The issue that records `branch`, as Multica lists it, or `None` when none does. Of several, the
+/// one that is not finished; several unfinished, or several finished and none unfinished, are
+/// refused rather than guessed between.
+pub(crate) fn issue_on(multica: &Multica, branch: &str) -> Result<Option<Issue>, BranchError> {
+    let catalog = multica.status_catalog()?;
+    let mut recording = multica.issues_with_metadata(KEY, branch, &catalog.all())?;
+    if recording.len() > 1 {
+        let unfinished = catalog.unfinished();
+        let (open, finished): (Vec<Issue>, Vec<Issue>) = recording
+            .into_iter()
+            .partition(|issue| unfinished.contains(&issue.status));
+        recording = if open.is_empty() { finished } else { open };
+    }
+    match recording.len() {
+        0 | 1 => Ok(recording.pop()),
+        _ => Err(BranchError::Several {
+            branch: branch.to_owned(),
+            keys: recording.into_iter().map(|issue| issue.key).collect(),
+        }),
+    }
+}
+
+/// Of `branches`, those the remote has, fetched with `base_branch` in one fetch so that their
 /// changes can be read with [`changed_paths`]. A base branch older than theirs would count what it
 /// gained since as their changes.
-pub(crate) fn fetch_pushed(git: &Git, base_branch: &str) -> Result<Vec<String>, GitError> {
-    let keys: Vec<String> = git
-        .remote_branches(PREFIX)?
-        .iter()
-        .filter_map(|branch| key_of(branch))
-        .map(str::to_owned)
-        .collect();
-    if !keys.is_empty() {
-        git.fetch_branches(&[&format!("{PREFIX}*"), base_branch])?;
+pub(crate) fn fetch_pushed(
+    git: &Git,
+    branches: &[&str],
+    base_branch: &str,
+) -> Result<BTreeSet<String>, GitError> {
+    let pushed: BTreeSet<String> = git.remote_branches(branches)?.into_iter().collect();
+    if !pushed.is_empty() {
+        let mut fetched: Vec<&str> = pushed.iter().map(String::as_str).collect();
+        fetched.push(base_branch);
+        git.fetch_branches(&fetched)?;
     }
-    Ok(keys)
+    Ok(pushed)
 }
 
-/// The paths the pushed branch of the issue `key` changed since it left `base_branch`.
+/// The paths the pushed `branch` changed since it left `base_branch`.
 pub(crate) fn changed_paths(
     git: &Git,
-    key: &str,
+    branch: &str,
     base_branch: &str,
 ) -> Result<Vec<String>, GitError> {
-    git.changed_on(&format!("{PREFIX}{key}"), base_branch)
+    git.changed_on(branch, base_branch)
 }
 
 /// Whose checkout the branch is followed in, which decides what happens to a local branch that
@@ -90,33 +160,46 @@ impl Followed {
     }
 }
 
-/// Why the checkout cannot follow the issue's branch.
+/// Why an issue's branch cannot be told, chosen or followed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BranchError {
     #[error(transparent)]
     Git(#[from] GitError),
+    #[error(transparent)]
+    Multica(#[from] MulticaError),
     #[error(
         "the local branch `{branch}` and the remote's each hold commits the other lacks; bring them together in this checkout before continuing"
     )]
     Diverged { branch: String },
+    #[error(
+        "{key} records something other than a branch name under the metadata key `steprail.branch`; a person must correct or remove it on the issue"
+    )]
+    Unreadable { key: IssueKey },
+    #[error(
+        "`{branch}` is the base branch, which every issue's work starts from; name a branch of the issue's own"
+    )]
+    BaseBranch { branch: String },
+    #[error(
+        "`{branch}` is the branch of {holder}, which is not finished, and a branch holds the work of one issue; name another branch"
+    )]
+    Taken { branch: String, holder: IssueKey },
+    #[error(
+        "{key} records `{recorded}` as its branch, and an issue keeps the branch it first recorded; open it without `branch`"
+    )]
+    Differs { key: IssueKey, recorded: String },
+    #[error("the issues {} all record `{branch}` as their branch, so this session cannot tell which it works on; open one of them with open_issue and a branch of its own", keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))]
+    Several { branch: String, keys: Vec<IssueKey> },
 }
 
-/// Moves the checkout to the issue's branch: the remote's when someone pushed it, brought into
-/// the local branch, or else the local one, or else a new one at HEAD. Uncommitted changes come
-/// along as `git switch` carries them.
+/// Moves the checkout to `branch`: the remote's when someone pushed it, brought into the local
+/// branch, or else the local one, or else a new one at HEAD. Uncommitted changes come along as
+/// `git switch` carries them.
 pub(crate) fn follow(
     git: &Git,
-    key: &IssueKey,
+    branch: &str,
     checkout: Checkout<'_>,
 ) -> Result<Followed, BranchError> {
-    follow_branch(git, name(key), checkout)
-}
-
-fn follow_branch(
-    git: &Git,
-    branch: String,
-    checkout: Checkout<'_>,
-) -> Result<Followed, BranchError> {
+    let branch = branch.to_owned();
     let current = git.current_branch()?;
     let on_it = current.as_deref() == Some(branch.as_str());
     let local = on_it || git.has_local_branch(&branch)?;
@@ -224,7 +307,7 @@ mod tests {
     const BRANCH: &str = "steprail/APP-12";
 
     fn follow(git: &Git, checkout: Checkout<'_>) -> Result<Followed, BranchError> {
-        follow_branch(git, BRANCH.to_owned(), checkout)
+        super::follow(git, BRANCH, checkout)
     }
 
     #[test]
@@ -278,8 +361,14 @@ mod tests {
         git(&theirs, &["push", "--quiet", "origin", "steprail/APP-7"]);
 
         let mine = Git::discover(&ours).unwrap();
-        assert_eq!(fetch_pushed(&mine, "main").unwrap(), ["APP-7"]);
-        assert_eq!(changed_paths(&mine, "APP-7", "main").unwrap(), ["form.txt"]);
+        assert_eq!(
+            fetch_pushed(&mine, &["steprail/APP-7", "steprail/APP-9"], "main").unwrap(),
+            BTreeSet::from(["steprail/APP-7".to_owned()])
+        );
+        assert_eq!(
+            changed_paths(&mine, "steprail/APP-7", "main").unwrap(),
+            ["form.txt"]
+        );
 
         let base = mine.base_commit("main").unwrap();
         std::fs::write(ours.join("committed.txt"), "x").unwrap();

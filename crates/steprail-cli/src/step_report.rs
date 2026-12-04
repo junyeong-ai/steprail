@@ -297,7 +297,7 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
     if unknown > 0 {
         writeln!(
             f,
-            "\n브랜치를 push하지 않았거나 읽지 못한 이슈 {unknown}개는 알 수 없습니다."
+            "\n브랜치를 기록하지 않았거나, push하지 않았거나, 읽지 못한 이슈 {unknown}개는 알 수 없습니다."
         )?;
     }
     Ok(())

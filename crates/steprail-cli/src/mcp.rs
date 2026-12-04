@@ -20,7 +20,7 @@ const INSTRUCTIONS: &str = "\
 Steprail's step tools record this session's work on a Multica issue: link the session to its issue \
 before you change files, and end each step with finish_step instead of committing yourself.
 1. Link the session to an issue before you change files: open_issue with the issue's key, or \
-create_issue once the requirements are clear. A session on a branch `steprail/<issue key>`, or in a \
+create_issue once the requirements are clear. A session on the branch an issue records, or in a \
 Multica run, is already linked; open_issue without a key reads its issue.
 2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project \
 and the work a blocker ties to this issue. \
@@ -106,12 +106,22 @@ struct CreateIssue {
     /// The Multica project the issue belongs to: its id, or a prefix of it, as
     /// `multica project list` shows. Ask the person when it is not clear which one.
     project: String,
+    /// The branch the issue's work goes on, when the repository's own conventions name it, such as
+    /// the branch this checkout is already on for the work. Leave it out for `steprail/<issue
+    /// key>`. The issue records it the first time a session links to it and keeps it after that,
+    /// so give it only when the person or the repository's instructions name one.
+    branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct OpenIssue {
     /// The issue's key, such as `APP-12`. Leave it out to read the issue the session is linked to.
     key: Option<String>,
+    /// The branch the issue's work goes on, when the repository's own conventions name it, such as
+    /// the branch this checkout is already on for the work. Leave it out for `steprail/<issue
+    /// key>`. The issue records it the first time a session links to it and keeps it after that,
+    /// so give it only when the person or the repository's instructions name one. Local sessions only, with `key`.
+    branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -166,8 +176,10 @@ struct FinishStep {
 #[tool_router]
 impl Server {
     /// Creates a Multica issue from the requirements refined in this session and links the
-    /// session to it, on a new branch `steprail/<issue key>` from the current commit; uncommitted
-    /// changes come along. Use it for work that has no issue yet, and `open_issue` for an issue
+    /// session to it on its branch, which the issue records: `branch` when given, else
+    /// `steprail/<issue key>`, made from the current commit when it does not exist; uncommitted
+    /// changes come along. A branch that is the base branch, or that an unfinished issue records,
+    /// is refused before the issue is created. Use it for work that has no issue yet, and `open_issue` for an issue
     /// that exists. Local sessions only. Multica refuses the title when an unfinished top-level
     /// issue of the same project, outside triage, already has it, ignoring case and spacing, and
     /// names that issue: when it is the same work, link the session to it with `open_issue`;
@@ -178,18 +190,27 @@ impl Server {
         &self,
         Parameters(input): Parameters<CreateIssue>,
     ) -> Result<String, String> {
-        self.call(move |tools| tools.create_issue(&input.title, &input.description, &input.project))
-            .await
+        self.call(move |tools| {
+            tools.create_issue(
+                &input.title,
+                &input.description,
+                &input.project,
+                input.branch.as_deref(),
+            )
+        })
+        .await
     }
 
     /// Reads a Multica issue, with its status, description, base branch, latest plan revision and
-    /// recent comments, and links the session to it on its branch `steprail/<issue key>`: the one someone
-    /// pushed, brought into the local branch, else the local one, else a new one from the current
-    /// commit. Without a key it reads the issue the session is linked to. In a Multica run, that is
-    /// the run's issue and no other.
+    /// recent comments, and links the session to it on the branch the issue records, or, when it
+    /// records none yet, on `branch` or else `steprail/<issue key>`, which it then records: the one
+    /// someone pushed, brought into the local branch, else the local one, else a new one from the
+    /// current commit. Without a key it reads the issue the session is linked to: the one that
+    /// records the branch the checkout is on. In a Multica run, that is the run's issue and no
+    /// other.
     #[tool]
     async fn open_issue(&self, Parameters(input): Parameters<OpenIssue>) -> Result<String, String> {
-        self.call(move |tools| tools.open_issue(input.key.as_deref()))
+        self.call(move |tools| tools.open_issue(input.key.as_deref(), input.branch.as_deref()))
             .await
     }
 

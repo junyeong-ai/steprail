@@ -3,7 +3,7 @@
 //! branch of the remote, and else the remote's default branch. The wrapper and the step tools read
 //! it the same way, so a run and a local session continue one issue branch on one base.
 
-use steprail_multica::{Issue, Multica, MulticaError, ProjectResource, Repository};
+use steprail_multica::{Issue, Multica, MulticaError, ProjectId, ProjectResource, Repository};
 
 use crate::git::{CommitSha, Git, GitError};
 
@@ -47,7 +47,16 @@ impl BaseBranch {
         git: &Git,
         issue: &Issue,
     ) -> Result<Self, BaseBranchError> {
-        let repositories: Vec<Repository> = match &issue.project {
+        Self::of_project(multica, git, issue.project.as_ref())
+    }
+
+    /// The base branch in the checkout `git` of the work of an issue in `project`, or in none.
+    pub(crate) fn of_project(
+        multica: &Multica,
+        git: &Git,
+        project: Option<&ProjectId>,
+    ) -> Result<Self, BaseBranchError> {
+        let repositories: Vec<Repository> = match project {
             None => Vec::new(),
             Some(project) => multica
                 .project_resources(project)?
