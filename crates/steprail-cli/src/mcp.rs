@@ -215,9 +215,11 @@ impl Server {
             .await
     }
 
-    /// Lists the other unfinished issues of the linked issue's Multica project, before you write
-    /// or change the plan: each with its status, priority, assignee, blockers, latest plan
-    /// revision and the paths its pushed branch changed, and the paths this checkout changed too.
+    /// Lists the other unfinished issues of the linked issue's Multica project and of any project
+    /// that records this checkout's repository, before you write or change the plan: each with its
+    /// status, priority, assignee, blockers, latest plan revision, the paths its pushed branch and
+    /// its checkout's snapshot changed, the paths this checkout changed too, and the scopes its
+    /// snapshot shares with the linked issue's.
     /// Then the unfinished issues outside the project that the linked issue waits on or that wait
     /// on it, which may be another repository's work, with their latest plan revisions.
     /// Read it to find work this plan depends on, conflicts with or duplicates; say so in

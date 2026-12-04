@@ -18,7 +18,8 @@ use crate::base_commit::Base;
 use crate::git::{Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
-use crate::snapshot::Published;
+use crate::scope_notice::{self, SharedScope};
+use crate::snapshot::{Published, Snapshot};
 
 pub(crate) mod doc;
 pub(crate) mod workspace;
@@ -133,13 +134,23 @@ pub(crate) struct InFlight {
     pub(crate) published: Published,
     /// The paths both its work, pushed or published, and this issue's checkout changed.
     pub(crate) overlaps: Vec<String>,
+    /// The scopes its snapshot and this issue's both name, while both hold.
+    pub(crate) shared: Vec<SharedScope>,
 }
 
 impl InFlight {
     /// `issue`, whose plan is not read yet, with the paths both its work, as its pushed branch and
-    /// its snapshot while it holds have it, and this checkout (`own`) changed. An issue of another
-    /// repository overlaps nothing.
-    fn of(issue: Issue, paths: Paths, published: Published, own: &BTreeSet<String>) -> Self {
+    /// its snapshot while it holds have it, and this checkout (`own`) changed, and the scopes its
+    /// snapshot and `ours`, this issue's current snapshot, both name. An issue of another
+    /// repository overlaps nothing, though it shares scopes, which a project names across its
+    /// repositories.
+    fn of(
+        issue: Issue,
+        paths: Paths,
+        published: Published,
+        own: &BTreeSet<String>,
+        ours: Option<&Snapshot>,
+    ) -> Self {
         let pushed: &[String] = match &paths {
             Paths::Changed { paths, .. } => paths,
             Paths::NoBranch
@@ -158,13 +169,23 @@ impl InFlight {
             .filter(|path| own.contains(*path))
             .cloned()
             .collect();
+        let shared = match (ours, &published) {
+            (Some(ours), Published::Current(theirs)) => scope_notice::shared(ours, theirs),
+            _ => Vec::new(),
+        };
         Self {
             issue,
             plan: LatestPlan::NotRead,
             paths,
             published,
             overlaps: overlaps.into_iter().collect(),
+            shared,
         }
+    }
+
+    /// Whether its work meets this issue's: a path both changed, or a scope both name.
+    pub(crate) fn meets(&self) -> bool {
+        !self.overlaps.is_empty() || !self.shared.is_empty()
     }
 }
 
@@ -283,6 +304,11 @@ pub(crate) fn gather(
         .collect();
     let base_branch = base.branch.name();
     let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
+    let ours = Published::of(issue, now);
+    let ours = match &ours {
+        Published::Current(ours) => Some(ours),
+        Published::None | Published::Unreadable(_) | Published::Stale(_) => None,
+    };
     let elsewhere: Vec<Option<RepositoryIdentity>> = others
         .iter()
         .map(|other| match issue_branch::recorded_repository(other) {
@@ -316,13 +342,13 @@ pub(crate) fn gather(
                 None => Paths::of(git, branch, &pushed, base_branch),
             };
             let published = Published::of(&other, now);
-            InFlight::of(other, paths, published, &own)
+            InFlight::of(other, paths, published, &own, ours)
         })
         .collect();
     gathered.sort_by(|left, right| {
-        left.overlaps
-            .is_empty()
-            .cmp(&right.overlaps.is_empty())
+        right
+            .meets()
+            .cmp(&left.meets())
             .then_with(|| left.issue.priority.cmp(&right.issue.priority))
             .then_with(|| {
                 right
@@ -332,11 +358,11 @@ pub(crate) fn gather(
             })
     });
     let unknown = Unknown::of(&gathered);
-    let overlapping = gathered
+    let meeting = gathered
         .iter()
-        .filter(|in_flight| !in_flight.overlaps.is_empty())
+        .filter(|in_flight| in_flight.meets())
         .count();
-    let shown = SHOWN.max(overlapping);
+    let shown = SHOWN.max(meeting);
     let more = gathered.len().saturating_sub(shown);
     gathered.truncate(shown);
     if plans == Plans::Read {
@@ -528,6 +554,23 @@ impl InFlight {
                 text,
                 "  This checkout changed the same paths: {}",
                 overlaps.join(", ")
+            );
+        }
+        if !self.shared.is_empty() {
+            let shared: Vec<String> = self
+                .shared
+                .iter()
+                .map(|shared| {
+                    format!(
+                        "`{}` (first named here {}, there {})",
+                        shared.scope, shared.here, shared.there
+                    )
+                })
+                .collect();
+            let _ = writeln!(
+                text,
+                "  This issue's snapshot names the same scopes: {}",
+                shared.join(", ")
             );
         }
     }

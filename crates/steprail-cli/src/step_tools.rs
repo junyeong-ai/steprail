@@ -1634,6 +1634,12 @@ fn overlaps_of(in_flight: &Result<WorkInFlight, GatherError>) -> Overlaps<'_> {
                 .filter(|in_flight| !in_flight.overlaps.is_empty())
                 .map(|in_flight| (&in_flight.issue.key, &in_flight.overlaps[..]))
                 .collect(),
+            sharing: gathered
+                .shown
+                .iter()
+                .filter(|in_flight| !in_flight.shared.is_empty())
+                .map(|in_flight| (&in_flight.issue.key, &in_flight.shared[..]))
+                .collect(),
             unknown: &gathered.unknown,
         },
         Err(_) => Overlaps::Unknown,
@@ -1646,6 +1652,31 @@ fn approver_of(trailer: &str) -> &str {
     match trailer.split_once(" <") {
         Some((name, _)) => name,
         None => trailer.trim_start_matches('<').trim_end_matches('>'),
+    }
+}
+
+/// Tells the agent which unfinished issues' work meets this step's: by paths both changed, and by
+/// scopes both snapshots name.
+fn tell_meeting(told: &mut String, report: &StepReport<'_>) {
+    if let Some(Overlaps::Gathered { overlapping, .. }) = &report.overlaps
+        && !overlapping.is_empty()
+    {
+        let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
+        let _ = write!(
+            told,
+            "\nThis branch changed paths that the work of {}, pushed or published, changed too; the step report lists them. Read list_work_in_flight if the plan should say how they meet.",
+            keys.join(", ")
+        );
+    }
+    if let Some(Overlaps::Gathered { sharing, .. }) = &report.overlaps
+        && !sharing.is_empty()
+    {
+        let keys: Vec<String> = sharing.iter().map(|(key, _)| key.to_string()).collect();
+        let _ = write!(
+            told,
+            "\nThis issue's snapshot names scopes that the snapshots of {} name too; the step report lists them, and each publish tells those issues on their own. Read list_work_in_flight if the plan should say how they meet.",
+            keys.join(", ")
+        );
     }
 }
 
@@ -1725,16 +1756,7 @@ fn tell_finished(
             "\nThe work in flight could not be gathered, so the step report says its overlaps are unknown: {error}"
         );
     }
-    if let Some(Overlaps::Gathered { overlapping, .. }) = &report.overlaps
-        && !overlapping.is_empty()
-    {
-        let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
-        let _ = write!(
-            told,
-            "\nThis branch changed paths that the work of {}, pushed or published, changed too; the step report lists them. Read list_work_in_flight if the plan should say how they meet.",
-            keys.join(", ")
-        );
-    }
+    tell_meeting(&mut told, report);
     match report.outside_commits.len() {
         0 => {}
         1 => told.push_str(
@@ -2683,10 +2705,23 @@ esac
         )
         .unwrap();
         fs::write(work.join("form.txt"), "my form").unwrap();
+        let ours = serde_json::json!({
+            "checkout": "c2", "published_at": "2026-12-04T10:00:00Z", "valid_until": "2999-01-01T00:00:00Z",
+            "base": "a".repeat(40), "scopes": {"api:orders": "2026-12-04T08:00:00Z"},
+            "paths": ["form.txt"], "paths_total": 1,
+        });
+        fs::write(
+            root.path().join("get-APP-12.json"),
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3",
+                "metadata": {"steprail.branch": "steprail/APP-12", "steprail.snapshot": ours.to_string()}})
+            .to_string(),
+        )
+        .unwrap();
 
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
         assert!(
-            listed.contains("Its checkout published, until 2999-01-01T00:00:00Z, 2 changed paths: `form.txt`, `x.txt`\n  Its scopes: `api:orders` since 2026-12-04T09:00:00Z\n  This checkout changed the same paths: `form.txt`")
+            listed.contains("Its checkout published, until 2999-01-01T00:00:00Z, 2 changed paths: `form.txt`, `x.txt`\n  Its scopes: `api:orders` since 2026-12-04T09:00:00Z\n  This checkout changed the same paths: `form.txt`\n  This issue's snapshot names the same scopes: `api:orders` (first named here 2026-12-04T08:00:00Z, there 2026-12-04T09:00:00Z)")
+                && listed.matches("This issue's snapshot names the same scopes").count() == 1
                 && listed.contains("Its checkout's snapshot expired at 2000-01-01T00:00:00Z, so what it holds now is not known.")
                 && listed.matches("This checkout changed the same paths").count() == 1,
             "{listed}"
@@ -2698,7 +2733,10 @@ esac
             report.contains("함께 바꾼 경로가 있는 진행 중인 다른 이슈: APP-20.")
                 && report.contains("- 게시가 만료되고 브랜치를 push하지 않은 이슈 1개: APP-21\n")
                 && report.contains("- 브랜치나 스냅숏을 읽지 못한 이슈 1개: APP-22\n")
-                && !report.contains("push하지도 게시하지도"),
+                && !report.contains("push하지도 게시하지도")
+                && report.contains("범위를 함께 내는 진행 중인 다른 이슈: APP-20.")
+                && report.contains("\n#### 범위\n\n이 이슈가 게시한 범위를 진행 중인 다른 이슈의 게시도 냅니다.\n\n- APP-20: `api:orders`\n")
+                && !report.contains("- APP-21: "),
             "{report}"
         );
     }

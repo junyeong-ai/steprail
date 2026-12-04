@@ -227,7 +227,7 @@ fn forget_uncompared(snapshot: &mut Snapshot, others: &[Issue], notices: &mut No
 }
 
 /// The scopes `ours` and `theirs` both name, in order.
-fn shared(ours: &Snapshot, theirs: &Snapshot) -> Vec<SharedScope> {
+pub(crate) fn shared(ours: &Snapshot, theirs: &Snapshot) -> Vec<SharedScope> {
     ours.scopes
         .iter()
         .filter_map(|(scope, here)| {

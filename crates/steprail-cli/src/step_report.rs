@@ -8,6 +8,7 @@ use crate::issue_comment::{self, Ask};
 use crate::marker;
 use crate::pictures::PictureComparison;
 use crate::requirement_sources::Drift;
+use crate::scope_notice::SharedScope;
 use crate::work_in_flight::Unknown;
 use steprail_multica::{IssueKey, TimelineEntry};
 
@@ -49,6 +50,9 @@ pub(crate) enum Overlaps<'a> {
         /// Each unfinished issue whose branch changed some of the paths this branch changed, with
         /// those paths.
         overlapping: Vec<(&'a IssueKey, &'a [String])>,
+        /// Each unfinished issue whose snapshot names scopes this issue's does, while both hold,
+        /// with those scopes.
+        sharing: Vec<(&'a IssueKey, &'a [SharedScope])>,
         /// The unfinished issues whose changes nobody can tell.
         unknown: &'a Unknown,
     },
@@ -128,6 +132,7 @@ impl fmt::Display for StepReport<'_> {
         }
         checks(f, &self.checks)?;
         overlaps(f, self.overlaps.as_ref())?;
+        sharing(f, self.overlaps.as_ref())?;
         outside_commits(f, self.outside_commits)?;
         let pictured = match &self.pictures {
             None => "none",
@@ -255,6 +260,15 @@ impl StepReport<'_> {
                 keys.join(", ")
             ));
         }
+        if let Some(Overlaps::Gathered { sharing, .. }) = &self.overlaps
+            && !sharing.is_empty()
+        {
+            let keys: Vec<String> = sharing.iter().map(|(key, _)| key.to_string()).collect();
+            items.push(format!(
+                "범위를 함께 내는 진행 중인 다른 이슈: {}.",
+                keys.join(", ")
+            ));
+        }
         items
     }
 }
@@ -276,6 +290,25 @@ fn checks(f: &mut fmt::Formatter<'_>, checks: &Checks<'_>) -> fmt::Result {
     }
 }
 
+/// The scopes this issue's snapshot shares with other unfinished issues', when any does.
+fn sharing(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::Result {
+    let Some(Overlaps::Gathered { sharing, .. }) = overlaps else {
+        return Ok(());
+    };
+    if sharing.is_empty() {
+        return Ok(());
+    }
+    f.write_str("\n#### 범위\n\n이 이슈가 게시한 범위를 진행 중인 다른 이슈의 게시도 냅니다.\n\n")?;
+    for (key, shared) in sharing {
+        let scopes: Vec<String> = shared
+            .iter()
+            .map(|shared| format!("`{}`", shared.scope))
+            .collect();
+        writeln!(f, "- {key}: {}", scopes.join(", "))?;
+    }
+    Ok(())
+}
+
 /// The paths this branch and other unfinished issues' branches both changed, each issue's folded.
 fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::Result {
     let (overlapping, unknown) = match overlaps {
@@ -289,6 +322,7 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
         Some(Overlaps::Gathered {
             overlapping,
             unknown,
+            ..
         }) => (overlapping, *unknown),
     };
     f.write_str("\n#### 겹침\n\n")?;
