@@ -60,3 +60,4 @@ Steprail이 이슈에 다는 모든 댓글이 같은 틀을 따른다. 첫 줄�
 흐름의 첫 규칙이 읽히게 한다. 먼저 저장소의 `.codex/config.toml`로 단계 도구를 그 저장소에만 붙일 수 있는지 확인한다. Codex는 신뢰한
 프로젝트에서만 그 설정을 읽으므로, 사람이 프로젝트를 신뢰한 뒤에 붙는지 본다([premises.md](../premises.md)의 14절). 붙일 수 없으면
 사용자 설정에 등록한 단계 도구가 모든 저장소에 붙으므로, 이 마일스톤을 다시 정한다. 로컬 세션을 Claude Code로 정한 결정 기록이 바뀐다.
+설계는 [codex-local-sessions.md](codex-local-sessions.md)다.
