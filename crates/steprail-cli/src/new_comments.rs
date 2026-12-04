@@ -5,16 +5,20 @@
 //! git common directory, which its worktrees share; nothing is written to Multica, whose inbox read
 //! state belongs to the person.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use steprail_multica::{Actor, Comment, Issue, IssueId, Multica, MulticaError, TimelineEntry};
+use steprail_multica::{
+    Actor, Comment, Issue, IssueId, IssueKey, Multica, MulticaError, TimelineEntry,
+};
 
 use crate::git::{Git, GitError};
+use crate::issue_branch::{self, BranchError};
 use crate::marker;
 use crate::plan_revision;
 use crate::pull_request;
@@ -78,12 +82,37 @@ pub(crate) enum ReadError {
     Git(#[from] GitError),
     #[error(transparent)]
     Multica(#[from] MulticaError),
+    #[error(transparent)]
+    Branch(#[from] BranchError),
     #[error("cannot keep where this checkout has read {issue} up to, in {path}: {source}")]
     Kept {
         issue: IssueId,
         path: PathBuf,
         source: io::Error,
     },
+}
+
+/// When issues were last active, as a listing read just now says, by which a read passes over an
+/// issue nothing was written on since its read position: Multica moves an issue's activity with
+/// each comment written on it. An issue the listing does not hold is read.
+#[derive(Debug, Default)]
+pub(crate) struct Activity(HashMap<String, Timestamp>);
+
+impl Activity {
+    /// What `issues`, as just listed, say.
+    pub(crate) fn of<'a>(issues: impl IntoIterator<Item = &'a Issue>) -> Self {
+        Self(
+            issues
+                .into_iter()
+                .filter_map(|issue| Some((issue.id.to_string(), issue.last_activity_at?)))
+                .collect(),
+        )
+    }
+
+    /// Whether `issue` was last active no later than `at`.
+    fn quiet(&self, issue: &str, at: Timestamp) -> bool {
+        self.0.get(issue).is_some_and(|active| *active <= at)
+    }
 }
 
 /// Whether `comment` reports the issue's work, as a plan revision, a step report or a review summary
@@ -107,22 +136,28 @@ pub(crate) fn ensure(git: &Git, multica: &Multica, issue: &Issue) -> Result<(), 
 
 /// The comments on `issue` the checkout `git` has not read, and the replies to the questions it
 /// asked, other than reports of its work, records of its questions and deleted comments, oldest
-/// first, which it marks read. A question deleted on its issue is no longer read.
+/// first, which it marks read. An issue `activity` knows was quiet since the position is not
+/// asked for its comments. A question deleted on its issue is no longer read.
 pub(crate) fn read_new(
     git: &Git,
     multica: &Multica,
     issue: &Issue,
+    activity: &Activity,
 ) -> Result<Vec<Heard>, ReadError> {
     let held = Held::hold(git, &issue.id)?;
     let position = match held.read()? {
         Some(position) => position,
         None => start(&multica.timeline(&issue.id)?),
     };
-    let here: Vec<Comment> = multica
-        .comments_since(&issue.id, position.at)?
-        .into_iter()
-        .filter(|comment| position.precedes(comment))
-        .collect();
+    let here: Vec<Comment> = if activity.quiet(issue.id.as_ref(), position.at) {
+        Vec::new()
+    } else {
+        multica
+            .comments_since(&issue.id, position.at)?
+            .into_iter()
+            .filter(|comment| position.precedes(comment))
+            .collect()
+    };
     let mut next = position.clone().past(&here);
     let mut heard: Vec<Heard> = here
         .into_iter()
@@ -132,6 +167,9 @@ pub(crate) fn read_new(
         })
         .collect();
     for asked in next.questions.clone() {
+        if activity.quiet(&asked.issue, position.at) {
+            continue;
+        }
         match multica.thread(&asked.issue_id(), &asked.comment_id())? {
             Some(thread) => heard.extend(
                 thread
@@ -158,6 +196,104 @@ pub(crate) fn read_new(
         .into_iter()
         .filter(|heard| shown(&heard.comment))
         .collect())
+}
+
+/// The issue a worktree's branch records, with its new comments.
+#[derive(Debug)]
+pub(crate) struct IssueComments {
+    pub(crate) key: IssueKey,
+    pub(crate) heard: Vec<Heard>,
+}
+
+/// What reading worktrees found in each, in the order git lists them: the issue its branch records
+/// with its new comments, `None` for a worktree on no issue, or why it could not be read.
+#[derive(Debug)]
+pub(crate) struct WorktreeComments(Vec<(PathBuf, Result<Option<IssueComments>, ReadError>)>);
+
+impl WorktreeComments {
+    /// How many worktrees could not be read.
+    pub(crate) fn failed(&self) -> usize {
+        self.0.iter().filter(|(_, read)| read.is_err()).count()
+    }
+}
+
+/// As `steprail new-comments` prints it: each issue's new comments under a line naming it, and each
+/// worktree that could not be read, or nothing when there is nothing new.
+impl fmt::Display for WorktreeComments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = String::new();
+        for (root, read) in &self.0 {
+            let gap = if text.is_empty() { "" } else { "\n" };
+            match read {
+                Ok(Some(IssueComments { key, heard })) if !heard.is_empty() => {
+                    let _ = writeln!(
+                        text,
+                        "{gap}New comments on {key} that this checkout has not read, oldest first:"
+                    );
+                    describe_heard(&mut text, heard);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = writeln!(
+                        text,
+                        "{gap}The new comments of the issue {} is on could not be read: {error}",
+                        root.display()
+                    );
+                }
+            }
+        }
+        f.write_str(&text)
+    }
+}
+
+/// The new comments of the issue each worktree's branch records: the worktree of `git` alone, or
+/// every worktree of its clone when `every` is set, read with what one listing of the unfinished
+/// issues that record the repository says of their activity. A worktree on no branch, or on one no
+/// issue records, holds none. A worktree that cannot be read does not keep the others from it.
+pub(crate) fn of_worktrees(
+    git: &Git,
+    multica: &Multica,
+    every: bool,
+) -> Result<WorktreeComments, ReadError> {
+    let repository = git.repository()?;
+    let catalog = multica.status_catalog()?;
+    let recording = issue_branch::recording(multica, &repository, &catalog.unfinished())?;
+    let activity = Activity::of(&recording);
+    let roots = if every {
+        git.worktrees()?
+    } else {
+        vec![git.root().to_path_buf()]
+    };
+    Ok(WorktreeComments(
+        roots
+            .into_iter()
+            .filter(|root| root.is_dir())
+            .map(|root| {
+                let read = (|| {
+                    let worktree = Git::discover(&root)?;
+                    let Some(branch) = worktree.current_branch()? else {
+                        return Ok(None);
+                    };
+                    let Some(issue) = issue_branch::issue_on_listed(
+                        multica,
+                        &catalog,
+                        &recording,
+                        &branch,
+                        &repository,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let heard = read_new(&worktree, multica, &issue, &activity)?;
+                    Ok(Some(IssueComments {
+                        key: issue.key,
+                        heard,
+                    }))
+                })();
+                (root, read)
+            })
+            .collect(),
+    ))
 }
 
 /// The replies to `questions`, which a run asked, that `heard` does not hold, oldest first, which
@@ -189,6 +325,49 @@ pub(crate) fn answers(
             .cmp(&(right.comment.created_at, &right.comment.id))
     });
     Ok(answers)
+}
+
+/// `comment` as a line naming it, its author, when it was written and what it replies to, or the
+/// question it answers, followed by its content indented.
+pub(crate) fn describe_comment(text: &mut String, comment: &Comment, answering: Option<&Question>) {
+    let author = match &comment.author {
+        Actor::Member {
+            name: Some(name), ..
+        } => name.as_str(),
+        Actor::Member { name: None, .. } => "a member",
+        Actor::Agent(_) => "an agent",
+        Actor::System => "Multica",
+        Actor::Other(kind) => kind.as_str(),
+    };
+    let _ = write!(
+        text,
+        "\n- {} by {author} at {}",
+        comment.id, comment.created_at
+    );
+    match (answering, &comment.parent) {
+        (Some(question), _) => {
+            let _ = write!(
+                text,
+                ", answering the question {} asked on {}",
+                question.comment, question.key
+            );
+        }
+        (None, Some(parent)) => {
+            let _ = write!(text, ", replying to {parent}");
+        }
+        (None, None) => {}
+    }
+    text.push_str(":\n");
+    for line in comment.content.trim().lines() {
+        let _ = writeln!(text, "  {line}");
+    }
+}
+
+/// Each of `heard`, as [`describe_comment`] says it, naming the question it answers.
+pub(crate) fn describe_heard(text: &mut String, heard: &[Heard]) {
+    for heard in heard {
+        describe_comment(text, &heard.comment, heard.answering.as_ref());
+    }
 }
 
 /// Names the members who wrote `heard`, which a comment listing gives by their user id alone, from
@@ -329,9 +508,139 @@ impl Held {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::process::Command;
+
     use steprail_multica::{Actor, CommentId};
 
     use super::*;
+
+    /// A `multica` that lists the issues recording a repository as `recording.json`, no issue for
+    /// a branch, a timeline as `timeline-<id>.json` or none, the comments since a time as
+    /// `since-<id>.json` or none, and the members as Lee alone. Each call is appended to `calls`.
+    const FAKE_MULTICA: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+echo "$*" >> "$dir/calls"
+case "$1 $2 $3" in
+  "issue-status list "*) printf '%s' '[{"key": "todo", "category": "todo"}]' ;;
+  "issue list "*)
+    case "$*" in
+      *steprail.repository=*) cat "$dir/recording.json" ;;
+      *) printf '{"issues": [], "has_more": false}' ;;
+    esac ;;
+  "issue timeline "*) cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
+  "issue comment list") cat "$dir/since-$4.json" 2>/dev/null || echo '[]' ;;
+  "workspace member list") printf '%s' '[{"user_id": "lee", "name": "Lee"}]' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"#;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
+    #[test]
+    fn every_worktree_shows_each_new_comment_once_and_a_quiet_issue_is_not_asked() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        git(
+            root,
+            &[
+                "init",
+                "--quiet",
+                "--bare",
+                "--initial-branch=main",
+                "remote.git",
+            ],
+        );
+        git(root, &["clone", "--quiet", "remote.git", "work"]);
+        let work = root.join("work");
+        git(
+            &work,
+            &[
+                "-c",
+                "user.name=Someone",
+                "-c",
+                "user.email=someone@example.com",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message",
+                "start",
+            ],
+        );
+        git(
+            &work,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "steprail/APP-1",
+                "../one",
+            ],
+        );
+        git(
+            &work,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "steprail/APP-2",
+                "../two",
+            ],
+        );
+        let issue = |number: u32, active: &str| {
+            serde_json::json!({"id": format!("issue-{number}"), "identifier": format!("APP-{number}"), "title": "", "description": null,
+                "status": "todo", "project_id": null, "last_activity_at": active,
+                "metadata": {"steprail.branch": format!("steprail/APP-{number}")}})
+        };
+        fs::write(
+            root.join("recording.json"),
+            serde_json::json!({"issues": [issue(1, "2026-12-04T10:01:00Z"), issue(2, "2026-12-04T10:00:00Z")], "has_more": false}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("since-issue-1.json"),
+            serde_json::json!([{"id": "c1", "author_type": "member", "author_id": "lee", "parent_id": null, "content": "Keep the label.",
+                "created_at": "2026-12-04T10:01:00Z", "updated_at": "2026-12-04T10:01:00Z", "revision": 1}])
+            .to_string(),
+        )
+        .unwrap();
+        let multica = root.join("multica");
+        fs::write(&multica, FAKE_MULTICA).unwrap();
+        fs::set_permissions(&multica, fs::Permissions::from_mode(0o755)).unwrap();
+        let multica = Multica::new(multica);
+        let checkout = Git::discover(&work).unwrap();
+
+        let first = of_worktrees(&checkout, &multica, true).unwrap();
+        assert_eq!(first.failed(), 0);
+        assert_eq!(
+            first.to_string(),
+            "New comments on APP-1 that this checkout has not read, oldest first:\n\n- c1 by Lee at 2026-12-04T10:01:00Z:\n  Keep the label.\n"
+        );
+        let asked = || {
+            fs::read_to_string(root.join("calls"))
+                .unwrap()
+                .matches("comment list issue-1 ")
+                .count()
+        };
+        assert_eq!(asked(), 1);
+
+        let again = of_worktrees(&checkout, &multica, true).unwrap();
+        assert_eq!(again.to_string(), "");
+        assert_eq!(asked(), 1, "a quiet issue was asked for its comments");
+        let one =
+            of_worktrees(&Git::discover(&root.join("one")).unwrap(), &multica, false).unwrap();
+        assert_eq!(one.to_string(), "");
+    }
 
     fn comment(id: &str, second: i64) -> Comment {
         let at = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_secs(second);

@@ -273,6 +273,40 @@ pub fn ask(args: &AskArgs) -> Result<String, AskError> {
         .map_err(|error| AskError(error.into()))
 }
 
+/// What `steprail new-comments` is asked to read.
+#[derive(Debug, clap::Args)]
+pub struct NewCommentsArgs {
+    /// Read the issue of every worktree of this clone whose branch an issue records, reading what
+    /// they share of Multica once.
+    #[arg(long)]
+    all: bool,
+}
+
+/// Why `steprail new-comments` could not read the new comments.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct NewCommentsError(Box<dyn Error + Send + Sync>);
+
+/// The new comments of the issue this checkout's branch records, or with `--all` of each issue a
+/// worktree of its clone is on, oldest first, and the replies to the questions each asked, which
+/// are then marked read for the checkout. Prints nothing when there is nothing new, so a hook can
+/// put what it prints into a session as it is.
+///
+/// # Errors
+///
+/// Returns why it could not read them, or, with `--all`, what it read and which worktrees it could
+/// not read.
+pub fn new_comments(args: &NewCommentsArgs) -> Result<String, NewCommentsError> {
+    let dir = std::env::current_dir().map_err(|error| NewCommentsError(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| NewCommentsError(error.into()))?;
+    let read = new_comments::of_worktrees(&git, &Multica::from_env(), args.all)
+        .map_err(|error| NewCommentsError(error.into()))?;
+    match read.failed() {
+        0 => Ok(read.to_string()),
+        _ => Err(NewCommentsError(read.to_string().into())),
+    }
+}
+
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,
 /// and in a run Claude Code at the checkout's root, in its sandbox, with the step tools. It returns
 /// only when it does not become Claude Code.

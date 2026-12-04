@@ -273,19 +273,13 @@ impl<'a> Reads<'a> {
 
     /// The issue that records `branch` in the repository, or `None` when none does.
     fn issue_on(&self, branch: &str) -> Result<Option<Issue>, BranchError> {
-        let listed: Vec<&Issue> = self
-            .recording
-            .iter()
-            .filter(|issue| matches!(issue_branch::recorded(issue), Ok(Some(recorded)) if recorded == branch))
-            .collect();
-        match listed[..] {
-            [] => issue_branch::issue_on(self.multica, &self.catalog, branch, &self.repository),
-            [issue] => Ok(Some(issue.clone())),
-            _ => Err(BranchError::Several {
-                branch: branch.to_owned(),
-                keys: listed.iter().map(|issue| issue.key.clone()).collect(),
-            }),
-        }
+        issue_branch::issue_on_listed(
+            self.multica,
+            &self.catalog,
+            &self.recording,
+            branch,
+            &self.repository,
+        )
     }
 
     /// The base branch of `issue`'s work in the worktree `git`.

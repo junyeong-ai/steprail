@@ -654,7 +654,12 @@ impl StepTools {
             Some(reading) => match reading.and_then(|issue| {
                 Ok(describe_new_comments(
                     &issue.key,
-                    &new_comments::read_new(&self.git, &self.multica, &issue)?,
+                    &new_comments::read_new(
+                        &self.git,
+                        &self.multica,
+                        &issue,
+                        &new_comments::Activity::default(),
+                    )?,
                 ))
             }) {
                 Ok(text) => text,
@@ -678,7 +683,7 @@ impl StepTools {
             Ok(answers) if answers.is_empty() => String::new(),
             Ok(answers) => {
                 let mut text = "\n\nNew replies to the questions this run asked, oldest first. Tell what they say in the plan or the work they bear on.\n".to_owned();
-                describe_heard(&mut text, &answers);
+                new_comments::describe_heard(&mut text, &answers);
                 text
             }
             Err(error) => {
@@ -2049,57 +2054,14 @@ fn describe_new_comments(key: &IssueKey, heard: &[Heard]) -> String {
         "\n\nNew comments on {key} that this checkout has not read, oldest first. Tell the person \
          what they say; a request that changes the work waits until the person decides on it.\n"
     );
-    describe_heard(&mut text, heard);
+    new_comments::describe_heard(&mut text, heard);
     text
-}
-
-/// Each of `heard`, as [`describe_comments`] says a comment, naming the question it answers.
-fn describe_heard(text: &mut String, heard: &[Heard]) {
-    for heard in heard {
-        describe_comment(text, &heard.comment, heard.answering.as_ref());
-    }
 }
 
 /// Each of `comments` with who wrote it, when, and the comment it replies to.
 fn describe_comments<'a>(text: &mut String, comments: impl IntoIterator<Item = &'a Comment>) {
     for comment in comments {
-        describe_comment(text, comment, None);
-    }
-}
-
-/// `comment` as a line naming it, its author, when it was written and what it replies to, or the
-/// question it answers, followed by its content indented.
-fn describe_comment(text: &mut String, comment: &Comment, answering: Option<&Question>) {
-    let author = match &comment.author {
-        Actor::Member {
-            name: Some(name), ..
-        } => name.as_str(),
-        Actor::Member { name: None, .. } => "a member",
-        Actor::Agent(_) => "an agent",
-        Actor::System => "Multica",
-        Actor::Other(kind) => kind.as_str(),
-    };
-    let _ = write!(
-        text,
-        "\n- {} by {author} at {}",
-        comment.id, comment.created_at
-    );
-    match (answering, &comment.parent) {
-        (Some(question), _) => {
-            let _ = write!(
-                text,
-                ", answering the question {} asked on {}",
-                question.comment, question.key
-            );
-        }
-        (None, Some(parent)) => {
-            let _ = write!(text, ", replying to {parent}");
-        }
-        (None, None) => {}
-    }
-    text.push_str(":\n");
-    for line in comment.content.trim().lines() {
-        let _ = writeln!(text, "  {line}");
+        new_comments::describe_comment(text, comment, None);
     }
 }
 

@@ -157,6 +157,30 @@ pub(crate) fn issue_on(
     }
 }
 
+/// The issue that records `branch` in `repository`: found among `recording`, the unfinished issues
+/// that record `repository` as just listed, or else asked of Multica, as [`issue_on`] finds it.
+/// Several among `recording` are refused.
+pub(crate) fn issue_on_listed(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    recording: &[Issue],
+    branch: &str,
+    repository: &RepositoryIdentity,
+) -> Result<Option<Issue>, BranchError> {
+    let listed: Vec<&Issue> = recording
+        .iter()
+        .filter(|issue| matches!(recorded(issue), Ok(Some(recorded)) if recorded == branch))
+        .collect();
+    match listed[..] {
+        [] => issue_on(multica, catalog, branch, repository),
+        [issue] => Ok(Some(issue.clone())),
+        _ => Err(BranchError::Several {
+            branch: branch.to_owned(),
+            keys: listed.iter().map(|issue| issue.key.clone()).collect(),
+        }),
+    }
+}
+
 /// Of `branches`, those the remote has, fetched with `base_branch` in one fetch so that their
 /// changes can be read with [`changed_paths`]. A base branch older than theirs would count what it
 /// gained since as their changes.

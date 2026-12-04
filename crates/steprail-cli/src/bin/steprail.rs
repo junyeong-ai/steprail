@@ -2,7 +2,7 @@
 //! as an MCP server at the root of a checkout, in a local session or in a Multica run.
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
 //! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
-//! a question for it.
+//! a question for it, and `steprail new-comments` prints what was said since the checkout last read.
 
 use clap::{Parser, Subcommand};
 
@@ -33,6 +33,10 @@ enum Command {
     /// The question is recorded there, and the answers in its thread come back as that issue's new
     /// comments.
     Ask(steprail_cli::AskArgs),
+    /// Print the comments on this checkout's issue it has not read, and the replies to the
+    /// questions the issue asked, oldest first, and mark them read. Prints nothing when there is
+    /// nothing new, so a hook can put what it prints into a session.
+    NewComments(steprail_cli::NewCommentsArgs),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -42,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),
         Command::Publish(args) => print!("{}", steprail_cli::publish(&args)?),
         Command::Ask(args) => print!("{}", steprail_cli::ask(&args)?),
+        Command::NewComments(args) => print!("{}", steprail_cli::new_comments(&args)?),
     }
     Ok(())
 }
