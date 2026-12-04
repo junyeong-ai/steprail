@@ -34,13 +34,8 @@ Steprail이 보이는 것은 사실이다. 경로의 겹침, 차단 관계, 검�
 Steprail이 이슈에 다는 모든 댓글이 같은 틀을 따른다. 첫 줄은 알림에 그대로 보이는 평문이고, 사람이 할 일이 그 아래에 온다. 풀 리퀘스트를
 열 때는 검토 요약을 남긴다. 설계는 [readable-issue-reports.md](readable-issue-reports.md)다.
 
-21~23번은 push 전의 일과 이슈 사이의 물음을 Multica에서 나눈다. 셋의 설계는 하나의 기록
+22번과 23번은 push 전의 일과 이슈 사이의 물음을 Multica에서 나눈다. 둘의 설계는 이미 만든 게시와 함께 하나의 기록
 [sharing-work-across-issues.md](sharing-work-across-issues.md)에 있고, 이 순서로 하나씩 만든다.
-
-### 21. 게시
-
-`steprail publish`가 checkout의 바뀐 경로와 저장소 계약이 낸 범위를 이슈 메타데이터에 스냅숏으로 쓰고, 진행 중인 작업이 그것을 읽는다.
-이슈는 브랜치 옆에 저장소를 기록하고, 같은 이름의 브랜치를 저장소마다 구별한다.
 
 ### 22. 범위 알림
 
