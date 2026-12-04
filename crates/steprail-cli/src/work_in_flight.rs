@@ -35,11 +35,74 @@ pub(crate) struct WorkInFlight {
     pub(crate) shown: Vec<InFlight>,
     /// How many more unfinished issues the project has.
     pub(crate) more: usize,
-    /// How many of the project's unfinished issues, shown or not, have changes nobody can tell:
-    /// no branch recorded, a branch not pushed, or a remote that could not be read.
-    pub(crate) unknown: usize,
+    /// The project's unfinished issues, shown or not, whose changes nobody can tell.
+    pub(crate) unknown: Unknown,
     /// The keys of the project's unfinished issues, this one's included, to name a parent by.
     keys: BTreeMap<IssueId, IssueKey>,
+}
+
+impl Paths {
+    /// What the recorded `branch` changed since it left `base_branch`, as far as `pushed`, the
+    /// fetched branches the remote has, shows.
+    fn of(
+        git: &Git,
+        branch: Result<Option<String>, String>,
+        pushed: &Result<BTreeSet<String>, GitError>,
+        base_branch: &str,
+    ) -> Self {
+        match (pushed, branch) {
+            (_, Err(error)) => Self::Unreadable {
+                branch: None,
+                error,
+            },
+            (_, Ok(None)) => Self::NoBranch,
+            (Err(error), Ok(Some(branch))) => Self::Unreadable {
+                branch: Some(branch),
+                error: error.to_string(),
+            },
+            (Ok(pushed), Ok(Some(branch))) if !pushed.contains(&branch) => {
+                Self::NotPushed { branch }
+            }
+            (Ok(_), Ok(Some(branch))) => {
+                match issue_branch::changed_paths(git, &branch, base_branch) {
+                    Ok(paths) => Self::Changed { branch, paths },
+                    Err(error) => Self::Unreadable {
+                        branch: Some(branch),
+                        error: error.to_string(),
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// The unfinished issues whose changes nobody can tell, by why.
+#[derive(Debug, Default)]
+pub(crate) struct Unknown {
+    pub(crate) no_branch: Vec<IssueKey>,
+    pub(crate) not_pushed: Vec<IssueKey>,
+    pub(crate) unreadable: Vec<IssueKey>,
+}
+
+impl Unknown {
+    /// Those of `gathered` whose changes nobody can tell.
+    fn of(gathered: &[InFlight]) -> Self {
+        let mut unknown = Self::default();
+        for in_flight in gathered {
+            let key = in_flight.issue.key.clone();
+            match in_flight.paths {
+                Paths::Changed { .. } => {}
+                Paths::NoBranch => unknown.no_branch.push(key),
+                Paths::NotPushed { .. } => unknown.not_pushed.push(key),
+                Paths::Unreadable { .. } => unknown.unreadable.push(key),
+            }
+        }
+        unknown
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.no_branch.is_empty() && self.not_pushed.is_empty() && self.unreadable.is_empty()
+    }
 }
 
 /// One unfinished issue of the project.
@@ -61,16 +124,24 @@ pub(crate) enum LatestPlan {
     Unreadable(String),
 }
 
-/// What an issue's branch changed, as far as the remote shows.
+/// What an issue's branch changed, as far as the remote shows, with the branch it records.
 #[derive(Debug)]
 pub(crate) enum Paths {
-    Changed(Vec<String>),
+    Changed {
+        branch: String,
+        paths: Vec<String>,
+    },
     /// It records no branch yet, so what it changes is not known.
     NoBranch,
     /// Its branch is not on the remote yet, so what it changes is not known.
-    NotPushed,
-    /// The remote could not be read.
-    Unknown(String),
+    NotPushed {
+        branch: String,
+    },
+    /// Its branch could not be read, or the remote could not.
+    Unreadable {
+        branch: Option<String>,
+        error: String,
+    },
 }
 
 /// The unfinished issues outside an issue's project that a blocker ties to it, each read by itself
@@ -157,25 +228,14 @@ pub(crate) fn gather(
         .into_iter()
         .zip(branches)
         .map(|(other, branch)| {
-            let paths = match (&pushed, branch) {
-                (_, Err(error)) => Paths::Unknown(error),
-                (_, Ok(None)) => Paths::NoBranch,
-                (Err(error), _) => Paths::Unknown(error.to_string()),
-                (Ok(pushed), Ok(Some(branch))) if !pushed.contains(&branch) => Paths::NotPushed,
-                (Ok(_), Ok(Some(branch))) => {
-                    match issue_branch::changed_paths(git, &branch, base_branch) {
-                        Ok(changed) => Paths::Changed(changed),
-                        Err(error) => Paths::Unknown(error.to_string()),
-                    }
-                }
-            };
+            let paths = Paths::of(git, branch, &pushed, base_branch);
             let overlaps = match &paths {
-                Paths::Changed(changed) => changed
+                Paths::Changed { paths, .. } => paths
                     .iter()
                     .filter(|path| own.contains(*path))
                     .cloned()
                     .collect(),
-                Paths::NoBranch | Paths::NotPushed | Paths::Unknown(_) => Vec::new(),
+                Paths::NoBranch | Paths::NotPushed { .. } | Paths::Unreadable { .. } => Vec::new(),
             };
             InFlight {
                 issue: other,
@@ -197,10 +257,7 @@ pub(crate) fn gather(
                     .cmp(&left.issue.last_activity_at)
             })
     });
-    let unknown = gathered
-        .iter()
-        .filter(|in_flight| !matches!(in_flight.paths, Paths::Changed(_)))
-        .count();
+    let unknown = Unknown::of(&gathered);
     let overlapping = gathered
         .iter()
         .filter(|in_flight| !in_flight.overlaps.is_empty())
@@ -330,38 +387,50 @@ impl InFlight {
     }
 
     fn describe_paths(&self, text: &mut String) {
-        match &self.paths {
-            Paths::Changed(changed) if changed.is_empty() => {
-                text.push_str("  Its branch changes nothing yet.\n");
+        let _ = match &self.paths {
+            Paths::Changed { branch, paths } if paths.is_empty() => {
+                writeln!(text, "  Its branch `{branch}` changes nothing yet.")
             }
-            Paths::Changed(changed) => {
-                let shown: Vec<String> = changed
+            Paths::Changed { branch, paths } => {
+                let shown: Vec<String> = paths
                     .iter()
                     .take(PATHS_SHOWN)
                     .map(|path| format!("`{path}`"))
                     .collect();
-                let _ = writeln!(
+                writeln!(
                     text,
-                    "  Its branch changed {} paths: {}{}",
-                    changed.len(),
+                    "  Its branch `{branch}` changed {} paths: {}{}",
+                    paths.len(),
                     shown.join(", "),
-                    if changed.len() > PATHS_SHOWN {
+                    if paths.len() > PATHS_SHOWN {
                         ", …"
                     } else {
                         ""
                     }
-                );
+                )
             }
             Paths::NoBranch => {
-                text.push_str("  It records no branch yet, so what it changes is not known.\n");
+                writeln!(
+                    text,
+                    "  It records no branch yet, so what it changes is not known."
+                )
             }
-            Paths::NotPushed => {
-                text.push_str("  Its branch is not pushed, so what it changes is not known.\n");
-            }
-            Paths::Unknown(error) => {
-                let _ = writeln!(text, "  What its branch changed is not known: {error}");
-            }
-        }
+            Paths::NotPushed { branch } => writeln!(
+                text,
+                "  Its branch `{branch}` is not pushed, so what it changes is not known."
+            ),
+            Paths::Unreadable {
+                branch: Some(branch),
+                error,
+            } => writeln!(
+                text,
+                "  What its branch `{branch}` changed is not known: {error}"
+            ),
+            Paths::Unreadable {
+                branch: None,
+                error,
+            } => writeln!(text, "  What its branch changed is not known: {error}"),
+        };
         if !self.overlaps.is_empty() {
             let overlaps: Vec<String> = self
                 .overlaps

@@ -8,6 +8,7 @@ use crate::issue_comment::{self, Ask};
 use crate::marker;
 use crate::pictures::PictureComparison;
 use crate::requirement_sources::Drift;
+use crate::work_in_flight::Unknown;
 use steprail_multica::{IssueKey, TimelineEntry};
 
 /// How many outside commits, or places pictured the same, a step report lists before it only
@@ -48,8 +49,8 @@ pub(crate) enum Overlaps<'a> {
         /// Each unfinished issue whose branch changed some of the paths this branch changed, with
         /// those paths.
         overlapping: Vec<(&'a IssueKey, &'a [String])>,
-        /// How many unfinished issues have changes nobody can tell.
-        unknown: usize,
+        /// The unfinished issues whose changes nobody can tell.
+        unknown: &'a Unknown,
     },
     /// The work in flight could not be gathered.
     Unknown,
@@ -304,11 +305,24 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
             )
         )?;
     }
-    if unknown > 0 {
-        writeln!(
-            f,
-            "\n브랜치를 기록하지 않았거나, push하지 않았거나, 읽지 못한 이슈 {unknown}개는 알 수 없습니다."
-        )?;
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    f.write_str("\n무엇을 바꿨는지 알 수 없는 이슈가 있습니다.\n\n")?;
+    for (why, keys) in [
+        ("브랜치를 기록하지 않은 이슈", &unknown.no_branch),
+        ("브랜치를 push하지 않은 이슈", &unknown.not_pushed),
+        ("브랜치를 읽지 못한 이슈", &unknown.unreadable),
+    ] {
+        if keys.is_empty() {
+            continue;
+        }
+        let shown: Vec<String> = keys.iter().take(LISTED).map(ToString::to_string).collect();
+        write!(f, "- {why} {}개: {}", keys.len(), shown.join(", "))?;
+        if keys.len() > LISTED {
+            f.write_str(", …")?;
+        }
+        f.write_str("\n")?;
     }
     Ok(())
 }

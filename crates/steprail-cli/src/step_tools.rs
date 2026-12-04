@@ -1608,7 +1608,7 @@ fn overlaps_of(in_flight: &Result<Option<WorkInFlight>, GatherError>) -> Option<
                 .filter(|in_flight| !in_flight.overlaps.is_empty())
                 .map(|in_flight| (&in_flight.issue.key, &in_flight.overlaps[..]))
                 .collect(),
-            unknown: gathered.unknown,
+            unknown: &gathered.unknown,
         }),
         Err(_) => Some(Overlaps::Unknown),
     }
@@ -2461,7 +2461,8 @@ esac
             listed.contains("This checkout changed the same paths: `form.txt`")
                 && listed.contains("- APP-9 ")
                 && listed.contains("It records no branch yet")
-                && listed.contains("Its branch is not pushed"),
+                && listed.contains("Its branch `steprail/APP-10` is not pushed")
+                && listed.contains("Its branch `worktree-form` changed 1 paths: `form.txt`"),
             "{listed}"
         );
         assert_eq!(
@@ -2477,7 +2478,7 @@ esac
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
             report.contains("> **확인할 것:** 진행 중인 다른 이슈 APP-7의 브랜치와 함께 바꾼 경로가 있습니다.\n")
-                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n브랜치를 기록하지 않았거나, push하지 않았거나, 읽지 못한 이슈 2개는 알 수 없습니다.\n"),
+                && report.contains("#### 겹침\n\nAPP-7\n\n<details>\n<summary>함께 바꾼 경로 1개</summary>\n\n- `form.txt`\n\n</details>\n\n\n무엇을 바꿨는지 알 수 없는 이슈가 있습니다.\n\n- 브랜치를 기록하지 않은 이슈 1개: APP-9\n- 브랜치를 push하지 않은 이슈 1개: APP-10\n"),
             "{report}"
         );
     }
