@@ -92,12 +92,26 @@ pub(crate) struct Snapshot {
     /// The clones the issue was taken over from, which publish it no more until they take it back.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) handed_over: BTreeSet<CheckoutId>,
+    /// The scope notices this issue's publishes put on other issues and have not withdrawn, by
+    /// the other issue's id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) told: BTreeMap<String, Notice>,
+}
+
+/// A scope notice on another issue: its comment, and every scope it and its replies told that
+/// issue the two share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Notice {
+    /// The other issue's key, as what a publish says names it.
+    pub(crate) key: String,
+    pub(crate) comment: String,
+    pub(crate) scopes: BTreeSet<Scope>,
 }
 
 /// A snapshot whose scopes and handed-over clones alone do not fit.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "the snapshot's scopes and the clones it was handed over from take {size} bytes, more than the {LIMIT} a snapshot may; print fewer scopes"
+    "the snapshot's scopes, the clones it was handed over from and the issues it told of shared scopes take {size} bytes, more than the {LIMIT} a snapshot may; print fewer scopes"
 )]
 pub(crate) struct Oversized {
     size: usize,
@@ -142,6 +156,7 @@ impl Snapshot {
             && self.paths == other.paths
             && self.paths_total == other.paths_total
             && self.handed_over == other.handed_over
+            && self.told == other.told
     }
 
     /// Whether it holds for less than half of `valid_for` after `now`, so that a publish renews it.
@@ -206,6 +221,7 @@ mod tests {
             paths_total: paths.len(),
             paths,
             handed_over: BTreeSet::new(),
+            told: BTreeMap::new(),
         }
     }
 

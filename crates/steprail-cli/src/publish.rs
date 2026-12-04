@@ -3,8 +3,8 @@
 //! writes only what changed, or what is about to expire.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::{self, Write as _};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use steprail_contract::{PullRequestCommand, ScopesCommand};
 use steprail_multica::{
-    Issue, IssueKey, Multica, MulticaError, ProjectId, Repository, RepositoryIdentity,
+    Issue, IssueKey, IssueScope, Multica, MulticaError, ProjectId, Repository, RepositoryIdentity,
     StatusCatalog,
 };
 use steprail_process::{Captured, output_within};
@@ -25,6 +25,7 @@ use crate::git::{Git, GitError};
 use crate::issue_branch::{self, BranchError};
 use crate::output;
 use crate::requirement_sources::Asked;
+use crate::scope_notice::{self, NoticeError, Notices};
 use crate::snapshot::{self, CheckoutId, Oversized, Published, Scope, Snapshot};
 use crate::timeout::Failed;
 
@@ -50,18 +51,31 @@ pub(crate) enum Outcome {
     Busy,
     /// There is nothing to publish here.
     Nothing(Nothing),
-    Cleared {
-        key: IssueKey,
-    },
+    /// The snapshot was removed, and the scope notices it recorded withdrawn.
+    Cleared { key: IssueKey, notices: Notices },
     /// The snapshot says the same and holds long enough, so nothing was written.
     Unchanged {
         key: IssueKey,
         until: Timestamp,
+        notices: Notices,
     },
     Published {
         key: IssueKey,
         snapshot: Snapshot,
+        notices: Notices,
     },
+}
+
+impl Outcome {
+    /// How many scope notices it could not bring up to date, which the next publish tries again.
+    pub(crate) fn failed_notices(&self) -> usize {
+        match self {
+            Self::Cleared { notices, .. }
+            | Self::Unchanged { notices, .. }
+            | Self::Published { notices, .. } => notices.failed.len(),
+            Self::Busy | Self::Nothing(_) => 0,
+        }
+    }
 }
 
 /// Why there is nothing to publish, which a periodic publish meets on any branch.
@@ -112,6 +126,22 @@ pub(crate) enum PublishError {
         "{key} is published from another checkout until {until}; publish with --take-over to publish it from here, or remove its snapshot with --clear"
     )]
     HeldElsewhere { key: IssueKey, until: Timestamp },
+    #[error("{}", withdrawing(key, failed))]
+    Withdrawing {
+        key: IssueKey,
+        failed: Vec<(IssueKey, NoticeError)>,
+    },
+}
+
+/// Why `key`'s snapshot was not removed: the scope notices in `failed` could not be withdrawn.
+fn withdrawing(key: &IssueKey, failed: &[(IssueKey, NoticeError)]) -> String {
+    let mut text = format!(
+        "the snapshot of {key} stays, recording the scope notices that could not be withdrawn; remove it with --clear again:"
+    );
+    for (other, error) in failed {
+        let _ = write!(text, "\n- the notice on {other}: {error}");
+    }
+    text
 }
 
 /// Why the scopes command named no scopes.
@@ -140,19 +170,23 @@ pub(crate) fn publish(
 pub(crate) struct WorktreeOutcomes(Vec<(PathBuf, Result<Outcome, PublishError>)>);
 
 impl WorktreeOutcomes {
-    /// How many worktrees could not be published.
+    /// How many worktrees could not be published, or published leaving a scope notice out of date.
     pub(crate) fn failed(&self) -> usize {
         self.0
             .iter()
-            .filter(|(_, outcome)| outcome.is_err())
+            .filter(|(_, outcome)| {
+                outcome
+                    .as_ref()
+                    .map_or(true, |outcome| outcome.failed_notices() > 0)
+            })
             .count()
     }
 }
 
 /// Publishes the work of every worktree of the clone `git` is in whose branch an issue records,
 /// holding for `valid_for`, at `now`. What the worktrees share is read of Multica once: the status
-/// catalog, the unfinished issues that record the repository, and each project's repositories.
-/// A worktree that cannot be published does not keep the others from it.
+/// catalog, the unfinished issues that record the repository, and each project's repositories and
+/// unfinished issues. A worktree that cannot be published does not keep the others from it.
 pub(crate) fn publish_all(
     git: &Git,
     multica: &Multica,
@@ -160,11 +194,6 @@ pub(crate) fn publish_all(
     now: Timestamp,
 ) -> Result<WorktreeOutcomes, PublishError> {
     let mut reads = Reads::new(multica, git)?;
-    reads.recording = Some(issue_branch::recording(
-        multica,
-        &reads.repository,
-        &reads.catalog.unfinished(),
-    )?);
     let publishing = Publishing::Work {
         valid_for,
         issue: None,
@@ -194,22 +223,52 @@ struct Reads<'a> {
     multica: &'a Multica,
     repository: RepositoryIdentity,
     catalog: StatusCatalog,
-    /// The unfinished issues that record the repository, when every worktree is published: a
-    /// branch one of them records is found without asking Multica for it.
-    recording: Option<Vec<Issue>>,
+    /// The unfinished issues that record the repository: a branch one of them records is found
+    /// without asking Multica for it, and each is compared with the issue published.
+    recording: Vec<Issue>,
     /// The repositories each project lists, as first read.
     repositories: HashMap<ProjectId, Vec<Repository>>,
+    /// The unfinished issues of each project, as first listed.
+    project_issues: HashMap<ProjectId, Vec<Issue>>,
 }
 
 impl<'a> Reads<'a> {
     fn new(multica: &'a Multica, git: &Git) -> Result<Self, PublishError> {
+        let repository = git.repository()?;
+        let catalog = multica.status_catalog()?;
+        let recording = issue_branch::recording(multica, &repository, &catalog.unfinished())?;
         Ok(Self {
             multica,
-            repository: git.repository()?,
-            catalog: multica.status_catalog()?,
-            recording: None,
+            repository,
+            catalog,
+            recording,
             repositories: HashMap::new(),
+            project_issues: HashMap::new(),
         })
+    }
+
+    /// The unfinished issues other than `issue` that its scopes are compared with: those of its
+    /// project, and those of any project that record the repository.
+    fn beside(&mut self, issue: &Issue) -> Result<Vec<Issue>, MulticaError> {
+        let mut others = match &issue.project {
+            None => Vec::new(),
+            Some(project) => match self.project_issues.entry(project.clone()) {
+                Entry::Occupied(listed) => listed.get().clone(),
+                Entry::Vacant(unlisted) => unlisted
+                    .insert(
+                        self.multica
+                            .issues(IssueScope::Project(project), &self.catalog.unfinished())?,
+                    )
+                    .clone(),
+            },
+        };
+        for recording in &self.recording {
+            if !others.iter().any(|other| other.id == recording.id) {
+                others.push(recording.clone());
+            }
+        }
+        others.retain(|other| other.id != issue.id);
+        Ok(others)
     }
 
     /// The issue that records `branch` in the repository, or `None` when none does.
@@ -217,7 +276,6 @@ impl<'a> Reads<'a> {
         let listed: Vec<&Issue> = self
             .recording
             .iter()
-            .flatten()
             .filter(|issue| matches!(issue_branch::recorded(issue), Ok(Some(recorded)) if recorded == branch))
             .collect();
         match listed[..] {
@@ -286,8 +344,7 @@ fn publish_worktree(
         ..
     } = publishing
     else {
-        reads.multica.delete_metadata(&issue.id, snapshot::KEY)?;
-        return Ok(Outcome::Cleared { key });
+        return clear(reads, &issue, now);
     };
     let me = checkout_id(git)?;
     let earlier = Published::of(&issue, now);
@@ -309,8 +366,9 @@ fn publish_worktree(
     let base = Base::read(git, base_branch)?;
     let (paths, scopes) = observe(git, &base, &key, &branch)?;
     let earlier = earlier.snapshot();
-    let (written, json) = Snapshot {
+    let mut snapshot = Snapshot {
         handed_over: handed_over(earlier, &me, *take_over),
+        told: earlier.map_or_else(BTreeMap::new, |earlier| earlier.told.clone()),
         checkout: me,
         published_at: now,
         valid_until: now
@@ -329,8 +387,10 @@ fn publish_worktree(
             .collect(),
         paths_total: paths.len(),
         paths,
-    }
-    .fitted()?;
+    };
+    let others = reads.beside(&issue)?;
+    let notices = scope_notice::compare(reads.multica, &issue, &mut snapshot, &others, now);
+    let (written, json) = snapshot.fitted()?;
     if let Some(earlier) = earlier
         && written.same_work(earlier)
         && !earlier.wants_renewal(now, *valid_for)
@@ -338,6 +398,7 @@ fn publish_worktree(
         return Ok(Outcome::Unchanged {
             key,
             until: earlier.valid_until,
+            notices,
         });
     }
     issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
@@ -347,7 +408,35 @@ fn publish_worktree(
     Ok(Outcome::Published {
         key,
         snapshot: written,
+        notices,
     })
+}
+
+/// Withdraws the scope notices `issue`'s snapshot records and then removes the snapshot. While a
+/// notice could not be withdrawn, the snapshot stays, recording those that were not.
+fn clear(reads: &mut Reads<'_>, issue: &Issue, now: Timestamp) -> Result<Outcome, PublishError> {
+    let key = issue.key.clone();
+    let notices = match Published::of(issue, now).snapshot() {
+        Some(earlier) if !earlier.told.is_empty() => {
+            let mut kept = earlier.clone();
+            let others = reads.beside(issue)?;
+            let notices = scope_notice::withdraw_all(reads.multica, issue, &mut kept, &others);
+            if !notices.failed.is_empty() {
+                let (_, json) = kept.fitted()?;
+                reads
+                    .multica
+                    .set_metadata(&issue.id, snapshot::KEY, &json)?;
+                return Err(PublishError::Withdrawing {
+                    key,
+                    failed: notices.failed,
+                });
+            }
+            notices
+        }
+        _ => Notices::default(),
+    };
+    reads.multica.delete_metadata(&issue.id, snapshot::KEY)?;
+    Ok(Outcome::Cleared { key, notices })
 }
 
 /// The paths the checkout changed since `base`'s commit, and the scopes its contract's command
@@ -531,12 +620,22 @@ impl fmt::Display for Outcome {
             Self::Nothing(Nothing::Gone) => f.write_str(
                 "Nothing to publish: the worktree's directory is gone; `git worktree prune` forgets it.",
             ),
-            Self::Cleared { key } => write!(f, "Removed the snapshot of {key}."),
-            Self::Unchanged { key, until } => write!(
+            Self::Cleared { key, notices } => {
+                write!(f, "Removed the snapshot of {key}.{notices}")
+            }
+            Self::Unchanged {
+                key,
+                until,
+                notices,
+            } => write!(
                 f,
-                "The snapshot of {key} is unchanged and holds until {until}; nothing was written."
+                "The snapshot of {key} is unchanged and holds until {until}; nothing was written.{notices}"
             ),
-            Self::Published { key, snapshot } => {
+            Self::Published {
+                key,
+                snapshot,
+                notices,
+            } => {
                 let paths = if snapshot.paths.len() < snapshot.paths_total {
                     format!(
                         "{} changed paths, of which the first {} fit",
@@ -553,7 +652,7 @@ impl fmt::Display for Outcome {
                     .collect();
                 write!(
                     f,
-                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.",
+                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.{notices}",
                     if scopes.is_empty() {
                         "no scopes".to_owned()
                     } else {
@@ -589,8 +688,11 @@ mod tests {
 
     /// A `multica` holding one issue, APP-12, with no project, whose metadata is the files
     /// `meta-<key>` beside it and whose status is `status` when that file is there. A listing
-    /// filtered by a branch or a repository lists APP-12 when it records that one. Each call is
-    /// appended to `calls`, and each metadata write to `writes` as its verb and key.
+    /// filtered by a branch or a repository lists APP-12 when it records that one, and a listing
+    /// by the repository adds what `others` holds after a comma. A timeline is
+    /// `timeline-<id>.json`, or none; a comment posted is saved in `posted-<n>`, and one updated
+    /// in `updated-<id>` unless `refuse-update` is there. Each call is appended to `calls`, and
+    /// each metadata write to `writes` as its verb and key.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >> "$dir/calls"
@@ -612,8 +714,21 @@ case "$1 $2" in
     branch="\"steprail.branch=\"\"$(cat "$dir/meta-steprail.branch" 2>/dev/null)\"\"\""
     repository="\"steprail.repository=\"\"$(cat "$dir/meta-steprail.repository" 2>/dev/null)\"\"\""
     case "$*" in
-      *"$branch"*|*"$repository"*) printf '{"issues": [%s], "has_more": false}' "$(issue)" ;;
+      *"$branch"*) printf '{"issues": [%s], "has_more": false}' "$(issue)" ;;
+      *"$repository"*) printf '{"issues": [%s%s], "has_more": false}' "$(issue)" "$(cat "$dir/others" 2>/dev/null)" ;;
       *) printf '{"issues": [], "has_more": false}' ;;
+    esac ;;
+  "issue timeline") cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
+  "issue comment")
+    case "$3" in
+      add)
+        n=$(( $(ls "$dir" | grep -c '^posted-') + 1 ))
+        cat > "$dir/posted-$n"
+        printf '{"id": "c-%s", "revision": 1}' "$n" ;;
+      update)
+        [ -f "$dir/refuse-update" ] && { echo "refused" >&2; exit 1; }
+        cat > "$dir/updated-$4"
+        printf '{"id": "%s", "revision": 2}' "$4" ;;
     esac ;;
   "issue get") issue ;;
   "issue-status list") printf '%s' '[{"key": "todo", "category": "todo"}, {"key": "done", "category": "done"}]' ;;
@@ -975,5 +1090,85 @@ esac
             "{second}"
         );
         assert_eq!(calls().lines().count(), 6, "{}", calls());
+    }
+
+    #[test]
+    fn a_publish_tells_the_issues_sharing_its_scopes_and_clear_withdraws_what_it_told_first() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        let other = |scopes: Option<&str>| {
+            let metadata = scopes.map_or_else(
+                || serde_json::json!({}),
+                |scopes| {
+                    let snapshot = serde_json::json!({
+                        "checkout": "c9", "published_at": "2026-12-04T09:00:00Z",
+                        "valid_until": "2999-01-01T00:00:00Z", "base": "b".repeat(40),
+                        "scopes": {scopes: "2026-12-04T09:00:00Z"}, "paths": [], "paths_total": 0,
+                    });
+                    serde_json::json!({"steprail.snapshot": snapshot.to_string()})
+                },
+            );
+            let issue = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "title": "Orders",
+                "description": null, "status": "todo", "project_id": null, "metadata": metadata});
+            fs::write(root.path().join("others"), format!(", {issue}")).unwrap();
+        };
+        let told = || published(root.path()).told;
+
+        other(Some("area:orders"));
+        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        assert!(
+            outcome
+                .to_string()
+                .contains("\nTold APP-20 on its issue of the scopes it shares with this one."),
+            "{outcome}"
+        );
+        assert!(
+            fs::read_to_string(root.path().join("calls"))
+                .unwrap()
+                .contains("issue comment add issue-20 ")
+        );
+        assert_eq!(told()["issue-20"].comment, "c-1");
+        let notice = fs::read_to_string(root.path().join("posted-1")).unwrap();
+        fs::write(
+            root.path().join("timeline-issue-20.json"),
+            serde_json::json!([{"type": "comment", "id": "c-1", "actor_type": "member", "actor_id": "u1",
+                "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z",
+                "content": notice, "revision": 1}])
+            .to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(1)).unwrap(),
+            Outcome::Unchanged { .. }
+        ));
+
+        other(None);
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(2)).unwrap(),
+            Outcome::Published { .. }
+        ));
+        assert!(root.path().join("updated-c-1").exists());
+        assert!(told().is_empty(), "the snapshot kept a withdrawn notice");
+
+        other(Some("area:orders"));
+        publish(&checkout, &multica, &work(false), at(3)).unwrap();
+        assert_eq!(told()["issue-20"].comment, "c-1");
+        fs::remove_file(root.path().join("updated-c-1")).unwrap();
+        fs::write(root.path().join("refuse-update"), "").unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &Publishing::Clear, at(4)),
+            Err(PublishError::Withdrawing { .. })
+        ));
+        assert_eq!(told()["issue-20"].comment, "c-1");
+
+        fs::remove_file(root.path().join("refuse-update")).unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &Publishing::Clear, at(5)).unwrap(),
+            Outcome::Cleared { .. }
+        ));
+        assert!(root.path().join("updated-c-1").exists());
+        assert!(!root.path().join("meta-steprail.snapshot").exists());
     }
 }

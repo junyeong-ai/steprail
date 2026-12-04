@@ -626,6 +626,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             deleted,
+            revision: None,
         })
     }
 

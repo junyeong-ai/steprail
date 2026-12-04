@@ -174,7 +174,7 @@
     },
     "ScopesCommand": {
       "additionalProperties": false,
-      "description": "A command that names the scopes a checkout's work touches. `steprail publish` runs it at the\ncheckout's root, outside any sandbox, with the paths the checkout changed since its base commit\non its standard input, one per line, and the issue key, the issue branch and the base branch in\n`STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per\nline: text without whitespace, whose meaning the repository decides, such as an API, a migration\nchain or a path it must never change silently.",
+      "description": "A command that names the scopes a checkout's work touches. `steprail publish` runs it at the\ncheckout's root, outside any sandbox, with the paths the checkout changed since its base commit\non its standard input, one per line, and the issue key, the issue branch and the base branch in\n`STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per\nline: text without whitespace, whose meaning the repository decides, such as an API, a migration\nchain or a path it must never change silently. Scopes are compared between the issues of one\nMultica project whatever repository each records, and between those of other projects that\nrecord the same repository, so repositories that serve and use one API name it alike.",
       "properties": {
         "run": {
           "$ref": "#/$defs/Run",

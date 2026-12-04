@@ -233,6 +233,19 @@ pub struct Comment {
     pub updated_at: jiff::Timestamp,
     /// Whether it was deleted.
     pub deleted: bool,
+    /// The revision Multica holds it at, which an update must name, when the listing says it.
+    pub revision: Option<u64>,
+}
+
+impl Comment {
+    /// The comment as an update names it, when its revision is known.
+    #[must_use]
+    pub fn posted(&self) -> Option<PostedComment> {
+        self.revision.map(|revision| PostedComment {
+            id: self.id.clone(),
+            revision,
+        })
+    }
 }
 
 /// A comment just posted, as `multica issue comment update` needs it.
@@ -1030,6 +1043,39 @@ impl Multica {
         self.post_comment(issue, reply_to, content, Some((dir, files)))
     }
 
+    /// Posts `content` on `issue`, as a reply to `reply_to` when given, once for `key`: posted again
+    /// with the same key by the same author within 7 days, Multica returns the comment already
+    /// posted and notifies nobody again. A key is at most 255 characters.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not post it, or that it posted and printed what this Steprail
+    /// cannot read.
+    pub fn comment_once(
+        &self,
+        issue: &IssueId,
+        reply_to: Option<&CommentId>,
+        content: &str,
+        key: &str,
+    ) -> Result<PostedComment, MulticaError> {
+        let mut args = vec![
+            "issue",
+            "comment",
+            "add",
+            issue.as_ref(),
+            "--content-stdin",
+            "--idempotency-key",
+            key,
+            "--output",
+            "json",
+        ];
+        if let Some(parent) = reply_to {
+            args.extend(["--parent", parent.as_ref()]);
+        }
+        let stdout = self.call(&args, None, Some(content))?.stdout;
+        parse_posted_comment(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
     /// Replaces the content of `comment`, which must still be at the revision it was posted at.
     ///
     /// # Errors
@@ -1503,6 +1549,7 @@ struct ListedComment {
     created_at: String,
     updated_at: String,
     deleted_at: Option<String>,
+    revision: Option<u64>,
 }
 
 fn parse_comments(text: &str) -> Result<Vec<Comment>, ParseError> {
@@ -1521,6 +1568,7 @@ fn parse_comments(text: &str) -> Result<Vec<Comment>, ParseError> {
                 parent: present(comment.parent_id).map(CommentId),
                 content: comment.content,
                 deleted: comment.deleted_at.is_some(),
+                revision: comment.revision,
                 id: CommentId(comment.id),
             })
         })
@@ -1543,6 +1591,7 @@ struct ListedEntry {
     parent_id: Option<String>,
     updated_at: Option<String>,
     deleted_at: Option<String>,
+    revision: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1572,6 +1621,7 @@ fn parse_timeline(text: &str) -> Result<Vec<TimelineEntry>, ParseError> {
                         format!("comment {} `updated_at`", entry.id)
                     })?,
                     deleted: entry.deleted_at.is_some(),
+                    revision: entry.revision,
                     id: CommentId(entry.id),
                 }));
             }
@@ -1993,6 +2043,7 @@ mod tests {
                     created_at: at("2026-11-29T10:01:00Z"),
                     updated_at: at("2026-11-29T10:02:00Z"),
                     deleted: false,
+                    revision: Some(2),
                 }),
                 TimelineEntry::StatusChanged(StatusChange {
                     id: ActivityId("e2".to_owned()),

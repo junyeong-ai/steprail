@@ -599,6 +599,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
             created_at: at,
             updated_at: at,
             deleted,
+            revision: None,
         })
     }
 

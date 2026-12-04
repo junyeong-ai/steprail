@@ -20,6 +20,7 @@ mod plan_revision;
 mod publish;
 mod pull_request;
 mod requirement_sources;
+mod scope_notice;
 mod setup;
 mod sha256;
 mod smoke;
@@ -193,8 +194,9 @@ pub struct PublishError(Box<dyn Error + Send + Sync>);
 /// # Errors
 ///
 /// Returns why it could not publish what it was asked to, such as another checkout's snapshot
-/// that still holds. With `--all`, it returns every worktree's line when one could not be
-/// published, after publishing the others.
+/// that still holds, or what it did when it published but could not bring a scope notice up to
+/// date. With `--all`, it returns every worktree's line when one of them failed so, after
+/// publishing the others.
 pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
     let publishing = match args.valid_for {
         _ if args.clear => publish::Publishing::Clear,
@@ -220,9 +222,14 @@ pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
                 )),
             }
         }
-        publishing => publish::publish(&git, &multica, &publishing, now)
-            .map(|outcome| format!("{outcome}\n"))
-            .map_err(|error| PublishError(error.into())),
+        publishing => {
+            let outcome = publish::publish(&git, &multica, &publishing, now)
+                .map_err(|error| PublishError(error.into()))?;
+            match outcome.failed_notices() {
+                0 => Ok(format!("{outcome}\n")),
+                _ => Err(PublishError(outcome.to_string().into())),
+            }
+        }
     }
 }
 

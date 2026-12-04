@@ -184,7 +184,9 @@ impl RequirementsCommand {
 /// on its standard input, one per line, and the issue key, the issue branch and the base branch in
 /// `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per
 /// line: text without whitespace, whose meaning the repository decides, such as an API, a migration
-/// chain or a path it must never change silently.
+/// chain or a path it must never change silently. Scopes are compared between the issues of one
+/// Multica project whatever repository each records, and between those of other projects that
+/// record the same repository, so repositories that serve and use one API name it alike.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScopesCommand {

@@ -543,6 +543,7 @@ mod tests {
                 created_at: at(1),
                 updated_at: at(3),
                 deleted: false,
+                revision: None,
             }),
             moved(parked_by, "todo", "backlog", 4),
             moved(member(), "backlog", "todo", 5),
@@ -637,6 +638,7 @@ mod tests {
                 created_at: at(2),
                 updated_at: at(2),
                 deleted: false,
+                revision: None,
             })]
         };
         let agent = AgentId::from("agent-1");
