@@ -34,15 +34,16 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    /// The projects `names` names, each by id or a prefix of one as `multica project list` shows
-    /// it, or the whole workspace when it names none.
+    /// The projects `names` names, each as [`Project::named`] reads a name, or the whole workspace
+    /// when it names none.
     pub(crate) fn named(multica: &Multica, names: &[String]) -> Result<Self, MulticaError> {
         if names.is_empty() {
             return Ok(Self::Workspace);
         }
+        let listed = multica.projects()?;
         let mut projects: Vec<Project> = Vec::new();
         for name in names {
-            let project = multica.project(name)?;
+            let project = Project::named(&listed, name)?;
             if !projects.iter().any(|named| named.id == project.id) {
                 projects.push(project);
             }
@@ -683,13 +684,12 @@ pub(super) mod tests {
 
     /// A `multica` that answers from the JSON files beside it and logs each call's first two words
     /// to `calls`: `issues.json` for every issue list, `timeline-<id>.json` and `runs-<id>.json`
-    /// for an issue's timeline and runs, `project-<id>.json` for a project, `doc.json` for a doc.
+    /// for an issue's timeline and runs, `projects.json` for the project list, `doc.json` for a doc.
     /// It keeps a doc it is given in `doc.md`, and the arguments of a doc update in `update-args`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo "$1 $2" >> "$here/calls"
 case "$1 $2" in
-  "project get") cat "$here/project-$3.json" 2>/dev/null || { echo "no project found matching id prefix \"$3\"" >&2; exit 1; } ;;
   "project list") cat "$here/projects.json" ;;
   "issue list") cat "$here/issues.json" ;;
   "issue timeline") cat "$here/timeline-$3.json" 2>/dev/null || printf '[]' ;;
@@ -713,7 +713,6 @@ esac
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let app = json!({"id": "p-app", "title": "App", "visibility": "workspace"});
         write(root, "projects.json", &json!([app]));
-        write(root, "project-p-app.json", &app);
         Multica::new(program)
     }
 

@@ -671,8 +671,11 @@ mod tests {
         let multica = fake_multica(root);
         write_json(
             root,
-            "project-p-secret.json",
-            &json!({"id": "p-secret", "title": "Secret", "visibility": "private"}),
+            "projects.json",
+            &json!([
+                {"id": "p-app", "title": "App", "visibility": "workspace"},
+                {"id": "p-secret", "title": "Secret", "visibility": "private"},
+            ]),
         );
         let zone = TimeZone::UTC;
 
@@ -686,6 +689,6 @@ mod tests {
             Err(DocError::NotShared(title)) if title == "Secret"
         ));
         let calls = fs::read_to_string(root.join("calls")).unwrap();
-        assert_eq!(calls, "project get\nproject get\n");
+        assert_eq!(calls, "project list\n");
     }
 }

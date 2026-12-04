@@ -350,6 +350,40 @@ pub struct Project {
     pub visibility: Visibility,
 }
 
+impl Project {
+    /// The one project of `projects` that `name` names, as a person or an agent names it: the one
+    /// whose id begins with it, as `multica project list` shows an id's first characters, or whose
+    /// title is it, letter case aside.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no project or several answer to `name`, with the projects to choose from.
+    pub fn named(projects: &[Self], name: &str) -> Result<Self, MulticaError> {
+        let name = name.trim();
+        let wanted = name.to_lowercase();
+        let named: Vec<Self> = projects
+            .iter()
+            .filter(|project| {
+                !wanted.is_empty()
+                    && (project.id.as_ref().to_lowercase().starts_with(&wanted)
+                        || project.title.to_lowercase() == wanted)
+            })
+            .cloned()
+            .collect();
+        match named.as_slice() {
+            [project] => Ok(project.clone()),
+            [] => Err(MulticaError::NoProjectNamed {
+                name: name.to_owned(),
+                projects: projects.to_vec(),
+            }),
+            _ => Err(MulticaError::ProjectsNamed {
+                name: name.to_owned(),
+                projects: named,
+            }),
+        }
+    }
+}
+
 /// Who can see a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Visibility {
@@ -505,6 +539,37 @@ pub enum MulticaError {
         /// The run.
         run: RunId,
     },
+    /// No project the signed-in identity can see answers to a name.
+    #[error(
+        "no project you can see has the title \"{name}\" or an id beginning with it; the projects are {}",
+        listed(.projects)
+    )]
+    NoProjectNamed {
+        /// The name.
+        name: String,
+        /// The projects the signed-in identity can see.
+        projects: Vec<Project>,
+    },
+    /// More than one project answers to a name.
+    #[error("\"{name}\" names {}: give more of the id of the one you mean", listed(.projects))]
+    ProjectsNamed {
+        /// The name.
+        name: String,
+        /// The projects that answer to it.
+        projects: Vec<Project>,
+    },
+}
+
+/// Projects as an agent or a person picks among them: each by its id and title.
+fn listed(projects: &[Project]) -> String {
+    if projects.is_empty() {
+        return "none".to_owned();
+    }
+    projects
+        .iter()
+        .map(|project| format!("{} \"{}\"", project.id, project.title))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// How many of an agent's latest runs one listing asks for, the most the CLI allows. A running run
@@ -942,19 +1007,14 @@ impl Multica {
         parse_projects(&stdout).map_err(|error| error.into_multica(&args))
     }
 
-    /// The project `project` names: its id, or a prefix of one as `multica project list` shows,
-    /// archived or not.
+    /// The project `name` names among those [`Multica::projects`] lists, as [`Project::named`]
+    /// reads a name.
     ///
     /// # Errors
     ///
-    /// Returns why the CLI gave no usable answer, such as a prefix no project or many projects
-    /// start with.
-    pub fn project(&self, project: &str) -> Result<Project, MulticaError> {
-        let args = ["project", "get", project, "--output", "json"];
-        let stdout = self.call(&args, None, None)?.stdout;
-        json::<ListedProject>(&stdout)
-            .map(Project::from)
-            .map_err(|error| error.into_multica(&args))
+    /// Returns why the CLI gave no usable answer, or that no project or several answer to `name`.
+    pub fn project(&self, name: &str) -> Result<Project, MulticaError> {
+        Project::named(&self.projects()?, name)
     }
 
     /// The doc `id` names.
@@ -1828,6 +1888,51 @@ mod tests {
 
     fn run(id: &str) -> RunId {
         RunId(id.to_owned())
+    }
+
+    fn project(id: &str, title: &str) -> Project {
+        Project {
+            id: ProjectId(id.to_owned()),
+            title: title.to_owned(),
+            visibility: Visibility::Workspace,
+        }
+    }
+
+    #[test]
+    fn a_project_is_named_by_the_start_of_its_id_or_by_its_title() {
+        let projects = [
+            project("caeb3d37-c8e9", "Steprail 도입 시험"),
+            project("0c1a2b3c-d4e5", "App"),
+        ];
+        let named = |name| Project::named(&projects, name).unwrap().id;
+        assert_eq!(named("caeb3d37").as_ref(), "caeb3d37-c8e9");
+        assert_eq!(named("CAEB3D37-C8").as_ref(), "caeb3d37-c8e9");
+        assert_eq!(named(" Steprail 도입 시험 ").as_ref(), "caeb3d37-c8e9");
+        assert_eq!(named("app").as_ref(), "0c1a2b3c-d4e5");
+    }
+
+    #[test]
+    fn a_name_no_project_or_several_answer_to_is_refused_with_the_projects_to_choose_from() {
+        let projects = [
+            project("ab12-1", "App"),
+            project("ab34-2", "Web"),
+            project("cd56-3", "ab12"),
+        ];
+        let refused = |name| Project::named(&projects, name).unwrap_err().to_string();
+        assert_eq!(
+            refused("Steprail"),
+            r#"no project you can see has the title "Steprail" or an id beginning with it; the projects are ab12-1 "App", ab34-2 "Web", cd56-3 "ab12""#
+        );
+        assert!(refused("").starts_with("no project you can see"));
+        assert_eq!(
+            refused("ab"),
+            r#""ab" names ab12-1 "App", ab34-2 "Web": give more of the id of the one you mean"#
+        );
+        assert_eq!(
+            refused("AB12"),
+            r#""AB12" names ab12-1 "App", cd56-3 "ab12": give more of the id of the one you mean"#,
+            "the start of one id and the title of another do not outrank each other"
+        );
     }
 
     #[test]

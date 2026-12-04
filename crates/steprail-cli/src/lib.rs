@@ -89,9 +89,10 @@ pub async fn serve_step_tools() -> Result<(), ServeError> {
 /// What `steprail work-in-flight` is asked to gather, and where it puts it.
 #[derive(Debug, clap::Args)]
 pub struct WorkInFlightArgs {
-    /// A project to gather, by id or a prefix of one as `multica project list` shows it; repeat
-    /// it for more. Without one, every project you can see, and the issues in none.
-    #[arg(long = "project", value_name = "ID")]
+    /// A project to gather, by its title, its id, or the start of its id as `multica project
+    /// list` shows it; repeat it for more. Without one, every project you can see, and the issues
+    /// in none.
+    #[arg(long = "project", value_name = "PROJECT")]
     projects: Vec<String>,
     /// Write it to a new Multica doc, which every member of the workspace can read, and print the
     /// doc's id. Needs `--project`.

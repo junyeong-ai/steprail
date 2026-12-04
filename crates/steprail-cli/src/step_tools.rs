@@ -2121,7 +2121,7 @@ case "$1 $2" in
     cat > "$(dirname "$0")/created"
     printf '%s' '{"id": "issue-13", "identifier": "APP-13", "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}' ;;
   "issue metadata") printf '%s\n' "$@" >> "$(dirname "$0")/metadata-args" ;;
-  "project get") printf '%s' '{"id": "project-3", "title": "App", "visibility": "workspace"}' ;;
+  "project list") printf '%s' '[{"id": "project-3", "title": "App", "visibility": "workspace"}]' ;;
   "issue update")
     printf '%s\n' "$@" >> "$(dirname "$0")/update-args"
     [ "$5" = APP-7 ] || { echo "a blocker would make a cycle" >&2; exit 1; } ;;
@@ -3917,7 +3917,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         assert!(!written.exists());
 
         let created = tools
-            .create_issue("Reset", "Reset a forgotten password.", "project-3", None)
+            .create_issue("Reset", "Reset a forgotten password.", "app", None)
             .unwrap();
         assert!(
             created.starts_with("Created APP-13 (issue-13) and linked this session to it on the branch `steprail/APP-13`, made now from `steprail/APP-12`, which the issue now records."),

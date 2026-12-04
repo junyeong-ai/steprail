@@ -109,8 +109,9 @@ struct CreateIssue {
     /// The requirements refined in this session, in Markdown: what the work must do and how the
     /// team will know it is done.
     description: String,
-    /// The Multica project the issue belongs to: its id, or a prefix of it, as
-    /// `multica project list` shows. Ask the person when it is not clear which one.
+    /// The Multica project the issue belongs to: its title, its id, or the start of its id as
+    /// `multica project list` shows it. Ask the person when it is not clear which one. A name no
+    /// project or several projects answer to is refused with the projects to choose from.
     project: String,
     /// The branch the issue's work goes on, when the repository's own conventions name it, such as
     /// the branch this checkout is already on for the work. Leave it out for `steprail/<issue
@@ -148,8 +149,8 @@ struct ListWorkInFlight {
     /// they wait on and how their last runs ended, but no paths; it needs no linked issue.
     #[serde(default)]
     scope: InFlightScope,
-    /// With `scope: workspace`, the projects to list, each by id or a prefix of one as `multica
-    /// project list` shows it. Leave it empty for every project you can see.
+    /// With `scope: workspace`, the projects to list, each by its title, its id, or the start of
+    /// its id as `multica project list` shows it. Leave it empty for every project you can see.
     #[serde(default)]
     projects: Vec<String>,
 }

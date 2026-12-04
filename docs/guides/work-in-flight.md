@@ -12,10 +12,11 @@
 
 ```bash
 steprail work-in-flight                            # 볼 수 있는 모든 프로젝트와, 프로젝트가 없는 이슈
-steprail work-in-flight --project <프로젝트 id>     # 그 프로젝트만. 여러 번 주면 그 프로젝트들을 모은다
+steprail work-in-flight --project <프로젝트>        # 그 프로젝트만. 여러 번 주면 그 프로젝트들을 모은다
 ```
 
-프로젝트는 id로 주거나, `multica project list`가 보이는 id의 앞부분으로 준다. 출력은 다음 순서다.
+프로젝트는 제목이나 id로 주거나, `multica project list`가 보이는 id의 앞부분으로 준다. 맞는 프로젝트가 없거나 여럿이면 볼 수 있는
+프로젝트를 보이며 거절한다. 출력은 다음 순서다.
 
 | 절 | 담는 것 |
 | --- | --- |
@@ -35,8 +36,8 @@ steprail work-in-flight --project <프로젝트 id>     # 그 프로젝트만. �
 ## 문서로 올리기
 
 ```bash
-steprail work-in-flight --project <프로젝트 id> --new-doc           # 새 문서를 만들고 그 id를 알린다
-steprail work-in-flight --project <프로젝트 id> --doc <문서 id>      # 그 문서를 다시 쓴다
+steprail work-in-flight --project <프로젝트> --new-doc              # 새 문서를 만들고 그 id를 알린다
+steprail work-in-flight --project <프로젝트> --doc <문서 id>         # 그 문서를 다시 쓴다
 ```
 
 - 문서는 워크스페이스의 member 모두가 읽는다. guest는 문서를 읽지 못한다. 그래서 문서로 올릴 때는 프로젝트를 골라야 하고, 비공개
