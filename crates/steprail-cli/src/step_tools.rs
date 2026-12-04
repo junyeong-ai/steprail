@@ -1852,6 +1852,80 @@ esac
     }
 
     #[test]
+    fn every_overlapping_issue_is_shown_however_many_there_are() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let theirs = root.path().join("theirs");
+        git(
+            root.path(),
+            &[
+                "clone",
+                "--quiet",
+                root.path().join("remote.git").to_str().unwrap(),
+                "theirs",
+            ],
+        );
+        let keys: Vec<String> = (100..121).map(|number| format!("APP-{number}")).collect();
+        for key in &keys {
+            git(
+                &theirs,
+                &[
+                    "switch",
+                    "--quiet",
+                    "--create",
+                    &format!("steprail/{key}"),
+                    "main",
+                ],
+            );
+            fs::write(theirs.join("form.txt"), key).unwrap();
+            git(&theirs, &["add", "form.txt"]);
+            git(
+                &theirs,
+                &[
+                    "-c",
+                    "user.name=Lee",
+                    "-c",
+                    "user.email=lee@example.com",
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    key,
+                ],
+            );
+        }
+        git(&theirs, &["push", "--quiet", "origin", "--all"]);
+        let mut listed: Vec<serde_json::Value> = keys
+            .iter()
+            .map(|key| serde_json::json!({"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3"}))
+            .collect();
+        listed.push(serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "project_id": "project-3"}));
+        fs::write(
+            root.path().join("issues.json"),
+            serde_json::json!({"issues": listed, "has_more": false}).to_string(),
+        )
+        .unwrap();
+
+        fs::write(work.join("form.txt"), "my form").unwrap();
+        let described = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(
+            described.starts_with("21 other unfinished issues"),
+            "{described}"
+        );
+        tools.finish_step("Add the form", "", &[], None).unwrap();
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        for key in &keys {
+            assert!(
+                described.contains(&format!("- {key} ")),
+                "{key}: {described}"
+            );
+            assert!(
+                report.contains(&format!("{key}\n\n<details>")),
+                "{key}: {report}"
+            );
+        }
+    }
+
+    #[test]
     fn the_work_in_flight_shows_the_issues_outside_the_project_a_blocker_ties_to_this_one() {
         let root = tempfile::tempdir().unwrap();
         let (_, tools) = checkout(root.path(), "version = 0\n");

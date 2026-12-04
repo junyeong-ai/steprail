@@ -19,7 +19,8 @@ use crate::plan_revision::{self, PlanRevision};
 pub(crate) mod doc;
 pub(crate) mod workspace;
 
-/// How many issues one gathering shows, most relevant first.
+/// How many issues one gathering shows, most relevant first, when fewer than that overlap: every
+/// overlapping issue is shown however many there are.
 const SHOWN: usize = 20;
 /// How many of an issue's changed paths it shows.
 const PATHS_SHOWN: usize = 50;
@@ -29,7 +30,7 @@ const PLAN_SHOWN: usize = 2_000;
 /// The work in flight beside one issue.
 #[derive(Debug)]
 pub(crate) struct WorkInFlight {
-    /// The issues shown: those overlapping this one first, then by priority, then by latest
+    /// The issues shown: every one overlapping this one first, then by priority, then by latest
     /// activity.
     pub(crate) shown: Vec<InFlight>,
     /// How many more unfinished issues the project has.
@@ -180,8 +181,13 @@ pub(crate) fn gather(
         .iter()
         .filter(|in_flight| !matches!(in_flight.paths, Paths::Changed(_)))
         .count();
-    let more = gathered.len().saturating_sub(SHOWN);
-    gathered.truncate(SHOWN);
+    let overlapping = gathered
+        .iter()
+        .filter(|in_flight| !in_flight.overlaps.is_empty())
+        .count();
+    let shown = SHOWN.max(overlapping);
+    let more = gathered.len().saturating_sub(shown);
+    gathered.truncate(shown);
     if plans == Plans::Read {
         for in_flight in &mut gathered {
             in_flight.plan = latest_plan(multica, &in_flight.issue);
@@ -260,7 +266,7 @@ impl WorkInFlight {
             "{} other unfinished issues in this issue's project{}, those overlapping this checkout's changes first, then by priority, then by latest activity:\n",
             self.shown.len() + self.more,
             if self.more > 0 {
-                format!("; the first {SHOWN} are shown")
+                format!("; the first {} are shown", self.shown.len())
             } else {
                 String::new()
             }
