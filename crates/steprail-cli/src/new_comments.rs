@@ -5,7 +5,7 @@
 //! git common directory, which its worktrees share; nothing is written to Multica, whose inbox read
 //! state belongs to the person.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -35,6 +35,10 @@ struct ReadPosition {
     /// The questions the issue asked on other issues, whose threads are read with it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     questions: BTreeSet<Question>,
+    /// The activity of the issue and of each issue its questions were asked on, by issue id, as the
+    /// listing taken before the read that reached this position said it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen: BTreeMap<String, Timestamp>,
 }
 
 impl ReadPosition {
@@ -43,6 +47,7 @@ impl ReadPosition {
         at: Timestamp::UNIX_EPOCH,
         ids: BTreeSet::new(),
         questions: BTreeSet::new(),
+        seen: BTreeMap::new(),
     };
 
     /// Whether `comment` was written after this position.
@@ -93,8 +98,10 @@ pub(crate) enum ReadError {
 }
 
 /// When issues were last active, as a listing read just now says, by which a read passes over an
-/// issue nothing was written on since its read position: Multica moves an issue's activity with
-/// each comment written on it. An issue the listing does not hold is read.
+/// issue nothing was written on since the read before it. Multica sets an issue's activity to the
+/// time of every write on it, a comment, a metadata key or a status, to the microsecond, so an issue
+/// whose activity is still what the listing before that read said holds no comment that read did not
+/// see. Any other activity, earlier or later, is read. An issue the listing does not hold is read.
 #[derive(Debug, Default)]
 pub(crate) struct Activity(HashMap<String, Timestamp>);
 
@@ -109,9 +116,18 @@ impl Activity {
         )
     }
 
-    /// Whether `issue` was last active no later than `at`.
-    fn quiet(&self, issue: &str, at: Timestamp) -> bool {
-        self.0.get(issue).is_some_and(|active| *active <= at)
+    /// Whether `issue` is as active as `seen` holds it.
+    fn quiet(&self, issue: &str, seen: &BTreeMap<String, Timestamp>) -> bool {
+        self.0
+            .get(issue)
+            .is_some_and(|active| seen.get(issue) == Some(active))
+    }
+
+    /// Records in `seen` what this listing says of `issue`, which is read after it.
+    fn note(&self, issue: &str, seen: &mut BTreeMap<String, Timestamp>) {
+        if let Some(active) = self.0.get(issue) {
+            seen.insert(issue.to_owned(), *active);
+        }
     }
 }
 
@@ -136,8 +152,8 @@ pub(crate) fn ensure(git: &Git, multica: &Multica, issue: &Issue) -> Result<(), 
 
 /// The comments on `issue` the checkout `git` has not read, and the replies to the questions it
 /// asked, other than reports of its work, records of its questions and deleted comments, oldest
-/// first, which it marks read. An issue `activity` knows was quiet since the position is not
-/// asked for its comments. A question deleted on its issue is no longer read.
+/// first, which it marks read. An issue whose activity `activity` gives as the listing before the
+/// last read gave it is not asked for its comments. A question deleted on its issue is no longer read.
 pub(crate) fn read_new(
     git: &Git,
     multica: &Multica,
@@ -149,7 +165,7 @@ pub(crate) fn read_new(
         Some(position) => position,
         None => start(&multica.timeline(&issue.id)?),
     };
-    let here: Vec<Comment> = if activity.quiet(issue.id.as_ref(), position.at) {
+    let here: Vec<Comment> = if activity.quiet(issue.id.as_ref(), &position.seen) {
         Vec::new()
     } else {
         multica
@@ -159,6 +175,7 @@ pub(crate) fn read_new(
             .collect()
     };
     let mut next = position.clone().past(&here);
+    activity.note(issue.id.as_ref(), &mut next.seen);
     let mut heard: Vec<Heard> = here
         .into_iter()
         .map(|comment| Heard {
@@ -167,9 +184,10 @@ pub(crate) fn read_new(
         })
         .collect();
     for asked in next.questions.clone() {
-        if activity.quiet(&asked.issue, position.at) {
+        if activity.quiet(&asked.issue, &position.seen) {
             continue;
         }
+        activity.note(&asked.issue, &mut next.seen);
         match multica.thread(&asked.issue_id(), &asked.comment_id())? {
             Some(thread) => heard.extend(
                 thread
@@ -186,6 +204,9 @@ pub(crate) fn read_new(
         }
     }
     next = next.past(heard.iter().map(|heard| &heard.comment));
+    next.seen.retain(|id, _| {
+        id == issue.id.as_ref() || next.questions.iter().any(|asked| asked.issue == *id)
+    });
     name_members(multica, &mut heard);
     held.write(&next)?;
     heard.sort_by(|left, right| {
@@ -429,6 +450,7 @@ fn start(timeline: &[TimelineEntry]) -> ReadPosition {
                 .map(|comment| comment.id.to_string())
                 .collect(),
             questions,
+            seen: BTreeMap::new(),
         },
         None => ReadPosition {
             questions,
@@ -545,10 +567,9 @@ esac
         assert!(output.status.success(), "git {args:?}: {output:?}");
     }
 
-    #[test]
-    fn every_worktree_shows_each_new_comment_once_and_a_quiet_issue_is_not_asked() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
+    /// A clone of a new remote at `root/work` with one commit, and two worktrees beside it on the
+    /// branches of APP-1 and APP-2.
+    fn clone_with_two_issue_worktrees(root: &Path) -> PathBuf {
         git(
             root,
             &[
@@ -597,6 +618,12 @@ esac
                 "../two",
             ],
         );
+        work
+    }
+
+    /// Lists APP-1, last active at `first`, and APP-2, last active at `second`, as the unfinished
+    /// issues recording the repository.
+    fn list_recording(root: &Path, first: &str, second: &str) {
         let issue = |number: u32, active: &str| {
             serde_json::json!({"id": format!("issue-{number}"), "identifier": format!("APP-{number}"), "title": "", "description": null,
                 "status": "todo", "project_id": null, "last_activity_at": active,
@@ -604,9 +631,18 @@ esac
         };
         fs::write(
             root.join("recording.json"),
-            serde_json::json!({"issues": [issue(1, "2026-12-04T10:01:00Z"), issue(2, "2026-12-04T10:00:00Z")], "has_more": false}).to_string(),
+            serde_json::json!({"issues": [issue(1, first), issue(2, second)], "has_more": false})
+                .to_string(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn every_worktree_shows_each_new_comment_once_and_a_quiet_issue_is_not_asked() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let work = clone_with_two_issue_worktrees(root);
+        list_recording(root, "2026-12-04T10:01:30.25Z", "2026-12-04T10:00:00Z");
         fs::write(
             root.join("since-issue-1.json"),
             serde_json::json!([{"id": "c1", "author_type": "member", "author_id": "lee", "parent_id": null, "content": "Keep the label.",
@@ -626,20 +662,41 @@ esac
             first.to_string(),
             "New comments on APP-1 that this checkout has not read, oldest first:\n\n- c1 by Lee at 2026-12-04T10:01:00Z:\n  Keep the label.\n"
         );
-        let asked = || {
+        let asked = |issue: &str| {
             fs::read_to_string(root.join("calls"))
                 .unwrap()
-                .matches("comment list issue-1 ")
+                .matches(&format!("comment list {issue} "))
                 .count()
         };
-        assert_eq!(asked(), 1);
+        assert_eq!((asked("issue-1"), asked("issue-2")), (1, 1));
 
         let again = of_worktrees(&checkout, &multica, true).unwrap();
         assert_eq!(again.to_string(), "");
-        assert_eq!(asked(), 1, "a quiet issue was asked for its comments");
+        assert_eq!(
+            (asked("issue-1"), asked("issue-2")),
+            (1, 1),
+            "an issue nothing was written on since the last read was asked for its comments"
+        );
         let one =
             of_worktrees(&Git::discover(&root.join("one")).unwrap(), &multica, false).unwrap();
         assert_eq!(one.to_string(), "");
+
+        list_recording(root, "2026-12-04T10:02:00.5Z", "2026-12-04T10:00:00Z");
+        fs::write(
+            root.join("since-issue-1.json"),
+            serde_json::json!([{"id": "c1", "author_type": "member", "author_id": "lee", "parent_id": null, "content": "Keep the label.",
+                "created_at": "2026-12-04T10:01:00Z", "updated_at": "2026-12-04T10:01:00Z", "revision": 1},
+                {"id": "c2", "author_type": "member", "author_id": "lee", "parent_id": null, "content": "Drop it after all.",
+                "created_at": "2026-12-04T10:02:00Z", "updated_at": "2026-12-04T10:02:00Z", "revision": 1}])
+            .to_string(),
+        )
+        .unwrap();
+        let after = of_worktrees(&checkout, &multica, true).unwrap();
+        assert_eq!(
+            after.to_string(),
+            "New comments on APP-1 that this checkout has not read, oldest first:\n\n- c2 by Lee at 2026-12-04T10:02:00Z:\n  Drop it after all.\n"
+        );
+        assert_eq!((asked("issue-1"), asked("issue-2")), (2, 1));
     }
 
     fn comment(id: &str, second: i64) -> Comment {
@@ -654,6 +711,23 @@ esac
             deleted: false,
             revision: None,
         }
+    }
+
+    #[test]
+    fn an_issue_is_quiet_only_while_its_activity_is_what_the_last_read_saw() {
+        let seen_at: Timestamp = "2026-12-04T10:01:30.25Z".parse().unwrap();
+        let seen = BTreeMap::from([("issue-1".to_owned(), seen_at)]);
+        let listed = |active: &str| {
+            Activity(HashMap::from([(
+                "issue-1".to_owned(),
+                active.parse::<Timestamp>().unwrap(),
+            )]))
+        };
+        assert!(listed("2026-12-04T10:01:30.25Z").quiet("issue-1", &seen));
+        assert!(!listed("2026-12-04T10:01:30.250001Z").quiet("issue-1", &seen));
+        assert!(!listed("2026-12-04T10:01:30.249999Z").quiet("issue-1", &seen));
+        assert!(!Activity::default().quiet("issue-1", &seen));
+        assert!(!listed("2026-12-04T10:01:30.25Z").quiet("issue-1", &BTreeMap::new()));
     }
 
     #[test]
