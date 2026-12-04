@@ -1,6 +1,7 @@
 use std::fmt::{self, Write as _};
 use std::time::Duration;
 
+use crate::agent_cli::AgentCli;
 use crate::checks::Passed;
 use crate::git::{CommitSha, LoggedCommit};
 use crate::issue_comment::{self, Ask};
@@ -34,6 +35,8 @@ pub(crate) struct StepReport<'a> {
     pub(crate) pictures: Option<Pictures<'a>>,
     /// `None` when the issue is in no project.
     pub(crate) overlaps: Option<Overlaps<'a>>,
+    /// The agent CLI that ended the step, or `None` when it named none a report can carry.
+    pub(crate) agent_cli: Option<&'a AgentCli>,
 }
 
 pub(crate) enum Overlaps<'a> {
@@ -111,6 +114,10 @@ impl fmt::Display for StepReport<'_> {
             Push::Pushed => writeln!(f, "- push: 원격 저장소에 올렸습니다.")?,
             Push::Failed => writeln!(f, "- push: 올리지 못했습니다.")?,
         }
+        match self.agent_cli {
+            Some(agent) => writeln!(f, "- 에이전트 CLI: {} {}", agent.shown, agent.version)?,
+            None => writeln!(f, "- 에이전트 CLI: 알리지 않음")?,
+        }
         checks(f, &self.checks)?;
         overlaps(f, self.overlaps.as_ref())?;
         outside_commits(f, self.outside_commits)?;
@@ -131,12 +138,26 @@ impl fmt::Display for StepReport<'_> {
             marker::block(
                 KIND,
                 &format!(
-                    "version={VERSION} commit={} base={} pictures={pictured}",
-                    self.commit, self.base
+                    "version={VERSION} commit={} base={} pictures={pictured}{}",
+                    self.commit,
+                    self.base,
+                    self.agent_cli.map_or_else(String::new, agent_fields)
                 )
             )
         )
     }
+}
+
+/// The marker fields naming `agent`, each after a space.
+fn agent_fields(agent: &AgentCli) -> String {
+    let mut fields = format!(
+        " agent_cli={} agent_cli_version={}",
+        agent.name, agent.version
+    );
+    if let Some(session) = &agent.session {
+        let _ = write!(fields, " session={session}");
+    }
+    fields
 }
 
 /// What the latest step report of a commit says of its pictures.
@@ -407,6 +428,12 @@ mod tests {
             outside_commits: &outside,
             pictures: None,
             overlaps: None,
+            agent_cli: Some(&AgentCli {
+                name: "claude-code".to_owned(),
+                shown: "Claude Code".to_owned(),
+                version: "2.1.336".to_owned(),
+                session: Some("3d4ea54a-b23f-4cbf-83d5-3c819cb0d724".to_owned()),
+            }),
         };
         assert_eq!(
             report.to_string(),
@@ -421,6 +448,7 @@ mod tests {
 - 커밋: `0123456789ab`, 브랜치 `steprail/APP-12`
 - 플랜: 리비전 2, 승인한 사람 Lee
 - push: 올리지 못했습니다.
+- 에이전트 CLI: Claude Code 2.1.336
 
 #### 검사
 
@@ -439,7 +467,7 @@ mod tests {
 </details>
 
 ```steprail
-step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=0123456789abcdef0123456789abcdef01234567 pictures=none
+step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=0123456789abcdef0123456789abcdef01234567 pictures=none agent_cli=claude-code agent_cli_version=2.1.336 session=3d4ea54a-b23f-4cbf-83d5-3c819cb0d724
 ```
 "
         );
@@ -461,6 +489,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
                 outside_commits: &[],
                 pictures: None,
                 overlaps: None,
+                agent_cli: None,
             }
             .to_string()
         };
@@ -494,6 +523,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
             outside_commits: &outside,
             pictures: None,
             overlaps: None,
+            agent_cli: None,
         }
         .to_string();
         assert_eq!(shown.matches("- `abcdef` x\n").count(), LISTED);
@@ -529,6 +559,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
             outside_commits: &[],
             pictures: Some(Pictures::Compared(&comparison)),
             overlaps: None,
+            agent_cli: None,
         }
         .to_string();
         assert!(
@@ -559,6 +590,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
                 outside_commits: &[],
                 pictures,
                 overlaps: None,
+                agent_cli: None,
             }
             .to_string()
         };

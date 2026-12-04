@@ -16,6 +16,7 @@ use steprail_multica::{
 };
 use tempfile::TempDir;
 
+use crate::agent_cli::AgentCli;
 use crate::approval::{self, Approved, Unapproved, Writer};
 use crate::base_branch::{BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
@@ -679,12 +680,13 @@ impl StepTools {
     }
 
     /// Ends a step: runs the checks, commits with the step tools' trailers and the repository's,
-    /// pushes and reports on the issue.
+    /// pushes and reports on the issue, naming `agent_cli` as the agent CLI that ended it.
     pub(crate) fn finish_step(
         &self,
         title: &str,
         summary: &str,
         repository_trailers: &[RepositoryTrailer],
+        agent_cli: Option<&AgentCli>,
     ) -> Result<String, StepError> {
         let title = title.trim();
         if title.is_empty() || title.contains('\n') {
@@ -772,6 +774,7 @@ impl StepTools {
                 }),
                 Err(_) => Some(Overlaps::Unknown),
             },
+            agent_cli,
         };
         let posted = self.post_report(&linked, &report, pictured.as_ref());
         Ok(tell_finished(
@@ -1601,7 +1604,9 @@ esac
             moved("kim", "backlog", "todo", 3),
         ]);
         fs::write(work.join("form.txt"), "form").unwrap();
-        let refused = tools.finish_step("Add the form", "", &[]).unwrap_err();
+        let refused = tools
+            .finish_step("Add the form", "", &[], None)
+            .unwrap_err();
         assert!(
             matches!(
                 &refused,
@@ -1623,7 +1628,7 @@ esac
             moved("kim", "todo", "backlog", 2),
             moved("lee", "backlog", "todo", 3),
         ]);
-        tools.finish_step("Add the form", "", &[]).unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
         assert_eq!(
             git(&work, &["log", "-1", "--format=%(trailers:only,unfold)"]),
             "Steprail-Issue: issue-9\nSteprail-Issue-Key: APP-12\nSteprail-Plan-Revision: comment-1\nSteprail-Plan-Revision-Number: 1\nSteprail-Approved-By: LEE <lee>\nSteprail-Approved-At: 2026-11-29T10:03:00Z\nSteprail-Approval: move-3\n\n"
@@ -1798,7 +1803,7 @@ esac
             "{listed}"
         );
 
-        let told = tools.finish_step("Add the form", "", &[]).unwrap();
+        let told = tools.finish_step("Add the form", "", &[], None).unwrap();
         assert!(told.contains("the branches of APP-7 changed too"), "{told}");
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
@@ -1885,6 +1890,7 @@ esac
                 "Add the form",
                 "Adds the form.\n\nSteprail-Issue: forged\nSteprail-Approved-By: Boss <boss>",
                 &[],
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -1924,6 +1930,7 @@ esac
                 "Add the form",
                 "Adds the form.\n\nSigned-off-by: Someone <someone@example.com>",
                 &[],
+                None,
             )
             .unwrap_err();
         assert!(
@@ -1940,7 +1947,7 @@ esac
         ] {
             assert!(
                 matches!(
-                    tools.finish_step("Add the form", "", &[trailer(key, value)]),
+                    tools.finish_step("Add the form", "", &[trailer(key, value)], None),
                     Err(StepError::Trailer { .. })
                 ),
                 "{key}: {value:?}"
@@ -1959,6 +1966,7 @@ esac
                     trailer("Signed-off-by", "Someone <someone@example.com>"),
                     trailer("Co-authored-by", " Agent <agent@example.com> "),
                 ],
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -2158,7 +2166,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             "content": revision,
         }]);
         fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
-        tools.finish_step("Add the form", "", &[]).unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
         let refused = tools
             .open_pull_request("Add sign-in", "Adds the form.")
             .unwrap_err();
@@ -2209,7 +2217,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         let (work, tools) = checkout(root.path(), &contract);
         let unreadable = format!("{contract}[[checks]]\nname = \"lint\"\n");
         fs::write(work.join("steprail.toml"), &unreadable).unwrap();
-        let refused = tools.finish_step("Add lint", "", &[]).unwrap_err();
+        let refused = tools.finish_step("Add lint", "", &[], None).unwrap_err();
         assert!(
             matches!(
                 refused,
@@ -2241,7 +2249,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             format!("{unreadable}run = \"true\"\n"),
         )
         .unwrap();
-        tools.finish_step("Add lint", "", &[]).unwrap();
+        tools.finish_step("Add lint", "", &[], None).unwrap();
         tools.open_pull_request("Add lint", "Adds lint.").unwrap();
         assert!(root.path().join("pr-asked").exists());
     }
@@ -2258,7 +2266,9 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         .unwrap();
         for target in ["netrc", "nowhere"] {
             std::os::unix::fs::symlink(root.path().join(target), &contract).unwrap();
-            let refused = tools.finish_step("Adopt Steprail", "", &[]).unwrap_err();
+            let refused = tools
+                .finish_step("Adopt Steprail", "", &[], None)
+                .unwrap_err();
             assert!(
                 matches!(
                     refused,
@@ -2271,7 +2281,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
 
         fs::write(&contract, "version = 1\n").unwrap();
         let refused = tools
-            .finish_step("Adopt Steprail", "", &[])
+            .finish_step("Adopt Steprail", "", &[], None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -2284,9 +2294,9 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             "version = 0\n[[checks]]\nname = \"lint\"\nrun = \"true\"\n",
         )
         .unwrap();
-        tools.finish_step("Adopt Steprail", "", &[]).unwrap();
+        tools.finish_step("Adopt Steprail", "", &[], None).unwrap();
         fs::remove_file(&contract).unwrap();
-        tools.finish_step("Drop Steprail", "", &[]).unwrap();
+        tools.finish_step("Drop Steprail", "", &[], None).unwrap();
         assert_eq!(
             git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
             "2\n"
@@ -2340,7 +2350,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             "{opened}"
         );
         fs::write(work.join("form.txt"), "form").unwrap();
-        tools.finish_step("Add the form", "", &[]).unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
         let told = tools.open_pull_request("Add sign-in", "").unwrap();
         assert!(told.contains(" for `develop`."), "{told}");
         assert_eq!(
@@ -2371,12 +2381,13 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             "version = 0\n[[checks]]\nname = \"tidy\"\nrun = \"! test -e untidy\"\n",
         );
         assert!(matches!(
-            tools.finish_step("Add sign-in", "", &[]),
+            tools.finish_step("Add sign-in", "", &[], None),
             Err(StepError::NothingChanged)
         ));
 
         fs::write(work.join("untidy"), "x").unwrap();
-        let Err(StepError::CheckFailed(failure)) = tools.finish_step("Add sign-in", "", &[]) else {
+        let Err(StepError::CheckFailed(failure)) = tools.finish_step("Add sign-in", "", &[], None)
+        else {
             panic!("the step committed although its check failed");
         };
         assert_eq!(failure.name.as_ref(), "tidy");
@@ -2392,6 +2403,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
                 "Add sign-in",
                 "The form posts to the session endpoint.",
                 &[],
+                None,
             )
             .unwrap();
         assert!(told.contains("and pushed it."), "{told}");
@@ -2417,13 +2429,13 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         let root = tempfile::tempdir().unwrap();
         let (work, tools) = checkout(root.path(), "version = 0\n");
         fs::write(work.join("one.txt"), "1").unwrap();
-        tools.finish_step("One", "", &[]).unwrap();
+        tools.finish_step("One", "", &[], None).unwrap();
 
         fs::write(work.join("two.txt"), "2").unwrap();
         git(&work, &["add", "--all"]);
         git(&work, &["commit", "--quiet", "--message", "by hand"]);
         fs::write(work.join("three.txt"), "3").unwrap();
-        let told = tools.finish_step("Three", "", &[]).unwrap();
+        let told = tools.finish_step("Three", "", &[], None).unwrap();
         assert!(
             told.contains("1 commit since the last step was made outside the step tools"),
             "{told}"
@@ -2443,16 +2455,16 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         let (work, tools) = checkout(root.path(), "version = 0\nunknown = 1\n");
         fs::write(work.join("a.txt"), "a").unwrap();
         assert!(matches!(
-            tools.finish_step("A", "", &[]),
+            tools.finish_step("A", "", &[], None),
             Err(StepError::Base(BaseError::Contract { .. }))
         ));
         git(&work, &["switch", "--quiet", "--create", "elsewhere"]);
         assert!(matches!(
-            tools.finish_step("A", "", &[]),
+            tools.finish_step("A", "", &[], None),
             Err(StepError::NotLinked)
         ));
         assert!(matches!(
-            tools.finish_step("two\nlines", "", &[]),
+            tools.finish_step("two\nlines", "", &[], None),
             Err(StepError::Title)
         ));
     }
@@ -2487,7 +2499,7 @@ printf '{"pictures": [{"place": "home", "state": "default", "file": "home.png"}]
         let root = tempfile::tempdir().unwrap();
         let (work, tools, count) = pictured(root.path());
         fs::write(work.join("label.txt"), "two").unwrap();
-        let told = tools.finish_step("Relabel", "", &[]).unwrap();
+        let told = tools.finish_step("Relabel", "", &[], None).unwrap();
         assert!(
             told.contains("Pictures: 1 changed, 0 added, 0 removed, 0 the same."),
             "{told}"
@@ -2520,7 +2532,7 @@ printf '{"pictures": [{"place": "home", "state": "default", "file": "home.png"}]
         );
 
         fs::write(work.join("notes.txt"), "more").unwrap();
-        tools.finish_step("Add notes", "", &[]).unwrap();
+        tools.finish_step("Add notes", "", &[], None).unwrap();
         assert_eq!(
             fs::read_to_string(&count).unwrap(),
             "setup\n",
@@ -2534,7 +2546,7 @@ printf '{"pictures": [{"place": "home", "state": "default", "file": "home.png"}]
         let (work, tools, _) = pictured(root.path());
         fs::remove_file(work.join(".ready")).unwrap();
         fs::write(work.join("label.txt"), "two").unwrap();
-        let told = tools.finish_step("Relabel", "", &[]).unwrap();
+        let told = tools.finish_step("Relabel", "", &[], None).unwrap();
         assert!(told.contains("The step stands without pictures"), "{told}");
         assert!(told.contains("not set up"), "{told}");
         assert_eq!(git(&work, &["log", "-1", "--format=%s"]), "Relabel\n");

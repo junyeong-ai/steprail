@@ -249,10 +249,43 @@ plan = "another_member"
 - 로컬 세션에는 Steprail이 샌드박스를 걸지 않으므로 에이전트가 직접 커밋할 수도 있다. 단계 도구는 그 커밋을 막지 않는다. 대신 다음 단계
   보고에 단계 도구 밖에서 만든 커밋으로 적는다.
 
+## 여러 세션을 나란히 돌리기
+
+오케스트레이터 에이전트 하나가 로드맵을 조율하고, herdr 같은 도구로 작업 세션 여럿을 나란히 돌릴 수 있다. Claude Code와 Codex를 섞어도
+된다.
+
+- 작업 세션 하나에 이슈 하나, worktree 하나, CLI 프로세스 하나를 둔다. 단계 도구는 CLI를 띄운 폴더의 checkout만 다루고, `finish_step`은
+  그 checkout의 바뀐 파일을 모두 커밋한다. 두 세션이 checkout 하나를 나눠 쓰면 한 단계에 두 일이 섞인다.
+
+  ```bash
+  git worktree add --detach ../app-APP-12
+  ```
+
+- 작업 세션은 단계 도구를 실행 플래그로 붙여 띄운다. 새 worktree는 새 폴더라 Codex의 신뢰와 Claude Code의 서버 승인을 다시 물을 수 있는데,
+  플래그로 붙이면 묻지 않는다.
+
+  ```bash
+  claude --mcp-config .mcp.json --allowedTools mcp__steprail
+  codex -c 'mcp_servers.steprail.command="steprail"' -c 'mcp_servers.steprail.args=["mcp"]' \
+    -c 'mcp_servers.steprail.tool_timeout_sec=86400' -c 'mcp_servers.steprail.default_tools_approval_mode="approve"' \
+    -c 'mcp_servers.steprail.env_vars=["SSH_AUTH_SOCK","HTTPS_PROXY","HTTP_PROXY","NO_PROXY","https_proxy","http_proxy","no_proxy"]'
+  ```
+
+- 로드맵은 Multica에 세운다. `multica issue create --parent <상위 이슈> --stage <N>`이 단계가 있는 하위 이슈를 만들고, `multica issue update
+  <이슈> --blocked-by <다른 이슈>`가 기다림을 건다. `create_issue`는 부른 세션을 새 이슈의 브랜치로 옮기므로 작업 세션에서만 쓴다.
+  오케스트레이터가 진행을 볼 때는 `list_work_in_flight`를 `scope: workspace`로 부른다.
+- 작업 세션에 바로 말하려면 그 창에 쓴다. 이슈 댓글은 팀이 볼 기록으로 남고, 작업 세션의 에이전트에게는 다음 단계 경계에 닿는다.
+- 작업 세션이 올린 플랜은 그 사람이 올린 것이라, 승인은 다른 member가 한다. 그 사람의 로그인으로 도는 오케스트레이터가 이슈를 옮기면
+  Multica에는 그 사람이 옮긴 것으로 남는다. 맡긴 실행의 플랜이라면 그것이 승인이 되므로, 오케스트레이터에게 승인을 맡길지는 팀이 정한다.
+- 서브에이전트는 같은 이슈 안에서 쓴다. 서브에이전트는 부모 세션의 단계 도구를 함께 쓰는 것으로 보이므로, 다른 이슈는 다른 작업 세션에
+  맡긴다.
+- 단계 보고는 그 단계를 마친 에이전트 CLI를 적고, Claude Code 세션이면 표지에 세션 id(`session=`)를 적는다. 그 id는 Claude Code가
+  OpenTelemetry로 내보내는 `session_id`와 같아, 팀의 관측 시스템에서 그 세션의 사용량을 찾을 수 있다. Codex는 세션 id를 주지 않는다.
+
 ## 지켜보고 방향 바꾸기
 
 다른 기계의 팀원은 Multica에서 그 이슈를 본다. 단계 보고에는 단계의 제목과 요약, 커밋과 브랜치, 그 단계가 기댄 플랜 리비전과 승인한 사람,
-지난 검사, push 여부, 다른 이슈의 브랜치와 겹치는 경로가 담기고, 세션을 연 사람의 이름으로 남는다.
+지난 검사, push 여부, 단계를 마친 에이전트 CLI, 다른 이슈의 브랜치와 겹치는 경로가 담기고, 세션을 연 사람의 이름으로 남는다.
 
 팀원이 이슈에 단 댓글은 세션의 에이전트가 다음에 `post_plan`, `finish_step`, `open_pull_request`를 부를 때 함께 받는다. 마지막 플랜
 리비전, 단계 보고, 검토 요약 뒤에 달린 댓글 가운데 그 세션이 아직 보지 않은 것이다. 에이전트는 받은 댓글을 세션의 사람에게 알리고, 일을

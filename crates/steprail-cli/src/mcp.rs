@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use steprail_contract::schemas;
 
+use crate::agent_cli::AgentCli;
 use crate::step_tools::{InFlightScope, Relating, RepositoryTrailer, StepError, StepTools};
 
 /// What the agent CLI reads first: the order the step tools expect.
@@ -91,6 +92,8 @@ fn read(uri: &str) -> Result<ReadResourceResult, ErrorData> {
 #[derive(Clone)]
 pub(crate) struct Server {
     tools: Arc<Mutex<StepTools>>,
+    /// The session Claude Code gave this process, if it gave one.
+    claude_code_session: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -236,9 +239,19 @@ impl Server {
     async fn finish_step(
         &self,
         Parameters(input): Parameters<FinishStep>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
+        let agent_cli = AgentCli::of(
+            context.client_info().as_ref(),
+            self.claude_code_session.as_deref(),
+        );
         self.call_at_step_boundary(move |tools| {
-            tools.finish_step(&input.title, &input.summary, &input.trailers)
+            tools.finish_step(
+                &input.title,
+                &input.summary,
+                &input.trailers,
+                agent_cli.as_ref(),
+            )
         })
         .await
     }
@@ -262,9 +275,12 @@ impl Server {
 }
 
 impl Server {
-    pub(crate) fn new(tools: StepTools) -> Self {
+    /// The step tools for `tools`, with `claude_code_session`, what this process was given in
+    /// `CLAUDE_CODE_SESSION_ID`.
+    pub(crate) fn new(tools: StepTools, claude_code_session: Option<String>) -> Self {
         Self {
             tools: Arc::new(Mutex::new(tools)),
+            claude_code_session,
         }
     }
 

@@ -648,6 +648,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
             outside_commits: &[],
             pictures: Some(step_report::Pictures::Compared(&comparison)),
             overlaps: None,
+            agent_cli: None,
         };
         vec![
             comment("revision-2", &revision, false),

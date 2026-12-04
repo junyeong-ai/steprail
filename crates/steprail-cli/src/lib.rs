@@ -3,6 +3,7 @@
 //! people who follow it; the wrappers, the commands custom runtime profiles name, which prepare a
 //! run and become its agent CLI in a sandbox; and the smoke test of a Multica deployment.
 
+mod agent_cli;
 mod approval;
 mod base_branch;
 mod base_commit;
@@ -69,7 +70,8 @@ pub async fn serve_step_tools() -> Result<(), ServeError> {
     let dir = std::env::current_dir().map_err(ServeError::Directory)?;
     let git = Git::discover(&dir).map_err(|error| ServeError::Repository(error.into()))?;
     let tools = StepTools::new(git, Multica::from_env(), RunContext::from_env()?);
-    let session = mcp::Server::new(tools)
+    let claude_code_session = std::env::var(agent_cli::CLAUDE_CODE_SESSION).ok();
+    let session = mcp::Server::new(tools, claude_code_session)
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|error| ServeError::Start(error.into()))?;
