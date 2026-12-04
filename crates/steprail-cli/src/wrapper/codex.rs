@@ -374,7 +374,8 @@ fn relay(mut codex: Command, from: &Path, to: &Path) -> ExitCode {
 }
 
 /// Copies the daemon's lines from `daemon` to `codex`, each request whose `params.cwd` names
-/// `from` rewritten to name `to`, until the daemon closes its end.
+/// `from` rewritten to name `to`, until the daemon closes its end. Every other line passes as it
+/// came, `turn/steer` among them, by which Multica adds a person's comment to the running turn.
 fn pass_on(
     mut daemon: impl BufRead,
     mut codex: impl Write,
@@ -503,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_opened_in_the_workdir_opens_at_the_checkout_root() {
+    fn a_thread_opened_in_the_workdir_opens_at_the_checkout_root_and_the_rest_passes_unchanged() {
         let workdir = tempfile::tempdir().unwrap();
         let from = fs::canonicalize(workdir.path()).unwrap();
         let start = format!(
@@ -514,6 +515,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"multica"}}}"#.to_owned(),
             r#"{"jsonrpc":"2.0","id":4,"method":"thread/start","params":{"cwd":"/elsewhere"}}"#.to_owned(),
             format!(r#"{{"jsonrpc":"2.0","id":5,"result":{{"cwd":"{}"}}}}"#, workdir.path().display()),
+            r#"{"jsonrpc":"2.0","id":6,"method":"turn/steer","params":{"threadId":"t1","expectedTurnId":"u1","input":[{"type":"text","text":"Keep the old form"}]}}"#.to_owned(),
             "not json".to_owned(),
         ];
         let mut daemon = format!("{start}\n");

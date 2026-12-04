@@ -134,7 +134,7 @@ fn read_all(file: &mut fs::File) -> io::Result<Vec<u8>> {
 /// The version of the `pull-request` marker's form this Steprail writes and reads.
 const VERSION: u32 = 0;
 /// The kind of the marker that ends a pull request report.
-const KIND: &str = "pull-request";
+pub(crate) const KIND: &str = "pull-request";
 /// How many commits a pull request report lists before it only counts the rest.
 const LISTED: usize = 20;
 

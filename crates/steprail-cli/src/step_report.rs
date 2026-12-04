@@ -14,7 +14,7 @@ const LISTED: usize = 20;
 /// The version of the `step-report` marker's form this Steprail writes and reads.
 const VERSION: u32 = 0;
 /// The kind of the marker that ends a step report.
-const KIND: &str = "step-report";
+pub(crate) const KIND: &str = "step-report";
 
 /// What the step tools post on the issue once a step is committed, for the people following it.
 pub(crate) struct StepReport<'a> {

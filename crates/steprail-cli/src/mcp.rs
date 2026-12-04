@@ -220,7 +220,7 @@ impl Server {
     /// commits nothing.
     #[tool]
     async fn post_plan(&self, Parameters(input): Parameters<PostPlan>) -> Result<String, String> {
-        self.call(move |tools| tools.post_plan(&input.plan, &input.related))
+        self.call_at_step_boundary(move |tools| tools.post_plan(&input.plan, &input.related))
             .await
     }
 
@@ -237,8 +237,10 @@ impl Server {
         &self,
         Parameters(input): Parameters<FinishStep>,
     ) -> Result<String, String> {
-        self.call(move |tools| tools.finish_step(&input.title, &input.summary, &input.trailers))
-            .await
+        self.call_at_step_boundary(move |tools| {
+            tools.finish_step(&input.title, &input.summary, &input.trailers)
+        })
+        .await
     }
 
     /// Hands the issue's work over for review once its last step is finished, and again after
@@ -254,7 +256,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<OpenPullRequest>,
     ) -> Result<String, String> {
-        self.call(move |tools| tools.open_pull_request(&input.title, &input.body))
+        self.call_at_step_boundary(move |tools| tools.open_pull_request(&input.title, &input.body))
             .await
     }
 }
@@ -270,6 +272,24 @@ impl Server {
         &self,
         work: impl FnOnce(&StepTools) -> Result<String, StepError> + Send + 'static,
     ) -> Result<String, String> {
+        self.blocking(move |tools| work(tools).map_err(|error| error.to_string()))
+            .await
+    }
+
+    /// Calls a tool that reports the issue's work at a step boundary, with what
+    /// `StepTools::at_step_boundary` adds to what it says.
+    async fn call_at_step_boundary(
+        &self,
+        tool: impl FnOnce(&StepTools) -> Result<String, StepError> + Send + 'static,
+    ) -> Result<String, String> {
+        self.blocking(move |tools| tools.at_step_boundary(tool))
+            .await
+    }
+
+    async fn blocking(
+        &self,
+        work: impl FnOnce(&StepTools) -> Result<String, String> + Send + 'static,
+    ) -> Result<String, String> {
         let tools = Arc::clone(&self.tools);
         tokio::task::spawn_blocking(move || {
             let tools = tools.lock().unwrap_or_else(PoisonError::into_inner);
@@ -277,7 +297,6 @@ impl Server {
         })
         .await
         .map_err(|error| format!("the step tool stopped before it finished: {error}"))?
-        .map_err(|error| error.to_string())
     }
 }
 

@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io;
 use std::num::NonZeroU32;
@@ -21,6 +23,7 @@ use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
 use crate::issue_branch::{self, BranchError, Checkout, Followed};
 use crate::issue_comment;
+use crate::marker;
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
     self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements,
@@ -39,14 +42,16 @@ const RUN_WAITS: &str = " End this run once nothing else is left: after a member
 const RECENT_THREADS: NonZeroU32 = NonZeroU32::new(10).expect("ten is not zero");
 
 /// The step tools' work in one checkout: linking the session to an issue and ending each step.
-/// They keep no state of their own: the issue is read from the branch or the run, and the last
-/// step from the trailers in `git log`.
+/// The issue is read from the branch or the run, and the last step from the trailers in `git log`;
+/// what they keep is which comments they have shown the session.
 #[derive(Debug)]
 pub(crate) struct StepTools {
     git: Git,
     multica: Multica,
     /// The run the tools serve, or `None` in a local session.
     run: Option<RunContext>,
+    /// The comments the tools have shown the session, which a step boundary does not show again.
+    shown: RefCell<HashSet<CommentId>>,
 }
 
 /// Why the `steprail.toml` a step would commit or hand over for review cannot be read. Once on the
@@ -310,7 +315,12 @@ enum ApprovalState {
 
 impl StepTools {
     pub(crate) fn new(git: Git, multica: Multica, run: Option<RunContext>) -> Self {
-        Self { git, multica, run }
+        Self {
+            git,
+            multica,
+            run,
+            shown: RefCell::default(),
+        }
     }
 
     /// Creates an issue and links the session to it on a new branch from HEAD.
@@ -393,7 +403,7 @@ impl StepTools {
             .map(|parent| self.multica.issue(parent.as_ref()))
             .transpose()?;
         let branch = self.git.current_branch()?;
-        Ok(describe(
+        let described = describe(
             &issue,
             parent.as_ref(),
             branch.as_deref(),
@@ -401,7 +411,11 @@ impl StepTools {
             base_branch.as_ref(),
             &plan,
             &comments,
-        ))
+        );
+        self.shown
+            .borrow_mut()
+            .extend(comments.into_iter().map(|comment| comment.id));
+        Ok(described)
     }
 
     /// The unfinished work `scope` asks for: beside the linked issue in its project, or across the
@@ -440,6 +454,46 @@ impl StepTools {
         text.push('\n');
         text.push_str(&tied.describe());
         Ok(text)
+    }
+
+    /// Runs `tool`, which reports the issue's work at a step boundary or refuses, and in a local
+    /// session adds to what it says, done (`Ok`) or refused (`Err`), the issue's new comments:
+    /// those posted after its latest report before `tool` ran, that report nothing and that the
+    /// session has not been shown. A run gets comments as Multica delivers them, under Multica's
+    /// rules on who may direct its agent.
+    pub(crate) fn at_step_boundary(
+        &self,
+        tool: impl FnOnce(&Self) -> Result<String, StepError>,
+    ) -> Result<String, String> {
+        let reported = match self.run {
+            Some(_) => None,
+            None => match self.linked() {
+                Err(StepError::NotLinked) => None,
+                linked => Some(
+                    linked.and_then(|linked| Ok((self.last_report(&linked.issue)?, linked.issue))),
+                ),
+            },
+        };
+        let said = tool(self).map_err(|error| error.to_string());
+        let Some(reported) = reported else {
+            return said;
+        };
+        let heard = match reported.and_then(|(after, issue)| {
+            Ok(describe_new_comments(
+                &issue.key,
+                &self.new_comments(&issue, after)?,
+            ))
+        }) {
+            Ok(text) => text,
+            Err(error) => format!(
+                "\n\nThe comments posted on the issue since its latest plan revision, step report \
+                 or review summary could not be read: {error}"
+            ),
+        };
+        match said {
+            Ok(text) => Ok(text + &heard),
+            Err(text) => Err(text + &heard),
+        }
     }
 
     /// Posts `plan` as the issue's next plan revision, with what changed from the latest one and
@@ -1010,6 +1064,36 @@ impl StepTools {
         })
     }
 
+    /// When `issue`'s work was last reported: its latest plan revision, step report or review
+    /// summary, by when it was posted, if it has one.
+    fn last_report(&self, issue: &Issue) -> Result<Option<jiff::Timestamp>, StepError> {
+        Ok(comments_of(&self.multica.timeline(&issue.id)?)
+            .filter(|comment| reports_work(comment))
+            .map(|comment| comment.created_at)
+            .max())
+    }
+
+    /// The comments on `issue` posted `after` its latest report, or all of them when it has none,
+    /// that report nothing and that the session has not been shown, oldest first, marked as shown.
+    fn new_comments(
+        &self,
+        issue: &Issue,
+        after: Option<jiff::Timestamp>,
+    ) -> Result<Vec<Comment>, StepError> {
+        let timeline = self.multica.timeline(&issue.id)?;
+        let mut shown = self.shown.borrow_mut();
+        let new: Vec<Comment> = comments_of(&timeline)
+            .filter(|comment| {
+                after.is_none_or(|after| comment.created_at > after)
+                    && !reports_work(comment)
+                    && !shown.contains(&comment.id)
+            })
+            .cloned()
+            .collect();
+        shown.extend(new.iter().map(|comment| comment.id.clone()));
+        Ok(new)
+    }
+
     /// The commits since the linked issue's last step commit, or since the base commit, that carry
     /// no `Steprail-Issue` trailer, newest first. A commit with another issue's trailer is a step
     /// commit of that issue, as on a branch stacked on another, and is not counted.
@@ -1281,6 +1365,42 @@ fn describe(
         text,
         "\nComments of the {RECENT_THREADS} most recently active threads, as Multica lists them:"
     );
+    describe_comments(&mut text, comments);
+    text
+}
+
+/// The comments of `timeline` that were not deleted, in its order.
+fn comments_of(timeline: &[TimelineEntry]) -> impl Iterator<Item = &Comment> {
+    timeline.iter().filter_map(|entry| match entry {
+        TimelineEntry::Comment(comment) if !comment.deleted => Some(comment),
+        TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
+    })
+}
+
+/// Whether `comment` reports an issue's work: a plan revision, a step report or a review summary.
+fn reports_work(comment: &Comment) -> bool {
+    [plan_revision::KIND, step_report::KIND, pull_request::KIND]
+        .into_iter()
+        .any(|kind| marker::last(&comment.content, kind).is_some())
+}
+
+/// What a step boundary's tool adds to what it says for issue `key`'s new `comments`: nothing when
+/// there are none.
+fn describe_new_comments(key: &IssueKey, comments: &[Comment]) -> String {
+    if comments.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(
+        "\n\nNew comments on {key} since its latest plan revision, step report or review summary, \
+         oldest first. Tell the person what they say; a request that changes the work waits until \
+         the person decides on it.\n"
+    );
+    describe_comments(&mut text, comments);
+    text
+}
+
+/// Each of `comments` with who wrote it, when, and the comment it replies to.
+fn describe_comments<'a>(text: &mut String, comments: impl IntoIterator<Item = &'a Comment>) {
     for comment in comments {
         let author = match &comment.author {
             Actor::Member {
@@ -1304,7 +1424,6 @@ fn describe(
             let _ = writeln!(text, "  {line}");
         }
     }
-    text
 }
 
 #[cfg(test)]
@@ -1333,13 +1452,14 @@ case "$1 $2" in
     printf '%s\n' "$@" >> "$(dirname "$0")/update-args"
     [ "$5" = APP-7 ] || { echo "a blocker would make a cycle" >&2; exit 1; } ;;
   "issue comment")
-    [ "$3" = list ] && { printf '[]'; exit 0; }
+    [ "$3" = list ] && { cat "$(dirname "$0")/comments.json" 2>/dev/null || printf '[]'; exit 0; }
     [ "$4" = issue-9 ] || { cat > "$(dirname "$0")/comment-$4.md"; printf '%s' '{"id": "comment-2", "revision": 1}'; exit 0; }
     cat > "$(dirname "$0")/comment.md"
     printf '%s\n' "$@" > "$(dirname "$0")/comment-args"
     find . -type f | sort > "$(dirname "$0")/comment-files"
     printf '%s' '{"id": "comment-1", "revision": 1}' ;;
   "issue timeline") cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]' ;;
+  "agent tasks") cat "$(dirname "$0")/tasks.json" 2>/dev/null || printf '[]' ;;
   "issue list") cat "$(dirname "$0")/issues.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;
   "project resource") cat "$(dirname "$0")/resources.json" 2>/dev/null || printf '[]' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
@@ -1512,6 +1632,110 @@ esac
             fs::read_to_string(root.path().join("comment.md"))
                 .unwrap()
                 .contains("- 플랜: 리비전 1, 승인한 사람 LEE\n")
+        );
+    }
+
+    #[test]
+    fn a_local_session_is_shown_each_new_comment_once_at_a_step_boundary_and_a_run_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let comment = |id: &str, minute: u32, content: &str| {
+            let at = format!("2026-12-04T10:{minute:02}:00Z");
+            serde_json::json!({
+                "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee",
+                "actor_name": "LEE", "author_type": "member", "author_id": "lee",
+                "created_at": at, "updated_at": at, "content": content,
+            })
+        };
+        let report = |kind: &str| format!("Reported.\n\n{}", marker::block(kind, "version=0"));
+        let write = |file: &str, entries: &[serde_json::Value]| {
+            fs::write(
+                root.path().join(file),
+                serde_json::Value::from(entries.to_vec()).to_string(),
+            )
+            .unwrap();
+        };
+        let mut deleted = comment("comment-4", 3, "");
+        deleted["deleted_at"] = "2026-12-04T10:04:00Z".into();
+        let mut timeline = vec![
+            comment("comment-1", 0, "Said before the last report."),
+            comment("comment-2", 1, &report(step_report::KIND)),
+            comment("comment-3", 2, "Leave form.txt to APP-13."),
+            deleted,
+        ];
+        write("timeline.json", &timeline);
+        timeline.extend([
+            comment("comment-5", 4, &report(plan_revision::KIND)),
+            comment("comment-6", 5, "Keep the label too."),
+        ]);
+
+        let told = tools
+            .at_step_boundary(|_| {
+                write("timeline.json", &timeline);
+                Ok("Posted plan revision 2 on APP-12.".to_owned())
+            })
+            .unwrap();
+        let shown = |text: &str| told.find(text);
+        assert!(
+            told.starts_with("Posted plan revision 2 on APP-12.\n\nNew comments on APP-12")
+                && shown("Leave form.txt to APP-13.") < shown("Keep the label too.")
+                && shown("Leave form.txt to APP-13.").is_some()
+                && shown("Said before").is_none()
+                && shown("Reported.").is_none()
+                && shown("comment-4").is_none(),
+            "{told}"
+        );
+        assert_eq!(
+            tools.at_step_boundary(|_| Err(StepError::NothingChanged)),
+            Err(StepError::NothingChanged.to_string())
+        );
+
+        let answer = comment("comment-7", 6, "Answered on the thread.");
+        timeline.push(answer.clone());
+        write("timeline.json", &timeline);
+        write("comments.json", &[answer]);
+        assert!(
+            tools
+                .open_issue(None)
+                .unwrap()
+                .contains("Answered on the thread.")
+        );
+        assert_eq!(
+            tools.at_step_boundary(|_| Ok("Posted.".to_owned())),
+            Ok("Posted.".to_owned())
+        );
+
+        fs::write(root.path().join("timeline.json"), "not json").unwrap();
+        let unread = tools
+            .at_step_boundary(|_| Ok("Posted.".to_owned()))
+            .unwrap();
+        assert!(
+            unread.starts_with("Posted.\n\nThe comments posted on the issue since")
+                && unread.contains(" could not be read: "),
+            "{unread}"
+        );
+        git(&work, &["switch", "--quiet", "--create", "elsewhere"]);
+        assert_eq!(
+            tools.at_step_boundary(|_| Err(StepError::NotLinked)),
+            Err(StepError::NotLinked.to_string())
+        );
+
+        fs::write(
+            root.path().join("tasks.json"),
+            r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
+        )
+        .unwrap();
+        let run = StepTools::new(
+            Git::discover(&work).unwrap(),
+            Multica::new(root.path().join("multica")),
+            Some(RunContext {
+                run: RunId::from("run-1"),
+                agent: steprail_multica::AgentId::from("agent-1"),
+            }),
+        );
+        assert_eq!(
+            run.at_step_boundary(|_| Ok("Posted.".to_owned())),
+            Ok("Posted.".to_owned())
         );
     }
 

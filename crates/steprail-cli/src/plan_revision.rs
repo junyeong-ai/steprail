@@ -19,7 +19,7 @@ use crate::{marker, sha256};
 const VERSION: u32 = 0;
 /// The kind of the marker that follows a plan. Its block ends the plan, so a plan holding the
 /// block's opening line could end itself early.
-const KIND: &str = "plan-revision";
+pub(crate) const KIND: &str = "plan-revision";
 
 /// The digest of an issue's description when a plan revision was posted: the requirements the plan
 /// answers. An approval lapses when the description no longer matches it.
