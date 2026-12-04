@@ -434,9 +434,10 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 이슈를 말하지 않고 시작한 Codex 세션 | 실행 | 15번 마일스톤의 첫 줄을 단 단계 도구를, 신뢰한 저장소의 `.codex/config.toml`에 `env_vars`(그 환경에 없는 이름 하나 포함)와 함께 두었다. 브랜치 `steprail/APP-12`에서 README의 제목만 바꾸라고 한 번 시켰다. Codex는 파일을 고치기 전에 단계 도구 목록을 보고 `open_issue`와 `list_work_in_flight`를 불렀다. 단계 도구의 `PATH`에서 `multica`를 뺀 탓에 둘 다 실패하자, 에이전트가 `multica`를 `PATH`에 넣고 단계 도구를 직접 띄우는 스크립트를 돌렸다. 그 스크립트는 workspace-write 샌드박스 안에서 Multica 서버의 주소를 찾지 못했다. 그 뒤 파일을 고치고, 커밋은 보류했다고 답했다 |
 | Codex 로컬 세션의 단계 | 실행 | 팀이 운영하는 dev 배포에 시험 이슈를 만들고, 로컬 bare 저장소를 원격으로 둔 시험 checkout을 그 이슈 브랜치에 두었다. 안내서의 `.codex/config.toml`에 승인 모드와 `MULTICA_SERVER_URL`을 더해 신뢰한 뒤, README 끝에 한 줄을 더하고 한 단계로 마치라고 한 번 시켰다. Codex는 `open_issue`, `list_work_in_flight`, `post_plan`, 파일 고치기, `finish_step` 순으로 갔다. 이슈에는 플랜 리비전과 단계 보고가 member로 남았고, 커밋에는 `Steprail-Issue-Key`와 `Steprail-Plan-Revision-Number`까지 트레일러가 붙었으며, 이슈 브랜치가 원격에 push되었다 |
 | 저장소가 요구하는 트레일러 | 실행 | 모든 커밋에 `Signed-off-by` 트레일러를 단다고 `AGENTS.md`에 적고 `CLAUDE.md`가 그것을 가져오는 시험 저장소를 dev 배포의 시험 이슈 브랜치에 두었다. Claude Code(`claude -p`)에 README 끝에 한 줄을 더하고 한 단계로 마치라고 한 번 시켰다. 에이전트는 `AGENTS.md`를 읽고 `finish_step`의 `trailers`로 `Signed-off-by`와 `Co-Authored-By`를 넘겼고, 요약에는 트레일러 줄을 쓰지 않았다. 단계 커밋의 마지막 문단에 Steprail의 트레일러 뒤로 그 둘이 붙었다 |
+| 단계 경계의 새 댓글 | 실행 | dev 배포의 시험 이슈 브랜치에 둔 시험 checkout에서, Claude Code(`claude -p`, sonnet)에 플랜을 올리고 60초를 기다린 뒤 README 끝에 한 줄을 더해 한 단계로 마치라고 한 번 시켰다. 플랜 리비전이 올라오자, 같은 member 로그인으로 README 대신 다른 파일에 적어 달라는 댓글을 달았다. `finish_step`은 커밋, push, 단계 보고 뒤에 그 댓글을 새 댓글로 돌려주었다. 에이전트는 댓글을 인용해 사람에게 알리고, 플랜을 고쳐 되돌리는 순서를 제안한 뒤 지시를 기다렸다 | Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. forge의
 
 확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. forge의
-커밋 화면이 트레일러를 보이는 모습.
+커밋 화면이 트레일러를 보이는 모습. 다른 member가 단 댓글과 Codex 세션이 새 댓글을 받는 모습.
 
 ## 15. 도는 실행의 조종
 
