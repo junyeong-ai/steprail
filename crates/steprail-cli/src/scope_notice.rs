@@ -267,6 +267,12 @@ fn settle(
             let posted = comment
                 .posted()
                 .ok_or_else(|| NoticeError::NoRevision(comment.id.clone()))?;
+            multica.comment_once(
+                &other.id,
+                Some(&comment.id),
+                &withdrawal(issue),
+                &withdrawal_key(&comment.id),
+            )?;
             multica.update_comment(&posted, &withdrawn(issue))?;
             Ok((None, Act::Withdrew))
         }
@@ -335,6 +341,12 @@ fn reply_key(notice: &CommentId, scopes: &BTreeSet<Scope>) -> String {
     sha256::hex(text.as_bytes())
 }
 
+/// The idempotency key of the reply that withdraws `notice`, so a publish that posted it and could
+/// not edit the notice does not post it again.
+fn withdrawal_key(notice: &CommentId) -> String {
+    sha256::hex(format!("{KIND} withdrawal {notice}").as_bytes())
+}
+
 /// The notice telling another issue the scopes it shares with `issue`.
 fn told_of(issue: &Issue, shared: &[SharedScope]) -> String {
     let this = &issue.key;
@@ -371,10 +383,12 @@ fn grown(issue: &Issue, new: &[SharedScope]) -> String {
     )
 }
 
-/// What a withdrawn notice from `issue` says.
-fn withdrawn(issue: &Issue) -> String {
+/// What withdrawing the notice from `issue` says: the reply in the notice's thread, which reaches
+/// the sessions that already read the notice since an edit is not a new comment, and the notice's
+/// own text, without its marker.
+fn withdrawal(issue: &Issue) -> String {
     format!(
-        "{}지금 두 이슈의 게시가 함께 내는 범위가 없습니다.\n\n{}",
+        "{}지금 두 이슈의 게시가 함께 내는 범위가 없습니다.\n",
         issue_comment::opening(
             &issue_comment::note(&format!(
                 "{}의 작업과 같은 범위를 낸다는 알림을 거둡니다.",
@@ -382,6 +396,14 @@ fn withdrawn(issue: &Issue) -> String {
             )),
             &[]
         ),
+    )
+}
+
+/// What a withdrawn notice from `issue` says.
+fn withdrawn(issue: &Issue) -> String {
+    format!(
+        "{}\n{}",
+        withdrawal(issue),
         marker::block(
             KIND,
             &format!("version={VERSION} issue={} state=withdrawn", issue.id)
@@ -529,6 +551,29 @@ esac
         .unwrap();
     }
 
+    /// Asserts that the last two calls withdrew the notice `c-1` by a reply in its thread, which
+    /// carries no marker, and then an edit of the notice.
+    fn assert_withdrawn_by_a_reply_then_an_edit(root: &Path) {
+        let withdrawing: Vec<String> = calls(root)
+            .lines()
+            .rev()
+            .take(2)
+            .map(str::to_owned)
+            .collect();
+        assert!(
+            withdrawing[0].contains("comment update c-1 --expected-revision 1 ")
+                && withdrawing[1].contains("--parent c-1")
+                && withdrawing[1].contains("--idempotency-key "),
+            "the notice was not withdrawn by a reply in its thread and then an edit: {withdrawing:?}"
+        );
+        let reply = fs::read_to_string(root.join("posted-3")).unwrap();
+        assert!(
+            reply.starts_with("/note APP-1의 작업과 같은 범위를 낸다는 알림을 거둡니다.\n")
+                && !reply.contains("```steprail"),
+            "{reply}"
+        );
+    }
+
     #[test]
     fn a_pair_is_told_once_replied_to_as_it_shares_more_and_withdrawn_when_it_shares_none() {
         let root = tempfile::tempdir().unwrap();
@@ -604,7 +649,7 @@ esac
             at(11),
         );
         assert_eq!(notices.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
-        assert!(calls(root).contains("comment update c-1 --expected-revision 1 "));
+        assert_withdrawn_by_a_reply_then_an_edit(root);
         let withdrawn = fs::read_to_string(root.join("updated-c-1")).unwrap();
         assert!(
             withdrawn.starts_with("/note APP-1의 작업과 같은 범위를 낸다는 알림을 거둡니다.\n")
@@ -622,7 +667,7 @@ esac
             at(12),
         );
         assert_eq!(notices.done, [(IssueKey::from("APP-3"), Act::Told)]);
-        assert_eq!(ours.told["issue-3"].comment, "c-3");
+        assert_eq!(ours.told["issue-3"].comment, "c-4");
     }
 
     #[test]
