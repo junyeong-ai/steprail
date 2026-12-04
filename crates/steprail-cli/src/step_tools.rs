@@ -1921,7 +1921,7 @@ case "$1 $2" in
       *--metadata*)
         [ -f "$(dirname "$0")/recorded.json" ] && { cat "$(dirname "$0")/recorded.json"; exit 0; }
         case "$*" in
-          *'steprail.branch="steprail/APP-12"'*) printf '{"issues": [%s], "has_more": false}' "$APP_12" ;;
+          *'steprail.branch=""steprail/APP-12""'*) printf '{"issues": [%s], "has_more": false}' "$APP_12" ;;
           *) printf '{"issues": [], "has_more": false}' ;;
         esac ;;
       *) cat "$(dirname "$0")/issues.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;

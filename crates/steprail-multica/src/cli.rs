@@ -491,6 +491,15 @@ const LISTED_RUNS: &str = "200";
 
 /// How many issues one page of `multica issue list` holds, the most the CLI allows.
 const LISTED_ISSUES: &str = "100";
+/// The `--metadata` argument that lists the issues whose metadata `key` holds the string `value`.
+/// The CLI reads the value as JSON, so a string written as one stays a string even when it reads
+/// as a number or `true`. The flag is a list, which the CLI reads as CSV, so the pair is one quoted
+/// CSV field: the JSON string's quotes, and a comma in the value, stay in it.
+fn metadata_filter(key: &str, value: &str) -> String {
+    let pair = format!("{key}={}", serde_json::Value::String(value.to_owned()));
+    format!("\"{}\"", pair.replace('"', "\"\""))
+}
+
 /// How long one `multica` call may run. The CLI stops each HTTP request after 30 seconds unless
 /// `MULTICA_HTTP_TIMEOUT` says otherwise, and a call makes a few, so one that runs longer is taken
 /// to hang and is stopped rather than holding the step tools.
@@ -621,10 +630,7 @@ impl Multica {
         value: &str,
         statuses: &[StatusKey],
     ) -> Result<Vec<Issue>, MulticaError> {
-        // The CLI reads the value as JSON, so a string written as one stays a string even when it
-        // reads as a number or `true`.
-        let value = serde_json::Value::String(value.to_owned());
-        let filter = format!("{key}={value}");
+        let filter = metadata_filter(key, value);
         self.list_issues(&["--metadata", filter.as_str()], statuses)
     }
 
@@ -2102,6 +2108,18 @@ mod tests {
             [status("backlog"), status("done"), status("shelved")]
         );
         assert_eq!(catalog.unfinished(), [status("backlog")]);
+    }
+
+    #[test]
+    fn a_metadata_filter_is_one_csv_field_holding_a_json_string() {
+        assert_eq!(
+            metadata_filter("steprail.branch", "plan/a,b"),
+            r#""steprail.branch=""plan/a,b""""#
+        );
+        assert_eq!(
+            metadata_filter("steprail.branch", "12"),
+            r#""steprail.branch=""12""""#
+        );
     }
 
     #[test]
