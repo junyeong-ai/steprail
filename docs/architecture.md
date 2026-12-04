@@ -28,6 +28,7 @@ xtask/            repository checks (cargo xtask)
 docs/             architecture, glossary, decision records, design records, premise checks and guides
 .claude/rules/    conventions, each loaded when a file it names is read
 .githooks/        git hooks (mise run setup points git at them)
+.github/workflows/ CI: the checks of every push and pull request, and the release a version tag builds
 ```
 
 ## Where a new part goes

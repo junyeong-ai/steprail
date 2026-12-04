@@ -60,10 +60,16 @@ Find the one place a fact lives before writing it again; point to it instead.
 
 ```bash
 mise run setup        # once per clone: point git at .githooks
-mise run check:fast   # what a commit runs: rustfmt, clippy -D warnings, typos, cargo xtask check
+mise run check:fast   # what a commit runs: rustfmt, clippy -D warnings, typos, cargo xtask check, workflow lints
 mise run check        # check:fast, every test (nextest) and cargo deny: before a push
 mise run contracts    # rewrite contracts/ after changing a type a contract is rendered from
 ```
 
 The commit hook refuses a commit on `main`, scans staged changes with `gitleaks`, and runs `check:fast`;
-the message hook holds the message to `.claude/rules/commits.md`.
+the message hook holds the message to `.claude/rules/commits.md`. CI runs `mise run check` on Linux and
+macOS for every push to `main` and every pull request.
+
+A release is a version tag. Raise `version` in `[workspace.package]`, push that commit to `main`, and once
+its check passes, push an annotated tag `v<version>` whose subject is the release's title and whose body
+is its notes, in Korean. `release.yml` refuses a tag that names another version or a commit whose check
+has not passed, and publishes the binaries for macOS and Linux with their checksums and provenance.
