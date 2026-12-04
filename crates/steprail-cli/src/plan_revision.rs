@@ -188,10 +188,17 @@ pub(crate) fn dropped_relations<'a>(
 }
 
 impl PlanRevision {
-    /// Whether posting `plan` with `related` would only repeat this revision. The notes are not
-    /// compared, since the marker does not keep them.
-    pub(crate) fn repeated_by(&self, plan: &str, related: &[Related]) -> bool {
-        self.plan == plan
+    /// Whether posting `plan` with `related` for `requirements` would only repeat this revision. A
+    /// revision for a description that changed since this one is not a repeat, since an approval
+    /// of this one has lapsed. The notes are not compared, since the marker does not keep them.
+    pub(crate) fn repeated_by(
+        &self,
+        requirements: &Requirements,
+        plan: &str,
+        related: &[Related],
+    ) -> bool {
+        self.requirements == *requirements
+            && self.plan == plan
             && new_relations(related, Some(self)).next().is_none()
             && dropped_relations(related, self).next().is_none()
     }
@@ -316,7 +323,7 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         }
     }
     if let Some(previous) = previous {
-        write_changes(&mut text, plan, related, previous);
+        write_changes(&mut text, requirements, plan, related, previous);
     }
     text
 }
@@ -337,7 +344,13 @@ fn approver_named(name: &str) -> Option<Approver> {
 }
 
 /// What changed from `previous`: the plan's lines as a diff, and the relations added and dropped.
-fn write_changes(text: &mut String, plan: &str, related: &[Related], previous: &PlanRevision) {
+fn write_changes(
+    text: &mut String,
+    requirements: &Requirements,
+    plan: &str,
+    related: &[Related],
+    previous: &PlanRevision,
+) {
     let _ = writeln!(text, "\n#### 리비전 {}에서 바뀐 것", previous.number);
     if previous.plan != plan {
         let diff =
@@ -354,8 +367,15 @@ fn write_changes(text: &mut String, plan: &str, related: &[Related], previous: &
     let dropped: Vec<String> = dropped_relations(related, previous)
         .map(|named| format!("{} {}", named.relation.label(), named.key))
         .collect();
-    if !added.is_empty() || !dropped.is_empty() {
+    let described = previous.requirements != *requirements;
+    if described || !added.is_empty() || !dropped.is_empty() {
         text.push('\n');
+    }
+    if described {
+        let _ = writeln!(
+            text,
+            "- 이슈 설명이 바뀌었습니다. 이 리비전은 지금의 설명에 답합니다."
+        );
     }
     if !added.is_empty() {
         let _ = writeln!(text, "- 관련 작업에 더한 것: {}", added.join(", "));

@@ -185,7 +185,7 @@ pub(crate) enum StepError {
     )]
     BranchNotMade { key: IssueKey, source: GitError },
     #[error(
-        "the plan and the issues it relates to are those of plan revision {number}; post a plan revision when the plan or a relation changes"
+        "the plan, the issues it relates to and the description it answers are those of plan revision {number}; post a plan revision when one of them changes"
     )]
     PlanUnchanged { number: u32 },
     #[error("{key} cannot commit a step yet: {reason}.{}", if *in_run { RUN_WAITS } else { "" })]
@@ -511,7 +511,10 @@ impl StepTools {
             .and_then(|contract| contract.approval.plan);
         let revisions = plan_revision::revisions(&self.multica.timeline(&linked.issue.id)?)?;
         let previous = revisions.last();
-        if let Some(previous) = previous.filter(|previous| previous.repeated_by(plan, &related)) {
+        let requirements = Requirements::of(&linked.issue.description);
+        if let Some(previous) =
+            previous.filter(|previous| previous.repeated_by(&requirements, plan, &related))
+        {
             return Err(StepError::PlanUnchanged {
                 number: previous.number,
             });
@@ -532,7 +535,7 @@ impl StepTools {
             &Draft {
                 key: &linked.issue.key,
                 number,
-                requirements: &Requirements::of(&linked.issue.description),
+                requirements: &requirements,
                 plan,
                 related: &related,
                 approval,
@@ -1563,6 +1566,41 @@ esac
             tools.post_plan(" 1. Add the form. \n", &[]),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
+    }
+
+    #[test]
+    fn the_same_plan_for_a_changed_description_is_a_new_revision_that_says_so() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(
+            root.path(),
+            "version = 0\n[approval]\nplan = \"another_member\"\n",
+        );
+        tools.post_plan("1. Add the form.", &[]).unwrap();
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        let timeline = serde_json::json!([{
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1",
+            "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
+            "content": posted,
+        }]);
+        fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
+        fs::write(
+            root.path().join("get-APP-12.json"),
+            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": "Show why the sign-in failed.", "status": "todo", "project_id": "project-3"}"#,
+        )
+        .unwrap();
+
+        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
+        assert!(
+            told.starts_with("Posted plan revision 2 on APP-12."),
+            "{told}"
+        );
+        let reposted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            reposted.ends_with(
+                "\n#### 리비전 1에서 바뀐 것\n\n- 이슈 설명이 바뀌었습니다. 이 리비전은 지금의 설명에 답합니다.\n"
+            ),
+            "{reposted}"
+        );
     }
 
     #[test]
