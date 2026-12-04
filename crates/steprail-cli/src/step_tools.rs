@@ -842,7 +842,7 @@ impl StepTools {
             let tell_other = |headline: &str| {
                 let content = format!(
                     "{}[{this}](mention://issue/{})의 플랜 리비전 {number}에 적힌 까닭입니다.\n\n> {}\n\n{}",
-                    issue_comment::opening(headline, &[]),
+                    issue_comment::opening(&issue_comment::note(headline), &[]),
                     issue.id,
                     related.note,
                     plan_revision::relation_marker(&issue.id, number, related.relation)
@@ -2881,7 +2881,7 @@ esac
         );
         assert_eq!(
             fs::read_to_string(root.path().join("comment-issue-8.md")).unwrap(),
-            "APP-12의 플랜이 이 이슈와 같은 일일 수 있다고 적었습니다.\n\n[APP-12](mention://issue/issue-9)의 플랜 리비전 1에 적힌 까닭입니다.\n\n> Both add the sign-in form.\n\n```steprail\nrelation version=0 issue=issue-9 revision=1 relation=duplicates\n```\n"
+            "/note APP-12의 플랜이 이 이슈와 같은 일일 수 있다고 적었습니다.\n\n[APP-12](mention://issue/issue-9)의 플랜 리비전 1에 적힌 까닭입니다.\n\n> Both add the sign-in form.\n\n```steprail\nrelation version=0 issue=issue-9 revision=1 relation=duplicates\n```\n"
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
@@ -2917,7 +2917,7 @@ esac
         );
         assert_eq!(
             fs::read_to_string(root.path().join("comment-issue-8.md")).unwrap(),
-            "APP-12의 플랜이 이 이슈와 충돌할 수 있다고 적었습니다.\n\n[APP-12](mention://issue/issue-9)의 플랜 리비전 1에 적힌 까닭입니다.\n\n> Both change the sign-in page.\n\n```steprail\nrelation version=0 issue=issue-9 revision=1 relation=conflicts_with\n```\n"
+            "/note APP-12의 플랜이 이 이슈와 충돌할 수 있다고 적었습니다.\n\n[APP-12](mention://issue/issue-9)의 플랜 리비전 1에 적힌 까닭입니다.\n\n> Both change the sign-in page.\n\n```steprail\nrelation version=0 issue=issue-9 revision=1 relation=conflicts_with\n```\n"
         );
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(

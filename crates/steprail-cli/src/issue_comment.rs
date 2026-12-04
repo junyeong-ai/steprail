@@ -34,6 +34,14 @@ pub(crate) fn opening(headline: &str, asks: &[Ask<'_>]) -> String {
     text
 }
 
+/// The headline of a comment Steprail puts on another issue only to tell it something. Multica
+/// starts no agent for a comment whose first word is `/note`, nor when such a comment is edited,
+/// whoever the issue is assigned to; it still notifies the issue's subscribers. Without it, a
+/// member's comment that mentions no one starts the agent or squad the issue is assigned to.
+pub(crate) fn note(headline: &str) -> String {
+    format!("/note {headline}")
+}
+
 /// `content` folded under `summary`, ending with a newline. `summary` stands in raw HTML, where
 /// Multica's web renders no Markdown and turns an issue key into link syntax it then shows as
 /// text, so it holds plain words and no issue key.
