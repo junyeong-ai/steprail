@@ -1,14 +1,20 @@
 use std::fmt;
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::time::Duration;
 
 use crate::output;
+use crate::timeout::{self, Finished};
 
 /// The remote Steprail reads the default branch from and pushes to.
 const REMOTE: &str = "origin";
 /// Where `git clone` and `git remote set-head` record the remote's default branch.
 const REMOTE_HEAD: &str = "refs/remotes/origin/HEAD";
+/// How long one `git` call may run, a commit's hooks and a push over a slow network included.
+/// One that runs longer is taken to hang and is stopped with everything it started.
+const LIMIT: Duration = Duration::from_mins(30);
 
 /// A commit's full hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +86,8 @@ pub(crate) enum GitError {
     },
     #[error("`git {command}` {reason}")]
     Output { command: String, reason: String },
+    #[error("`git {command}` ran past {} minutes and was stopped", .limit.as_secs() / 60)]
+    TimedOut { command: String, limit: Duration },
 }
 
 /// The repository a session works in, at the root of its checkout.
@@ -496,28 +504,59 @@ fn remote_ref(branch: &str) -> String {
     format!("refs/remotes/{REMOTE}/{branch}")
 }
 
-/// Runs `git` in `dir`. Its stdin is `input` or nothing, and its output is captured: the step tools
-/// speak MCP on their own stdin and stdout. It never prompts for credentials, which would wait on a
-/// terminal nobody watches.
+/// Runs `git` in `dir` within [`LIMIT`], as [`call_within`] does.
 fn call(dir: &Path, args: &[&str], input: Option<&str>) -> Result<Output, GitError> {
+    call_within(dir, args, input, LIMIT)
+}
+
+/// Runs `git` in `dir`, stopping it and everything it started once it runs past `limit`. Its
+/// stdin is `input` or nothing, and its output is captured: the step tools speak MCP on their own
+/// stdin and stdout. Both go through files, so a large output never stalls it. It never prompts
+/// for credentials, which would wait on a terminal nobody watches.
+fn call_within(
+    dir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+    limit: Duration,
+) -> Result<Output, GitError> {
+    let stdin = match input {
+        Some(input) => {
+            let mut file = tempfile::tempfile().map_err(GitError::Spawn)?;
+            file.write_all(input.as_bytes()).map_err(GitError::Spawn)?;
+            file.rewind().map_err(GitError::Spawn)?;
+            Stdio::from(file)
+        }
+        None => Stdio::null(),
+    };
+    let stdout = tempfile::tempfile().map_err(GitError::Spawn)?;
+    let stderr = tempfile::tempfile().map_err(GitError::Spawn)?;
     let mut command = Command::new("git");
     command
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(GitError::Spawn)?;
-    if let Some(input) = input {
-        let mut stdin = child.stdin.take().expect("stdin was piped above");
-        stdin.write_all(input.as_bytes()).map_err(GitError::Spawn)?;
+        .stdin(stdin)
+        .stdout(stdout.try_clone().map_err(GitError::Spawn)?)
+        .stderr(stderr.try_clone().map_err(GitError::Spawn)?);
+    match timeout::run_within(&mut command, limit).map_err(GitError::Spawn)? {
+        Finished::TimedOut => Err(GitError::TimedOut {
+            command: args.join(" "),
+            limit,
+        }),
+        Finished::Exited(status) => Ok(Output {
+            status,
+            stdout: read_back(stdout).map_err(GitError::Spawn)?,
+            stderr: read_back(stderr).map_err(GitError::Spawn)?,
+        }),
     }
-    child.wait_with_output().map_err(GitError::Spawn)
+}
+
+/// What a command wrote into `file`.
+fn read_back(mut file: File) -> std::io::Result<Vec<u8>> {
+    let mut written = Vec::new();
+    file.rewind()?;
+    file.read_to_end(&mut written)?;
+    Ok(written)
 }
 
 fn utf8(path: &Path) -> Result<&str, GitError> {
@@ -729,6 +768,23 @@ mod tests {
         };
         assert_eq!(staged(&["diff", "--cached", "--name-only"]), "a.txt\n");
         assert_eq!(staged(&["show", ":a.txt"]), "two\n");
+    }
+
+    #[test]
+    fn a_git_call_past_its_limit_is_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "--quiet"]);
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            call_within(
+                root.path(),
+                &["-c", "alias.wait=!sleep 30", "wait"],
+                None,
+                Duration::from_millis(500),
+            ),
+            Err(GitError::TimedOut { .. })
+        ));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

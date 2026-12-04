@@ -410,6 +410,7 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 워크스페이스의 진행 중인 작업 | 실행 | 터미널 출력과 MCP의 `list_work_in_flight`(`scope: workspace`)가 프로젝트 없는 이슈를 "프로젝트 없음"으로 묶어 보였다. `scope: project`에 `projects`를 준 호출과, 이슈에 잇지 않은 세션의 기본 호출은 거절했다 |
 | 댓글 고치기 | 코드 | `issue comment update`는 작성자(같은 에이전트의 다음 실행 포함)나 owner와 admin만 한다. 알림을 만들지 않는다. 그 댓글이 시작한 실행은 취소되고, 고친 글이 멘션한 에이전트는 다시 불린다 |
 | 프로젝트 설명 | 코드 | 그 프로젝트의 모든 에이전트 실행 브리프에 들어간다 |
+| CLI 요청의 시한 | 코드 | `multica` CLI는 HTTP 요청마다 30초가 지나면 끊고 실패한다. `MULTICA_HTTP_TIMEOUT`이 그 값을 바꾼다(`internal/cli/client.go`). 한 명령이 여러 요청을 보내면 요청마다 따로 잰다 |
 | 이슈 메타데이터 | 코드 | 키는 50개, 값은 문자열, 수, 참거짓이고 합쳐 8KB까지다. member와 실행 토큰 모두 쓸 수 있다. 타임라인에도 알림에도 남지 않고, 사이드바에 평문으로 보인다 |
 | Autopilot | 코드, 문서 | 일정, 웹훅, 수동으로 시작한다. `create_issue`는 이슈를 만들어 에이전트에게 맡기고, `run_only`는 이슈 없이 실행을 건다. 커스텀 런타임 프로필의 명령은 그 프로토콜 계열의 에이전트 CLI처럼 말해야 한다 |
 | 댓글 렌더링 | 코드 | 웹과 데스크톱은 GFM 표, 작업 목록, Mermaid, `html title="…"` 블록(`sandbox="allow-scripts"` iframe), `$$` 수식, `<details>`를 그린다. 모바일은 Mermaid, HTML 블록, 수식을 코드로 보인다. `<details>`와 `<summary>`는 태그만 지우고 안의 글을 그대로 보인다(`apps/mobile/lib/markdown/preprocess.ts`의 `stripHtml`) |
