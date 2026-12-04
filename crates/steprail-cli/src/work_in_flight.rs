@@ -1,6 +1,6 @@
-//! The work in flight: the unfinished issues of an issue's project, each with what its branch
-//! changed and, when asked, its latest plan revision, and the unfinished issues outside the project
-//! that a blocker ties to it. Gathered only when a step tool needs it, since it reads Multica and
+//! The work in flight: the unfinished issues of an issue's project and those of any project that
+//! record its checkout's repository, each with what its branch changed and, when asked, its latest
+//! plan revision, and the other unfinished issues that a blocker ties to it. Gathered only when a step tool needs it, since it reads Multica and
 //! the remote once per call. Who works on what is Multica's assignment; nothing here is kept
 //! between calls.
 
@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use steprail_multica::{
-    Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError,
+    Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, ProjectId,
     RepositoryIdentity,
 };
 
@@ -34,12 +34,14 @@ pub(crate) struct WorkInFlight {
     /// The issues shown: every one overlapping this one first, then by priority, then by latest
     /// activity.
     pub(crate) shown: Vec<InFlight>,
-    /// How many more unfinished issues the project has.
+    /// How many more unfinished issues were gathered.
     pub(crate) more: usize,
-    /// The project's unfinished issues, shown or not, whose changes nobody can tell.
+    /// The gathered issues, shown or not, whose changes nobody can tell.
     pub(crate) unknown: Unknown,
-    /// The keys of the project's unfinished issues, this one's included, to name a parent by.
+    /// The keys of the gathered issues, this one's included, to name a parent by.
     keys: BTreeMap<IssueId, IssueKey>,
+    /// The project of the issue they were gathered beside, if it is in one.
+    project: Option<ProjectId>,
 }
 
 impl Paths {
@@ -189,21 +191,38 @@ pub(crate) enum Plans {
     Skipped,
 }
 
-/// The unfinished issues of `issue`'s project other than it, with what their branches changed
-/// since they left the base branch beside what this checkout changed since `base`, or `None` for
-/// an issue in no project.
+/// The unfinished issues of `issue`'s project, it included, and of any project that record
+/// `repository`, each once.
+fn beside(
+    multica: &Multica,
+    issue: &Issue,
+    repository: &RepositoryIdentity,
+) -> Result<Vec<Issue>, MulticaError> {
+    let unfinished = multica.status_catalog()?.unfinished();
+    let mut listed = match &issue.project {
+        Some(project) => multica.issues(IssueScope::Project(project), &unfinished)?,
+        None => Vec::new(),
+    };
+    for recording in issue_branch::recording(multica, repository, &unfinished)? {
+        if !listed.iter().any(|listed| listed.id == recording.id) {
+            listed.push(recording);
+        }
+    }
+    Ok(listed)
+}
+
+/// The unfinished issues other than `issue` of its project and of any project that record the
+/// checkout's repository, with what their branches changed since they left the base branch beside
+/// what this checkout changed since `base`.
 pub(crate) fn gather(
     multica: &Multica,
     git: &Git,
     issue: &Issue,
     base: &Base,
     plans: Plans,
-) -> Result<Option<WorkInFlight>, GatherError> {
-    let Some(project) = &issue.project else {
-        return Ok(None);
-    };
-    let unfinished = multica.status_catalog()?.unfinished();
-    let listed = multica.issues(IssueScope::Project(project), &unfinished)?;
+) -> Result<WorkInFlight, GatherError> {
+    let repository = git.repository()?;
+    let listed = beside(multica, issue, &repository)?;
     let keys = listed
         .iter()
         .map(|listed| (listed.id.clone(), listed.key.clone()))
@@ -214,7 +233,6 @@ pub(crate) fn gather(
         .collect();
     let base_branch = base.branch.name();
     let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
-    let repository = git.repository()?;
     let elsewhere: Vec<Option<RepositoryIdentity>> = others
         .iter()
         .map(|other| match issue_branch::recorded_repository(other) {
@@ -291,20 +309,20 @@ pub(crate) fn gather(
             in_flight.plan = latest_plan(multica, &in_flight.issue);
         }
     }
-    Ok(Some(WorkInFlight {
+    Ok(WorkInFlight {
         shown: gathered,
         more,
         unknown,
         keys,
-    }))
+        project: issue.project.clone(),
+    })
 }
 
 /// The unfinished issues outside `issue`'s project that it waits on or that wait on it, or every
-/// such issue when it is in no project. An issue `project` already lists is in the project and is
-/// not read again.
-pub(crate) fn tied(multica: &Multica, issue: &Issue, project: Option<&WorkInFlight>) -> Tied {
+/// such issue when it is in no project. An issue `gathered` already lists is not read again.
+pub(crate) fn tied(multica: &Multica, issue: &Issue, gathered: &WorkInFlight) -> Tied {
     let read = |id: &IssueId, key: &IssueKey, title: &str| {
-        if project.is_some_and(|project| project.keys.contains_key(id)) {
+        if gathered.keys.contains_key(id) {
             return None;
         }
         match multica.issue(id.as_ref()) {
@@ -358,10 +376,10 @@ impl WorkInFlight {
     /// The work in flight as the agent reads it before writing a plan.
     pub(crate) fn describe(&self) -> String {
         if self.shown.is_empty() {
-            return "No other issue of this issue's project is unfinished.\n".to_owned();
+            return "No other issue of this issue's project, or recording this checkout's repository, is unfinished.\n".to_owned();
         }
         let mut text = format!(
-            "{} other unfinished issues in this issue's project{}, those overlapping this checkout's changes first, then by priority, then by latest activity:\n",
+            "{} other unfinished issues of this issue's project or recording this checkout's repository{}, those overlapping this checkout's changes first, then by priority, then by latest activity:\n",
             self.shown.len() + self.more,
             if self.more > 0 {
                 format!("; the first {} are shown", self.shown.len())
@@ -370,16 +388,24 @@ impl WorkInFlight {
             }
         );
         for in_flight in &self.shown {
-            in_flight.describe(&self.keys, &mut text);
+            in_flight.describe(&self.keys, self.project.as_ref(), &mut text);
         }
         text
     }
 }
 
 impl InFlight {
-    fn describe(&self, keys: &BTreeMap<IssueId, IssueKey>, text: &mut String) {
+    fn describe(
+        &self,
+        keys: &BTreeMap<IssueId, IssueKey>,
+        project: Option<&ProjectId>,
+        text: &mut String,
+    ) {
         let issue = &self.issue;
         describe_issue(issue, text);
+        if issue.project.as_ref() != project {
+            text.push_str(" It is in another project and records this checkout's repository.");
+        }
         if let Some(parent) = &issue.parent {
             let _ = match keys.get(parent) {
                 Some(key) => write!(text, " A sub-issue of {key}"),

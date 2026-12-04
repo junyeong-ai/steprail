@@ -593,22 +593,16 @@ impl StepTools {
         }
     }
 
-    /// The other unfinished issues of the linked issue's project, with their plans and what their
-    /// branches changed, then the unfinished issues outside the project that a blocker ties to it,
-    /// with their plans.
+    /// The other unfinished issues of the linked issue's project and of any project recording the
+    /// checkout's repository, with their plans and what their branches changed, then the other
+    /// unfinished issues that a blocker ties to it, with their plans.
     fn project_work(&self) -> Result<String, StepError> {
         let linked = self.linked()?;
         let base = self.base(&linked.issue)?;
         let gathered =
             work_in_flight::gather(&self.multica, &self.git, &linked.issue, &base, Plans::Read)?;
-        let tied = work_in_flight::tied(&self.multica, &linked.issue, gathered.as_ref());
-        let mut text = gathered.as_ref().map_or_else(
-            || {
-                "The issue is in no project, so no other issue of its project is in flight.\n"
-                    .to_owned()
-            },
-            WorkInFlight::describe,
-        );
+        let tied = work_in_flight::tied(&self.multica, &linked.issue, &gathered);
+        let mut text = gathered.describe();
         text.push('\n');
         text.push_str(&tied.describe());
         Ok(text)
@@ -1016,7 +1010,7 @@ impl StepTools {
                 Ok((_, comparison)) => Pictures::Compared(comparison),
                 Err(unpictured) => Pictures::Unpictured(unpictured.in_korean()),
             }),
-            overlaps: overlaps_of(&in_flight),
+            overlaps: Some(overlaps_of(&in_flight)),
             agent_cli,
             sources: drift,
         };
@@ -1069,9 +1063,7 @@ impl StepTools {
         let mut told = String::new();
         let pushed = !unpushed || self.push_lacking(branch, &mut told)?;
         let mut left = !pushed;
-        let in_flight = if unreported.is_empty() {
-            Ok(None)
-        } else {
+        let in_flight = (!unreported.is_empty()).then(|| {
             work_in_flight::gather(
                 &self.multica,
                 &self.git,
@@ -1079,7 +1071,7 @@ impl StepTools {
                 base,
                 Plans::Skipped,
             )
-        };
+        });
         let pictures_declared = base
             .contract
             .as_ref()
@@ -1109,7 +1101,7 @@ impl StepTools {
                 },
                 outside_commits: &outside,
                 pictures: pictures_declared.then(|| Pictures::Unpictured(LATE_PICTURES.to_owned())),
-                overlaps: overlaps_of(&in_flight),
+                overlaps: in_flight.as_ref().map(overlaps_of),
                 agent_cli,
                 sources: None,
             };
@@ -1134,7 +1126,7 @@ impl StepTools {
                 }
             };
         }
-        if let Err(error) = &in_flight {
+        if let Some(Err(error)) = &in_flight {
             let _ = write!(
                 told,
                 "\nThe work in flight could not be gathered, so the step reports say their overlaps are unknown: {error}"
@@ -1620,10 +1612,9 @@ fn outside_commits(commits: &[LoggedCommit], issue: &str) -> Vec<LoggedCommit> {
 }
 
 /// What a step report says of the overlaps, from the work in flight `in_flight` gathered.
-fn overlaps_of(in_flight: &Result<Option<WorkInFlight>, GatherError>) -> Option<Overlaps<'_>> {
+fn overlaps_of(in_flight: &Result<WorkInFlight, GatherError>) -> Overlaps<'_> {
     match in_flight {
-        Ok(None) => None,
-        Ok(Some(gathered)) => Some(Overlaps::Gathered {
+        Ok(gathered) => Overlaps::Gathered {
             overlapping: gathered
                 .shown
                 .iter()
@@ -1631,8 +1622,8 @@ fn overlaps_of(in_flight: &Result<Option<WorkInFlight>, GatherError>) -> Option<
                 .map(|in_flight| (&in_flight.issue.key, &in_flight.overlaps[..]))
                 .collect(),
             unknown: &gathered.unknown,
-        }),
-        Err(_) => Some(Overlaps::Unknown),
+        },
+        Err(_) => Overlaps::Unknown,
     }
 }
 
@@ -2049,8 +2040,9 @@ mod tests {
     /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
     /// one, reading `issue-9` as APP-12, else with APP-7 or APP-8 when asked for one, refuses
     /// `issue-41`, and answers anything else with APP-12, which records the branch
-    /// `steprail/APP-12`. A listing filtered by metadata is `recorded.json` when there is one,
-    /// else APP-12 for that branch and nothing for another. It keeps the comment it is given,
+    /// `steprail/APP-12`. A listing filtered by a repository is `same-repository.json` when there is
+    /// one, else empty; one filtered by a branch is `recorded.json` when there is one, else APP-12
+    /// for that branch and nothing for another. It keeps the comment it is given,
     /// apart for another issue's, refuses one on APP-12 while `refuse-comments` is beside it, and
     /// refuses a blocker other than APP-7. It answers `issue timeline` with `timeline-<id>.json`
     /// when there is one, else `timeline.json`, adding a line to the file `edit-on-read` names
@@ -2090,6 +2082,8 @@ case "$1 $2" in
   "agent tasks") cat "$(dirname "$0")/tasks.json" 2>/dev/null || printf '[]' ;;
   "issue list")
     case "$*" in
+      *--metadata*steprail.repository=*)
+        cat "$(dirname "$0")/same-repository.json" 2>/dev/null || printf '{"issues": [], "has_more": false}' ;;
       *--metadata*)
         [ -f "$(dirname "$0")/recorded.json" ] && { cat "$(dirname "$0")/recorded.json"; exit 0; }
         case "$*" in
@@ -2639,11 +2633,48 @@ esac
         );
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
         assert!(
-            listed.starts_with("The issue is in no project, so no other issue of its project is in flight.\n\nOutside this issue's project, a blocker ties it to these unfinished issues.")
+            listed.starts_with("No other issue of this issue's project, or recording this checkout's repository, is unfinished.\n\nOutside this issue's project, a blocker ties it to these unfinished issues.")
                 && listed.contains("This issue waits on:\n\n- WEB-3 \"Login page\": `todo`, priority none, assigned to nobody. In no project.\n")
                 && listed.ends_with("\nMultica shows no unfinished issue outside this issue's project waiting on it.\n"),
             "{listed}"
         );
+    }
+
+    #[test]
+    fn the_work_in_flight_gathers_the_issues_of_any_project_that_record_this_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work, tools) = checkout(root.path(), "version = 0\n");
+        let remote = root.path().join("remote.git");
+        let recording = |id: &str, key: &str, project: Option<&str>| {
+            serde_json::json!({"id": id, "identifier": key, "title": key, "status": "todo", "priority": "none", "project_id": project,
+                "metadata": {"steprail.branch": format!("steprail/{key}"), "steprail.repository": remote.to_str().unwrap()}})
+        };
+        fs::write(
+            root.path().join("same-repository.json"),
+            serde_json::json!({"issues": [
+                recording("issue-9", "APP-12", Some("project-3")),
+                recording("issue-20", "KNOWS-4", Some("project-5")),
+            ], "has_more": false})
+            .to_string(),
+        )
+        .unwrap();
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(
+            listed.starts_with("1 other unfinished issues of this issue's project or recording this checkout's repository")
+                && listed.contains("- KNOWS-4 ")
+                && listed.contains("It is in another project and records this checkout's repository.")
+                && listed.contains("Its branch `steprail/KNOWS-4` is not pushed")
+                && !listed.contains("- APP-12 "),
+            "{listed}"
+        );
+
+        fs::write(
+            root.path().join("get-APP-12.json"),
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "project_id": null}).to_string(),
+        )
+        .unwrap();
+        let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
+        assert!(listed.contains("- KNOWS-4 "), "{listed}");
     }
 
     #[test]

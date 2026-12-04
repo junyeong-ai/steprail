@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use steprail_multica::{
     Issue, IssueId, IssueKey, MetadataValue, Multica, MulticaError, RepositoryIdentity,
-    StatusCatalog,
+    StatusCatalog, StatusKey,
 };
 
 use crate::git::{Git, GitError, Standing};
@@ -48,6 +48,15 @@ fn recorded_text<'a>(
             metadata,
         }),
     }
+}
+
+/// The issues in one of `statuses` that record their branch in `repository`, in any project.
+pub(crate) fn recording(
+    multica: &Multica,
+    repository: &RepositoryIdentity,
+    statuses: &[StatusKey],
+) -> Result<Vec<Issue>, MulticaError> {
+    multica.issues_with_metadata(REPOSITORY_KEY, repository.as_str(), statuses)
 }
 
 /// Whether `issue`'s branch may be in `repository`: it records `repository`, or no repository or

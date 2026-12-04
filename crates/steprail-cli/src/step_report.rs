@@ -35,7 +35,7 @@ pub(crate) struct StepReport<'a> {
     pub(crate) outside_commits: &'a [LoggedCommit],
     /// `None` when the repository declares no pictures command.
     pub(crate) pictures: Option<Pictures<'a>>,
-    /// `None` when the issue is in no project.
+    /// `None` when the work in flight was not gathered for it.
     pub(crate) overlaps: Option<Overlaps<'a>>,
     /// The agent CLI that ended the step, or `None` when it named none a report can carry.
     pub(crate) agent_cli: Option<&'a AgentCli>,
