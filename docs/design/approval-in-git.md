@@ -1,6 +1,7 @@
 # git에 남는 승인
 
-상태: 설계, 2026-12-04. 13번 마일스톤이다. 근거는
+상태: 구현, 2026-12-04. 13번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 형식은
+`contracts/steprail-trailers.v0.schema.json`이 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
 2026-12-03 Context이고, 승인 자체는
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](../decisions/a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md)가
@@ -67,6 +68,8 @@
 - 승인을 요구하는 저장소의 단계 커밋 가운데 승인 트레일러를 지닌 비율. 단계 도구가 만든 커밋이면 모두 지녀야 한다.
 - 감사나 리뷰에서 커밋의 승인을 물었을 때 Multica를 열지 않고 답한 수.
 
-## 확인할 것
+## 확인한 것
 
-- forge의 커밋 화면이 트레일러를 메시지의 일부로 그대로 보이는지.
+팀이 운영하는 dev 배포에서 Codex 로컬 세션이 만든 단계 커밋에 이슈 키와 플랜 리비전 번호의 트레일러가 붙었다([premises.md](../premises.md)의
+14절). 그 저장소는 승인을 선언하지 않았으므로, 승인의 트레일러는 시험으로만 확인했다. forge의 커밋 화면은 메인테이너가 시험 저장소에
+push해 보지 않기로 해서 보지 않았다. 트레일러는 메시지의 마지막 문단이므로 forge는 그것을 본문의 일부로 보일 것으로 본다.

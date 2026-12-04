@@ -1,6 +1,6 @@
 # Codex 로컬 세션
 
-상태: 설계, 2026-12-04. 15번 마일스톤이다. 근거는
+상태: 구현, 2026-12-04. 15번 마일스톤이다. 쓰는 법은 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
 이 설계가 그 결정의 로컬 세션을 Codex로 넓힌다. 기대는 Codex의 동작은 [premises.md](../premises.md)의 5절과 14절에 있다.
 
@@ -72,10 +72,9 @@
 - Codex 로컬 세션에서 만든 단계 커밋의 수와, 같은 이슈를 두 CLI가 이어 쓴 이슈의 수.
 - Codex 로컬 세션의 `finish_step`이 검사나 push에서 실패한 뒤, 같은 명령이 사람의 셸에서는 지난 횟수. 적은 환경 변수가 모자란 신호다.
 
-## 확인할 것
+## 확인한 것
 
-- 신뢰한 저장소의 Codex 대화형 세션에서 단계 도구를 부를 때 승인을 어떻게 묻는지.
-- Codex 로컬 세션에서 `finish_step`이 실제 Multica 이슈에 단계를 남기는지.
-
-이슈를 말하지 않고 시작한 Codex 세션이 파일을 고치기 전에 단계 도구를 부른 것과, `env_vars`에 그 환경에 없는 이름이 있어도 단계 도구가
-뜬 것은 한 번씩 확인했다([premises.md](../premises.md)의 14절).
+팀이 운영하는 dev 배포의 시험 이슈에서, 신뢰한 시험 저장소의 Codex 로컬 세션이 이슈를 읽고 플랜 리비전을 올린 뒤 단계를 마쳐 커밋하고
+push하고 단계 보고를 남겼다. 이슈를 말하지 않고 시작한 세션이 파일을 고치기 전에 단계 도구를 부른 것과, `env_vars`에 그 환경에 없는
+이름이 있어도 단계 도구가 뜬 것도 한 번씩 보았다([premises.md](../premises.md)의 14절). 대화형 세션이 도구 호출의 승인을 묻는 화면은
+사람이 Codex를 열어야 보이므로 확인하지 않았다.

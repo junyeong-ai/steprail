@@ -390,7 +390,7 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 
 2026-12-03 Multica v0.14.0(태그 커밋 `3d2dbf62a`)에서 읽었고, 같은 날 팀이 운영하는 dev 배포(v0.14.0)에서 이 기계의 `multica` 로그인으로
 `steprail work-in-flight`와 단계 도구를 돌려 일부를 실행으로 확인했다. 2026-12-04에는 같은 배포의 웹에서 Steprail 틀의 시험 댓글과 문서를
-열어 보고, 확인한 뒤 지웠다.
+열어 보고, 시험 이슈와 비공개 시험 프로젝트로 중복 표시와 고정 브랜치를 확인했다. 확인에 쓴 것은 모두 지웠다.
 
 | 확인한 것 | 방법 | 결과 |
 | --- | --- | --- |
@@ -405,6 +405,8 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 이슈 상세의 기다리는 이슈 | 실행 | CLI 로그인(member)으로 읽은 `issue get`에 `blocking`이 빈 배열로 왔고, `issue list`의 같은 이슈에는 그 키가 없었다. 실행 토큰으로는 읽어 보지 않았다 |
 | 타임라인 활동의 id | 실행 | `issue timeline`의 활동 항목에 UUIDv7 `id`가 있었다 |
 | 저장소 자원 | 실행 | ref를 고정하지 않은 `github_repo` 자원의 `resource_ref`에는 `url`만 있었다 |
+| 저장소 자원의 고정 ref | 실행 | 비공개 시험 프로젝트에 `multica project resource add --url <주소> --ref develop`으로 저장소 자원을 달자 `resource_ref`에 `ref: develop`이 들어갔다. 원격의 `develop`이 clone 뒤에 생긴 checkout에서 단계 도구의 `create_issue`로 그 프로젝트에 이슈를 만들자, 답이 기준 브랜치를 프로젝트가 고정한 `develop`이라고 알렸고 `origin/develop`을 가져왔다 |
+| 원본 이슈 화면의 중복 표시 | 실행 | 시험 이슈 하나를 `multica issue status <이슈> cancelled --duplicate-of <원본>`으로 닫자, 원본의 웹 화면 속성 영역의 "관계"에 "중복 항목"으로 그 이슈의 키와 제목이 보였다. 원본의 활동에도 그 이슈를 이 태스크의 중복으로 표시했다는 기록이 남았다. CLI로 읽은 원본의 `issue get`에는 중복 항목의 목록이 없었다 |
 | 워크스페이스의 진행 중인 작업 | 실행 | 터미널 출력과 MCP의 `list_work_in_flight`(`scope: workspace`)가 프로젝트 없는 이슈를 "프로젝트 없음"으로 묶어 보였다. `scope: project`에 `projects`를 준 호출과, 이슈에 잇지 않은 세션의 기본 호출은 거절했다 |
 | 댓글 고치기 | 코드 | `issue comment update`는 작성자(같은 에이전트의 다음 실행 포함)나 owner와 admin만 한다. 알림을 만들지 않는다. 그 댓글이 시작한 실행은 취소되고, 고친 글이 멘션한 에이전트는 다시 불린다 |
 | 프로젝트 설명 | 코드 | 그 프로젝트의 모든 에이전트 실행 브리프에 들어간다 |
@@ -430,6 +432,7 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | 저장소의 `.codex/config.toml`에 둔 MCP 서버 | 실행 | 그 파일에 단계 도구를 둔 빈 저장소에서 `codex exec`를 띄우자, 신뢰하지 않은 프로젝트의 설정은 꺼져 있다는 경고가 나왔고 모델은 단계 도구가 없다고 답했다. 경고는 `codex exec --trust`로 그 프로젝트의 설정과 MCP 서버를 허용하라고 안내했다. `--trust`는 사용자의 `~/.codex/config.toml`에 `[projects."<경로>"]`와 `trust_level = "trusted"`를 남겼고, 그 뒤로는 경고 없이 단계 도구가 붙었다 |
 | 신뢰가 미치는 범위 | 실행 | 저장소의 상위 폴더만 신뢰한 항목으로는 그 저장소의 설정이 꺼진 채였다. 신뢰한 저장소에 `-c projects."<경로>".trust_level="untrusted"`를 주어도, 신뢰하지 않은 저장소에 `"trusted"`를 주어도 결과가 바뀌지 않았다. git 저장소가 아닌 폴더에서 돌린 `codex exec --trust`는 항목을 남기지 않았다 |
 | 이슈를 말하지 않고 시작한 Codex 세션 | 실행 | 15번 마일스톤의 첫 줄을 단 단계 도구를, 신뢰한 저장소의 `.codex/config.toml`에 `env_vars`(그 환경에 없는 이름 하나 포함)와 함께 두었다. 브랜치 `steprail/APP-12`에서 README의 제목만 바꾸라고 한 번 시켰다. Codex는 파일을 고치기 전에 단계 도구 목록을 보고 `open_issue`와 `list_work_in_flight`를 불렀다. 단계 도구의 `PATH`에서 `multica`를 뺀 탓에 둘 다 실패하자, 에이전트가 `multica`를 `PATH`에 넣고 단계 도구를 직접 띄우는 스크립트를 돌렸다. 그 스크립트는 workspace-write 샌드박스 안에서 Multica 서버의 주소를 찾지 못했다. 그 뒤 파일을 고치고, 커밋은 보류했다고 답했다 |
+| Codex 로컬 세션의 단계 | 실행 | 팀이 운영하는 dev 배포에 시험 이슈를 만들고, 로컬 bare 저장소를 원격으로 둔 시험 checkout을 그 이슈 브랜치에 두었다. 안내서의 `.codex/config.toml`에 승인 모드와 포트포워딩 주소의 변수 이름을 더해 신뢰한 뒤, README 끝에 한 줄을 더하고 한 단계로 마치라고 한 번 시켰다. Codex는 `open_issue`, `list_work_in_flight`, `post_plan`, 파일 고치기, `finish_step` 순으로 갔다. 이슈에는 플랜 리비전과 단계 보고가 member로 남았고, 커밋에는 `Steprail-Issue-Key`와 `Steprail-Plan-Revision-Number`까지 트레일러가 붙었으며, 이슈 브랜치가 원격에 push되었다 |
 
-확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. Codex
-로컬 세션의 `finish_step`이 실제 Multica 이슈에 단계를 남기는지.
+확인하지 않은 것: 계약을 쓰는 일이 이슈 안의 단계로 주어질 때도 같은지. Codex 대화형 세션이 신뢰와 도구 호출의 승인을 묻는 화면. forge의
+커밋 화면이 트레일러를 보이는 모습.
