@@ -24,7 +24,7 @@ confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
 [licenses.private]
-# Workspace crates are UNLICENSED and unpublished.
+# Workspace crates are unpublished: they ship as release binaries, not as crates.
 ignore = true
 
 [bans]
