@@ -452,3 +452,22 @@ GitHub 저장소에서의 PR은 10절에 있다. 확인하지 않은 것: 두 CL
 | Codex에 전하는 길 | 코드 | 데몬이 app-server에 `turn/steer`(`threadId`, `expectedTurnId`, `input`)를 보내 도는 턴에 입력을 더한다 |
 | 넣지 못한 댓글 | 코드 | 턴이 받기 전에 끝나면, 그 댓글은 보통의 호출처럼 다음 실행을 시작한다 |
 | Steprail의 래퍼를 거칠 때 | 코드 | `steprail-claude`는 Claude Code가 되므로 데몬의 표준 입력과 출력이 그대로 Claude Code에 닿는다. `steprail-codex`는 스레드를 여는 요청의 `cwd`만 바꾸고 나머지 줄은 그대로 넘긴다 |
+
+## 16. 실행의 끝, 사용량, 에이전트 CLI가 MCP 서버에 주는 것
+
+2026-12-04에 확인했다. Multica는 v0.14.0(태그 커밋 `3d2dbf62a`)의 코드에서 읽었고, 에이전트 CLI는 Claude Code 2.1.336과 Codex 0.173.0을
+이 기계에서 돌리거나 그 실행 파일을 읽었다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 커스텀 런타임 프로필의 프로세스 | 코드 | 데몬은 커스텀 런타임 프로필의 명령을 다음 턴에 다시 쓰려고 살려 두지 않고, 실행마다 새로 띄운다(`selectTaskWarmPool`). 래퍼 프로세스는 그 실행의 에이전트와 함께 끝난다 |
+| 턴이 끝날 때 | 코드 | 데몬은 Claude 프로세스의 표준 입력을 닫고 1.5초를 기다린 뒤, 끝나지 않으면 프로세스 묶음에 SIGTERM을, 유예 뒤 SIGKILL을 보낸다(`claudeProcess.Close`). 래퍼가 에이전트 CLI가 끝난 뒤 네트워크를 쓰는 일을 마칠 시간은 보장되지 않는다 |
+| 세션 이어받기의 재시도 | 코드 | 이전 세션을 이어받지 못하면 데몬은 같은 실행 안에서 새 세션으로 한 번 다시 띄운다 |
+| 사용량 기록 | 코드 | 실행마다 provider, 모델, 입력·출력·캐시 읽기·캐시 쓰기 토큰을 남긴다. 비용은 제공자가 알려 준 값을 쓰고, 알려 주지 않은 토큰은 웹이 모델 가격표로 어림한다. 이슈의 실행 창이 누적 비용과 실행별 시간을, 워크스페이스의 사용량 화면이 프로젝트별 합계를 보인다 |
+| 서브에이전트의 사용량 | 코드 | Claude 실행은 마지막 결과의 `modelUsage`로 서브에이전트 몫까지 센다. Codex 실행은 추적하는 스레드의 알림만 읽으므로, 서브에이전트 스레드의 토큰은 빠질 것으로 보인다 |
+| status 변경의 자격 | 코드 | 서버는 요청이 개인 토큰(`mul_`)으로 왔는지 알고 문서 삭제를 그것으로 거절하지만, status 변경의 활동에는 남기지 않는다. 사람이 화면에서 옮긴 것과, 그 사람의 로그인을 쓰는 에이전트가 CLI로 옮긴 것이 타임라인에서 같다 |
+| Codex의 훅 | 실행 | `codex features list`에서 `hooks`가 stable로 켜져 있었다. 실행 파일에 SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop 사건과, Stop을 붙잡는 `decision: block`, `stop_hook_active`가 있다 |
+| 텔레메트리 | 실행 | Codex 실행 파일에 OpenTelemetry 내보내기(`[otel]`, otlp-http)와 `codex.api_request` 같은 사건이, Claude Code 실행 파일에 `CLAUDE_CODE_ENABLE_TELEMETRY`, `claude_code.token.usage`, `claude_code.cost.usage`가 있다 |
+| MCP 서버가 받는 클라이언트 정보 | 실행 | 두 CLI 모두 첫 요청 `server/discover`의 `_meta`에 클라이언트 정보를 실었다. Claude Code는 `claude-code`(title `Claude Code`) 2.1.336, Codex는 `codex-mcp-client`(title `Codex`) 0.173.0이었다 |
+| MCP 서버가 받는 세션 id | 실행 | Claude Code(`claude -p`)는 MCP 서버의 환경에 그 세션의 id를 `CLAUDE_CODE_SESSION_ID`로 넣었고, 출력의 `session_id`와 같았다. Codex(`codex exec`)는 `env_vars`에 `CODEX_THREAD_ID`와 `CODEX_SESSION_ID`를 적어도 넘기지 않았다 |
+| 신뢰하지 않은 폴더의 Codex | 실행 | 신뢰하지 않은 git 저장소에서 `codex exec`에 `-c mcp_servers.<이름>.command=…`로 준 MCP 서버가 떴다 |
