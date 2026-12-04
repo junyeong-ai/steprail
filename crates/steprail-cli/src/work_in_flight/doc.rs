@@ -436,9 +436,7 @@ fn review_cell(tracked: &Tracked) -> String {
         Detail::Read { review, .. } => match review {
             None | Some(Review::Unknown) => "읽을 수 없음".to_owned(),
             Some(Review::NotRequested) => String::new(),
-            Some(Review::Requested(url)) => {
-                format!("<{}>", url.to_string().replace('|', "%7C"))
-            }
+            Some(Review::Requested(url)) => url.markdown_link(),
         },
     }
 }

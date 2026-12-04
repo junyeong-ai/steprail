@@ -31,7 +31,7 @@ pub(crate) struct Request<'a> {
 }
 
 /// The `http` or `https` URL of a pull request, in printable ASCII without spaces or angle
-/// brackets, so it stands in a comment as a Markdown autolink and as nothing else.
+/// brackets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PullRequestUrl(String);
 
@@ -48,6 +48,31 @@ impl PullRequestUrl {
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && byte != b'<' && byte != b'>');
         (has_host && plain).then(|| Self(line.to_owned()))
+    }
+
+    /// The URL as a Markdown inline link whose text is the URL itself, so a reader sees where it
+    /// goes. Multica's web and desktop do not read an autolink in angle brackets and show the
+    /// brackets around the link, and its mobile app links no bare URL; an inline link is the one
+    /// form all of them show as the link alone. `|`, which no URL may hold, is written `%7C`, so
+    /// the link also stands in a table cell.
+    pub(crate) fn markdown_link(&self) -> String {
+        let url = self.0.replace('|', "%7C");
+        let mut text = String::with_capacity(url.len());
+        let mut destination = String::with_capacity(url.len());
+        for character in url.chars() {
+            if matches!(
+                character,
+                '\\' | '`' | '*' | '_' | '[' | ']' | '~' | '$' | '&'
+            ) {
+                text.push('\\');
+            }
+            text.push(character);
+            if matches!(character, '\\' | '(' | ')' | '&') {
+                destination.push('\\');
+            }
+            destination.push(character);
+        }
+        format!("[{text}]({destination})")
     }
 }
 
@@ -318,7 +343,7 @@ fn is_step(commit: &LoggedCommit, issue: &IssueId) -> bool {
 
 impl fmt::Display for PullRequestReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut asks = vec![format!("<{}>", self.url)];
+        let mut asks = vec![self.url.markdown_link()];
         match &self.plan {
             PlanState::Unapproved {
                 number: Some(number),
@@ -580,6 +605,21 @@ printf 'https://example.com/app/pull/7\n\n'"#,
         }
     }
 
+    #[test]
+    fn the_url_is_written_as_a_link_showing_itself_whatever_markdown_it_holds() {
+        let plain = PullRequestUrl::parse("https://example.com/app/pull/7").unwrap();
+        assert_eq!(
+            plain.markdown_link(),
+            "[https://example.com/app/pull/7](https://example.com/app/pull/7)"
+        );
+        let marked =
+            PullRequestUrl::parse(r"https://example.com/a_b*c/[d]/(e)/f|g?h=1&i=`$~\").unwrap();
+        assert_eq!(
+            marked.markdown_link(),
+            r"[https://example.com/a\_b\*c/\[d\]/(e)/f%7Cg?h=1\&i=\`\$\~\\](https://example.com/a_b*c/[d]/\(e\)/f%7Cg?h=1\&i=`$~\\)"
+        );
+    }
+
     fn logged(sha: &str, subject: &str, issues: &[&str], plan: Option<&str>) -> LoggedCommit {
         LoggedCommit {
             sha: CommitSha::from_hex(&sha.repeat(40)[..40]),
@@ -720,7 +760,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
                 "리뷰를 요청했습니다: Add sign-in
 
 > **리뷰**
-> - <https://example.com/app/pull/7>
+> - [https://example.com/app/pull/7](https://example.com/app/pull/7)
 > - 최신 플랜(리비전 2)이 승인되지 않았습니다: backlog에서 승인을 기다립니다.
 
 - 브랜치: `steprail/APP-12` → `main`, 커밋 `cccccccccccc`까지

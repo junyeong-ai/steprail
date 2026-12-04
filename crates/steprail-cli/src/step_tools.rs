@@ -3383,7 +3383,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(
             posted.starts_with(
-                "리뷰를 요청했습니다: Add sign-in\n\n> **리뷰:** <https://example.com/app/pull/7>\n"
+                "리뷰를 요청했습니다: Add sign-in\n\n> **리뷰:** [https://example.com/app/pull/7](https://example.com/app/pull/7)\n"
             ) && posted.contains("- 플랜: 리비전 1\n")
                 && posted.contains(" | Add the form | 단계, 리비전 1 |\n")
                 && posted.contains(
