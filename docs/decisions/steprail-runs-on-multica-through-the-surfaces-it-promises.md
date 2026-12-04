@@ -58,6 +58,9 @@ created: 2026-11-29
 정했다([steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md)).
 그래서 Decision 2와 3에서 플러그인을 뺐다.
 
+2026-12-04에 메인테이너가 `steprail` 명령을 MCP 밖으로 넓혔다. checkout의 일을 이슈에 게시하고, 다른 이슈에 묻고, 못 본 댓글을 읽게
+하는 것이다([checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)). 그래서 Decision 2의 단계 도구를 고쳤다.
+
 ## Decision
 
 1. **팀이 함께 보고 움직이는 것은 Multica가 맡는다.** 보드, 이슈, 배정, 데몬과 실행, 실행 기록, 인박스, 사람의 로그인과 알림이
@@ -65,7 +68,8 @@ created: 2026-11-29
 2. **Steprail은 Multica가 하지 않는 일을 두 부분으로 맡는다.**
    - 단계 도구: 에이전트 CLI가 띄우는 MCP 서버이고, 로컬 세션과 Multica 실행에서 똑같이 쓴다. 세션을 이슈에 잇고, 단계마다 저장소 계약의
      검사를 돌리고, 트레일러를 붙여 커밋하고, push하고, 이슈에 보고한다. 사진과 PR도 저장소 계약이 선언한 명령으로 만든다. 사람의
-     승인을 확인하는 곳도 여기다. 사람이 볼 것은 모두 이슈 댓글로 남긴다.
+     승인을 확인하는 곳도 여기다. 사람이 볼 것은 모두 이슈 댓글로 남긴다. 같은 바이너리의 `steprail` 명령은 MCP 밖에서도
+     돈다. 사람이나 저장소의 도구가 불러, 진행 중인 작업을 모으고, checkout의 일을 이슈에 게시하고, 다른 이슈에 묻고, 못 본 댓글을 읽는다.
    - 래퍼: 커스텀 런타임 프로필로 등록하는 명령이고, 사람 없이 맡긴 Multica 실행에 쓴다. 실행마다 저장소를 checkout하고, 저장소 계약의
      준비 명령을 돌리고, 샌드박스를 건 에이전트 CLI를 checkout의 루트에서 띄운다.
 3. **Multica와는 약속된 표면으로만 잇는다.** 커스텀 런타임 프로필, integration contract로 표시된 환경 변수 다섯 개(`MULTICA_TOKEN`,

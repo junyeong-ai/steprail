@@ -1,7 +1,7 @@
 ---
 id: steprail-decision-checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions
 title: Checkouts publish their work to their issues before a push, and issues tell each other of shared scopes and questions in comments
-status: open
+status: accepted
 created: 2026-12-04
 ---
 
@@ -27,6 +27,26 @@ created: 2026-12-04
 쓰이고, 값이 바뀔 때마다 이슈의 활동 시각을 올린다. 받은편지함의 읽음은 받는 사람마다 있고, 웹에서 이슈를 열면 읽음이 된다. 댓글을 쓴
 사람 자신에게는 항목이 오지 않는다. 사람의 최상위 댓글은 에이전트가 맡은 이슈의 그 에이전트를 깨운다. 따진 것은 설계 기록
 [sharing-work-across-issues.md](../design/sharing-work-across-issues.md)에 있다.
+
+세션은 그 답대로 설계를 쓰고, 들이려는 두 저장소의 세션에게 인터페이스를 보내 검토를 받았다. 검토로 더하거나 바꾼 것은 설계 기록이
+말한다. 세션이 물은 질문과 메인테이너가 고른 답은 다음과 같다.
+
+- 질문: "게시·범위 알림·문의(21~23번)의 설계를 브랜치 docs/sharing-work-across-issues에 썼고, [들이려는 두 저장소의 세션]의 검토를 모두
+  반영했다. 핵심은 다섯이다. ① `steprail publish`가 push 전의 바뀐 경로와 계약의 [scopes] 명령이 낸 범위를 이슈 메타데이터에 스냅숏으로
+  쓴다. 주기는 저장소의 훅이나 launchd가 정하고, 유효 기간은 호출자가 준다. ② 범위가 같은 이슈끼리 상대 이슈에 댓글로 한 번씩 알리고,
+  범위가 늘면 그 스레드에 답글을, 안 겹치면 철회를 단다. 경로 겹침만으로는 알리지 않는다. 공용 파일 때문에 거의 모든 쌍이 겹치기 때문이고,
+  요청한 쪽 운영자도 같은 결정을 했다. ③ `steprail ask`가 다른 이슈에 출처를 밝힌 문의를 단다. 답은 그 스레드에 달리고, 물은 세션의 새
+  댓글이 된다. ④ 새 댓글은 세션 메모리가 아니라 checkout에 둔 '읽은 자리'부터 읽는다. 그래서 재시작하거나 다른 세션이 보고해도 놓치지
+  않는다. ⑤ 저장소를 Multica의 동일성 규칙으로 구별해, 다른 저장소의 같은 이름 브랜치를 따로 본다. Steprail이 checkout에 남기는 것(읽은
+  자리, clone id)이 늘고, 공개 계약 steprail.toml에 [scopes]가 더해진다. 이 설계를 받아들일까?"
+- 보인 답: "받아들이고 21번 구현 시작 (권장)", "설계를 더 다듬는다"
+- 고른 답: "받아들이고 21번 구현 시작 (권장)"
+
+이 결정으로
+[steprail-runs-on-multica-through-the-surfaces-it-promises.md](steprail-runs-on-multica-through-the-surfaces-it-promises.md)의 부분,
+[multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
+겹침, [an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md](an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md)의
+브랜치 기록을 고쳤다.
 
 ## Decision
 

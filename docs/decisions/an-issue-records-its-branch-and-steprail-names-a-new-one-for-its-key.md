@@ -44,14 +44,17 @@ Steprail을 걷어 내면 고유 도구가 알아보지 못하는 브랜치가 �
 - 보인 답: "이슈가 브랜치를 기록 (권장)", "steprail/<키> 고정 유지"
 - 고른 답: "이슈가 브랜치를 기록 (권장)"
 
+같은 날 메인테이너가 저장소를 Multica의 동일성 규칙으로 구별하게 정했다([checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)). 브랜치를 워크스페이스 전체에서 이름으로 찾으면 다른
+저장소의 같은 이름 브랜치를 쓰지 못하기 때문이다. 이 변경으로 결정의 1번, 3번, 4번을 고쳤다.
+
 ## Decision
 
-1. **이슈는 자기 브랜치를 Multica 이슈 메타데이터 `steprail.branch`에 기록한다.** 처음 이을 때 정하고, 그 뒤에는 바꾸지 않는다. 로컬
-   세션, 다른 PC, 실행의 래퍼, 겹침, 풀 리퀘스트 명령이 모두 그 기록을 읽는다.
+1. **이슈는 자기 브랜치를 Multica 이슈 메타데이터 `steprail.branch`에, 그 저장소를 `steprail.repository`에 기록한다.** 처음 이을 때
+   정하고, 그 뒤에는 바꾸지 않는다. 로컬 세션, 다른 PC, 실행의 래퍼, 겹침, 풀 리퀘스트 명령이 모두 그 기록을 읽는다.
 2. **세션이 브랜치를 주면 그 브랜치를 쓰고, 주지 않으면 `steprail/<이슈 키>`를 쓴다.** 그 브랜치에 이미 있는 checkout은 옮기지 않는다.
    실행이 처음 잇는 이슈도 `steprail/<이슈 키>`를 쓴다.
-3. **브랜치 하나에는 끝나지 않은 이슈 하나만 둔다.** 기준 브랜치는 이슈 브랜치가 될 수 없다.
-4. **로컬 세션은 지금 브랜치를 기록한 이슈를 Multica에 물어 이어진다.** 그런 이슈가 여럿이면 끝나지 않은 것을 고르고, 그래도 여럿이면
+3. **한 저장소의 브랜치 하나에는 끝나지 않은 이슈 하나만 둔다.** 기준 브랜치는 이슈 브랜치가 될 수 없다.
+4. **로컬 세션은 지금 브랜치와 저장소를 기록한 이슈를 Multica에 물어 이어진다.** 그런 이슈가 여럿이면 끝나지 않은 것을 고르고, 그래도 여럿이면
    짐작하지 않고 거절한다.
 
 ## Consequences
