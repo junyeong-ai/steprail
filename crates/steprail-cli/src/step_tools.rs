@@ -8,8 +8,8 @@ use std::num::NonZeroU32;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use steprail_contract::{
-    ApprovalTrailers, Approver, ApprovingMember, CheckWhen, ContractError, PicturesCommand,
-    PlanRevisionTrailers, RepoContract, StepTrailers,
+    ApprovalTrailers, Approver, ApprovingMember, ChangedSources, CheckWhen, ContractError,
+    PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
     Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
@@ -28,11 +28,12 @@ use crate::issue_comment;
 use crate::marker;
 use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
-    self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements,
+    self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements, Sources,
 };
 use crate::pull_request::{
     self, Held, PicturesAt, PlanState, PullRequestReport, Request, Reviewed, Unopened,
 };
+use crate::requirement_sources::{self, Asked, Drift, Unread};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
 use crate::work_in_flight::{self, GatherError, Plans, WorkInFlight};
@@ -190,6 +191,16 @@ pub(crate) enum StepError {
     ChangedDuringChecks { what: &'static str },
     #[error("Nothing was committed: {0}")]
     CheckFailed(Box<Failure>),
+    #[error("Nothing was committed: {0}")]
+    SourcesChanged(Drift),
+    #[error("No pull request was opened or updated: {0}")]
+    PullRequestSourcesChanged(Drift),
+    #[error(
+        "No pull request was opened or updated: the issue's plan revisions could not be read to compare the requirement sources with: {0}"
+    )]
+    PullRequestSourcesUncompared(String),
+    #[error(transparent)]
+    Sources(#[from] Unread),
     #[error("No pull request was opened or updated: {0}")]
     PullRequestCheckFailed(Box<Failure>),
     #[error("Nothing was committed: {0}")]
@@ -639,9 +650,10 @@ impl StepTools {
         let revisions = plan_revision::revisions(&timeline)?;
         let previous = revisions.last();
         let requirements = Requirements::of(&linked.issue.description);
-        if let Some(previous) =
-            previous.filter(|previous| previous.repeated_by(&requirements, plan, &related))
-        {
+        let sources = self.sources(&base, &linked.issue)?;
+        if let Some(previous) = previous.filter(|previous| {
+            previous.repeated_by(&requirements, sources.as_ref(), plan, &related)
+        }) {
             let before = revisions.iter().rev().nth(1);
             return self.resume_plan(
                 &linked.issue,
@@ -669,6 +681,7 @@ impl StepTools {
                 key: &linked.issue.key,
                 number,
                 requirements: &requirements,
+                sources: sources.as_ref(),
                 plan,
                 related: &related,
                 approval,
@@ -917,8 +930,27 @@ impl StepTools {
         );
         let timeline = self.multica.timeline(&linked.issue.id)?;
         let revisions = plan_revision::revisions(&timeline)?;
-        let approved = self.approved(&base, &timeline, &revisions, &linked.issue)?;
-        let passed = self.check_step(&base, &linked.issue, &revisions, approved.as_ref())?;
+        let sources = self.sources(&base, &linked.issue)?;
+        let approved = self.approved(
+            &base,
+            &timeline,
+            &revisions,
+            &linked.issue,
+            sources.as_ref(),
+        )?;
+        let drift = drift_of(
+            &base,
+            revisions.last(),
+            sources.as_ref(),
+            StepError::SourcesChanged,
+        )?;
+        let passed = self.check_step(
+            &base,
+            &linked.issue,
+            &revisions,
+            approved.as_ref(),
+            sources.as_ref(),
+        )?;
 
         let mut trailers = step_trailers(&linked, revisions.last(), approved.as_ref()).lines();
         trailers.extend(repository_lines);
@@ -965,6 +997,7 @@ impl StepTools {
             }),
             overlaps: overlaps_of(&in_flight),
             agent_cli,
+            sources: drift,
         };
         let posted = self.post_report(&linked, &report, pictured.as_ref());
         Ok(tell_finished(
@@ -1057,6 +1090,7 @@ impl StepTools {
                 pictures: pictures_declared.then(|| Pictures::Unpictured(LATE_PICTURES.to_owned())),
                 overlaps: overlaps_of(&in_flight),
                 agent_cli,
+                sources: None,
             };
             let _ = match self.multica.comment(
                 &linked.issue.id,
@@ -1141,7 +1175,8 @@ impl StepTools {
         }
         read_branch_contract(&self.git, &self.git.head()?)
             .map_err(StepError::PullRequestContractRefused)?;
-        let reviewed = self.reviewed(&linked.issue, contract.approval.plan.is_some());
+        let (reviewed, drift) =
+            self.review(&base, &linked.issue, contract.approval.plan.is_some())?;
         let passed = match checks::run(self.git.root(), &contract.checks, CheckWhen::PullRequest)
             .map_err(StepError::Checks)?
         {
@@ -1190,35 +1225,30 @@ impl StepTools {
                     &base.commit,
                 )
             }),
+            sources: drift,
         };
-        let key = &linked.issue.key;
-        let mut told = format!(
-            "The pull request {url} holds `{branch}` up to {} for `{base_branch}`. Checks passed: {}.",
-            head.short(),
-            if passed.is_empty() {
-                "none declared".to_owned()
-            } else {
-                checks::list(&passed)
-            }
-        );
-        let _ = match self.multica.comment(
+        let posted = self.multica.comment(
             &linked.issue.id,
             linked.reply_to.as_ref(),
             &report.to_string(),
-        ) {
-            Ok(_) => write!(told, " Posted it on {key}."),
-            Err(error) => write!(told, " Could not post it on {key}: {error}"),
-        };
-        if self.run.is_some() {
-            told.push_str(" Move the issue as the workspace's workflow says for work awaiting review, then end this run.");
-        }
-        Ok(told)
+        );
+        Ok(tell_handed_over(
+            &report,
+            posted.map(drop),
+            &linked.issue.key,
+            self.run.is_some(),
+        ))
     }
 
     /// What the issue's timeline holds for a review summary, judging the latest plan revision when
     /// the repository contract wants plans approved, or why it could not be read. The pull request
     /// opens either way: the summary says what is not known.
-    fn reviewed(&self, issue: &Issue, wants_approval: bool) -> Result<Reviewed, String> {
+    fn reviewed(
+        &self,
+        issue: &Issue,
+        wants_approval: bool,
+        sources: Option<&Sources>,
+    ) -> Result<Reviewed, String> {
         let timeline = self
             .multica
             .timeline(&issue.id)
@@ -1226,7 +1256,7 @@ impl StepTools {
         let revisions = plan_revision::revisions(&timeline).map_err(|error| error.to_string())?;
         let judged = if wants_approval {
             Some(
-                self.judge(&timeline, &revisions, issue)
+                self.judge(&timeline, &revisions, issue, sources)
                     .map_err(|error| error.to_string())?,
             )
         } else {
@@ -1273,6 +1303,7 @@ impl StepTools {
         timeline: &[TimelineEntry],
         revisions: &[PlanRevision],
         issue: &Issue,
+        sources: Option<&Sources>,
     ) -> Result<Option<Approved>, StepError> {
         match base
             .contract
@@ -1281,7 +1312,7 @@ impl StepTools {
         {
             None => Ok(None),
             Some(Approver::AnotherMember) => self
-                .judge(timeline, revisions, issue)?
+                .judge(timeline, revisions, issue, sources)?
                 .map(Some)
                 .map_err(|reason| StepError::NotApproved {
                     key: issue.key.clone(),
@@ -1292,12 +1323,13 @@ impl StepTools {
     }
 
     /// Judges the latest of `revisions`, reading the status catalog and the identity the step
-    /// tools write as.
+    /// tools write as, against the requirement sources `sources` when the contract declares them.
     fn judge(
         &self,
         timeline: &[TimelineEntry],
         revisions: &[PlanRevision],
         issue: &Issue,
+        sources: Option<&Sources>,
     ) -> Result<Result<Approved, Unapproved>, StepError> {
         let writer = match &self.run {
             Some(_) => Writer::Agent,
@@ -1310,7 +1342,57 @@ impl StepTools {
             issue,
             &catalog,
             Some(&writer),
+            sources,
         ))
+    }
+
+    /// The requirement sources as they are now, when the contract at `base` declares a command
+    /// that reads them.
+    fn sources(&self, base: &Base, issue: &Issue) -> Result<Option<Sources>, StepError> {
+        let Some(command) = base
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.requirements.as_ref())
+        else {
+            return Ok(None);
+        };
+        let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
+        let asked = Asked {
+            issue_key: issue.key.as_ref(),
+            issue_branch: &branch,
+            base_branch: base.branch.name(),
+        };
+        Ok(Some(requirement_sources::read(&self.git, command, &asked)?))
+    }
+
+    /// What the issue's timeline holds for the review summary, judged against the requirement
+    /// sources when the contract at `base` declares them, and how those sources stand to the latest
+    /// plan revision. A contract that refuses changed sources refuses here, and also when the
+    /// revisions could not be read to compare them with.
+    fn review(
+        &self,
+        base: &Base,
+        issue: &Issue,
+        wants_approval: bool,
+    ) -> Result<(Result<Reviewed, String>, Option<Drift>), StepError> {
+        let sources = self.sources(base, issue)?;
+        let reviewed = self.reviewed(issue, wants_approval, sources.as_ref());
+        let drift = match (&reviewed, &sources) {
+            (_, None) => None,
+            (Ok(reviewed), Some(_)) => drift_of(
+                base,
+                reviewed.revisions.last(),
+                sources.as_ref(),
+                StepError::PullRequestSourcesChanged,
+            )?,
+            (Err(reason), Some(_)) => {
+                if on_change(base) == Some(ChangedSources::Refuse) {
+                    return Err(StepError::PullRequestSourcesUncompared(reason.clone()));
+                }
+                None
+            }
+        };
+        Ok((reviewed, drift))
     }
 
     /// The base of `issue`'s work in this checkout: its base branch, the commit HEAD's branch
@@ -1339,7 +1421,10 @@ impl StepTools {
             .and_then(|contract| contract.approval.plan)
         {
             None => ApprovalState::NotRequired,
-            Some(Approver::AnotherMember) => match self.judge(timeline, revisions, issue) {
+            Some(Approver::AnotherMember) => match self
+                .sources(base, issue)
+                .and_then(|sources| self.judge(timeline, revisions, issue, sources.as_ref()))
+            {
                 Ok(judged) => ApprovalState::Judged(judged),
                 Err(error) => ApprovalState::Unknown(error.to_string()),
             },
@@ -1377,6 +1462,7 @@ impl StepTools {
         issue: &Issue,
         revisions: &[PlanRevision],
         approved: Option<&Approved>,
+        sources: Option<&Sources>,
     ) -> Result<Vec<checks::Passed>, StepError> {
         let declared = base
             .contract
@@ -1394,7 +1480,7 @@ impl StepTools {
         let revisions_now = plan_revision::revisions(&timeline_now)?;
         if latest_of(&revisions_now) != latest_of(revisions)
             || self
-                .approved(base, &timeline_now, &revisions_now, &issue_now)?
+                .approved(base, &timeline_now, &revisions_now, &issue_now, sources)?
                 .as_ref()
                 != approved
         {
@@ -1601,6 +1687,9 @@ fn tell_finished(
             let _ = write!(told, "\nCould not post the step report on {key}: {error}");
         }
     }
+    if let Some(drift) = report.sources {
+        let _ = write!(told, "\nCommitted under the plan as it was, but {drift}.");
+    }
     if pushed.is_err() || posted.is_err() {
         told.push_str(RESUME);
     }
@@ -1637,11 +1726,72 @@ fn tell_finished(
     told
 }
 
+/// What `open_pull_request` tells the agent once the pull request is opened or updated and its
+/// review summary `posted` on the issue `key`, or not.
+fn tell_handed_over(
+    report: &PullRequestReport<'_>,
+    posted: Result<(), MulticaError>,
+    key: &IssueKey,
+    in_run: bool,
+) -> String {
+    let mut told = format!(
+        "The pull request {} holds `{}` up to {} for `{}`. Checks passed: {}.",
+        report.url,
+        report.issue_branch,
+        report.head.short(),
+        report.base_branch,
+        if report.passed.is_empty() {
+            "none declared".to_owned()
+        } else {
+            checks::list(report.passed)
+        }
+    );
+    let _ = match posted {
+        Ok(()) => write!(told, " Posted it on {key}."),
+        Err(error) => write!(told, " Could not post it on {key}: {error}"),
+    };
+    if let Some(drift) = report.sources {
+        let _ = write!(
+            told,
+            " It holds the work under the plan as it was, but {drift}."
+        );
+    }
+    if in_run {
+        told.push_str(" Move the issue as the workspace's workflow says for work awaiting review, then end this run.");
+    }
+    told
+}
+
 /// Which comment holds the latest of `revisions`, and when it last changed.
 fn latest_of(revisions: &[PlanRevision]) -> Option<(&CommentId, jiff::Timestamp)> {
     revisions
         .last()
         .map(|revision| (&revision.comment.id, revision.comment.updated_at))
+}
+
+/// What the contract at `base` does with changed requirement sources, when it declares them.
+fn on_change(base: &Base) -> Option<ChangedSources> {
+    base.contract
+        .as_ref()
+        .and_then(|contract| contract.requirements.as_ref())
+        .map(|command| command.on_change)
+}
+
+/// How the requirement sources `sources` stand to the latest plan revision `latest`, refused as
+/// `refused` says when they no longer match it and the contract wants that refused.
+fn drift_of(
+    base: &Base,
+    latest: Option<&PlanRevision>,
+    sources: Option<&Sources>,
+    refused: fn(Drift) -> StepError,
+) -> Result<Option<Drift>, StepError> {
+    let Some(drift) = sources.and_then(|now| requirement_sources::drift(latest, now)) else {
+        return Ok(None);
+    };
+    match on_change(base) {
+        Some(ChangedSources::Refuse) => Err(refused(drift)),
+        Some(ChangedSources::Report) | None => Ok(Some(drift)),
+    }
 }
 
 /// The step report's plan line: the revision the step was made under, and who approved it.
@@ -2837,6 +2987,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
                 key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(""),
+                sources: None,
                 plan: "1. Add the form.",
                 related: &[],
                 approval: None,
@@ -3519,6 +3670,130 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             run.open_issue(None, None),
             Err(StepError::NoRecordedBranch { .. })
         ));
+    }
+
+    /// A checkout whose contract reads `criteria.md` at the base branch's head as its requirement
+    /// sources, doing `on_change` when they change, and opens pull requests by printing a URL; and
+    /// a way to change the criteria on the remote's `main` from another clone.
+    fn sourced(root: &Path, on_change: &str) -> (PathBuf, StepTools, impl Fn(&str)) {
+        let contract = format!(
+            "version = 0\n[requirements]\nrun = 'git show \"$STEPRAIL_BASE_BRANCH_HEAD:criteria.md\"'\non_change = \"{on_change}\"\n[pull_request]\nrun = \"echo https://example.com/pull/1\"\n"
+        );
+        let (work, tools) = checkout_with(
+            root,
+            &[
+                ("steprail.toml", &contract),
+                ("criteria.md", "Sign in with Google.\n"),
+            ],
+        );
+        git(
+            root,
+            &[
+                "clone",
+                "--quiet",
+                root.join("remote.git").to_str().unwrap(),
+                "planner",
+            ],
+        );
+        let planner = root.join("planner");
+        let change = move |criteria: &str| {
+            fs::write(planner.join("criteria.md"), criteria).unwrap();
+            git(
+                &planner,
+                &[
+                    "-c",
+                    "user.name=Lee",
+                    "-c",
+                    "user.email=lee@example.com",
+                    "commit",
+                    "--quiet",
+                    "--all",
+                    "--message",
+                    "Change the criteria",
+                ],
+            );
+            git(&planner, &["push", "--quiet", "origin", "main"]);
+        };
+        (work, tools, change)
+    }
+
+    #[test]
+    fn changed_requirement_sources_refuse_the_step_and_the_hand_over_until_a_revision_answers_them()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools, change) = sourced(root.path(), "refuse");
+        tools.post_plan("1. Add the form.", &[]).unwrap();
+        let first = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(first.contains(" sources="), "{first}");
+        fs::write(root.path().join("timeline.json"), timeline_of(&[&first])).unwrap();
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
+
+        change("Sign in with Google or GitHub.\n");
+        assert!(matches!(
+            tools.open_pull_request("Sign-in", ""),
+            Err(StepError::PullRequestSourcesChanged(Drift::Changed {
+                number: 1
+            }))
+        ));
+        fs::write(
+            root.path().join("timeline.json"),
+            timeline_of(&["```steprail\nplan-revision version=0 number=1"]),
+        )
+        .unwrap();
+        assert!(matches!(
+            tools.open_pull_request("Sign-in", ""),
+            Err(StepError::PullRequestSourcesUncompared(_))
+        ));
+        fs::write(root.path().join("timeline.json"), timeline_of(&[&first])).unwrap();
+        fs::write(work.join("sign-in.txt"), "form, both providers").unwrap();
+        assert!(matches!(
+            tools.finish_step("Add GitHub", "", &[], None),
+            Err(StepError::SourcesChanged(Drift::Changed { number: 1 }))
+        ));
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "1\n"
+        );
+
+        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
+        assert!(
+            told.starts_with("Posted plan revision 2 on APP-12."),
+            "{told}"
+        );
+        let second = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            second.contains("\n- 저장소의 요구사항 출처가 바뀌었습니다."),
+            "{second}"
+        );
+        fs::write(
+            root.path().join("timeline.json"),
+            timeline_of(&[&first, &second]),
+        )
+        .unwrap();
+        tools.finish_step("Add GitHub", "", &[], None).unwrap();
+        tools.open_pull_request("Sign-in", "").unwrap();
+    }
+
+    #[test]
+    fn changed_requirement_sources_are_reported_on_a_step_that_goes_on() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools, change) = sourced(root.path(), "report");
+        tools.post_plan("1. Add the form.", &[]).unwrap();
+        let first = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        fs::write(root.path().join("timeline.json"), timeline_of(&[&first])).unwrap();
+        change("Sign in with Google or GitHub.\n");
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        let told = tools.finish_step("Add the form", "", &[], None).unwrap();
+        assert!(
+            told.contains("Committed under the plan as it was, but the repository's requirement sources changed after plan revision 1;"),
+            "{told}"
+        );
+        let report = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        assert!(
+            report.contains("플랜 리비전 1 뒤에 저장소의 요구사항 출처가 바뀌었습니다. 이 단계는 그 리비전의 플랜대로 커밋했습니다."),
+            "{report}"
+        );
     }
 
     #[test]

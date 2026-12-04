@@ -7,6 +7,7 @@ use crate::git::{CommitSha, LoggedCommit};
 use crate::issue_comment::{self, Ask};
 use crate::marker;
 use crate::pictures::PictureComparison;
+use crate::requirement_sources::Drift;
 use steprail_multica::{IssueKey, TimelineEntry};
 
 /// How many outside commits, or places pictured the same, a step report lists before it only
@@ -37,6 +38,9 @@ pub(crate) struct StepReport<'a> {
     pub(crate) overlaps: Option<Overlaps<'a>>,
     /// The agent CLI that ended the step, or `None` when it named none a report can carry.
     pub(crate) agent_cli: Option<&'a AgentCli>,
+    /// How the requirement sources stood to the plan revision the step was made under, when they
+    /// no longer matched it and the contract lets the step go on.
+    pub(crate) sources: Option<Drift>,
 }
 
 pub(crate) enum Overlaps<'a> {
@@ -223,6 +227,12 @@ impl StepReport<'_> {
     /// What the people following the issue should look into: what did not go as a step should.
     fn to_check(&self) -> Vec<String> {
         let mut items = Vec::new();
+        if let Some(drift) = self.sources {
+            items.push(format!(
+                "{} 이 단계는 그 리비전의 플랜대로 커밋했습니다.",
+                drift.in_korean()
+            ));
+        }
         if self.push == Push::Failed {
             items.push(
                 "원격 저장소에 올렸다는 답을 받지 못해, 원격 저장소에 이 커밋이 없을 수 있습니다."
@@ -453,6 +463,7 @@ mod tests {
                 version: "2.1.336".to_owned(),
                 session: Some("3d4ea54a-b23f-4cbf-83d5-3c819cb0d724".to_owned()),
             }),
+            sources: None,
         };
         assert_eq!(
             report.to_string(),
@@ -509,6 +520,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
                 pictures: None,
                 overlaps: None,
                 agent_cli: None,
+                sources: None,
             }
             .to_string()
         };
@@ -543,6 +555,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
             pictures: None,
             overlaps: None,
             agent_cli: None,
+            sources: None,
         }
         .to_string();
         assert_eq!(shown.matches("- `abcdef` x\n").count(), LISTED);
@@ -579,6 +592,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
             pictures: Some(Pictures::Compared(&comparison)),
             overlaps: None,
             agent_cli: None,
+            sources: None,
         }
         .to_string();
         assert!(
@@ -610,6 +624,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
                 pictures,
                 overlaps: None,
                 agent_cli: None,
+                sources: None,
             }
             .to_string()
         };

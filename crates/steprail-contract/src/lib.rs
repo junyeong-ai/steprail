@@ -11,8 +11,8 @@ mod values;
 
 pub use pictures::{ManifestError, Picture, PictureManifest};
 pub use repo_contract::{
-    Approval, Approver, Check, CheckWhen, ContractError, Evidence, PicturesCommand,
-    PullRequestCommand, RepoContract, SetupCommand, Writable,
+    Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, PicturesCommand,
+    PullRequestCommand, RepoContract, RequirementsCommand, SetupCommand, Writable,
 };
 pub use schemas::{ContractSchema, schemas};
 pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};

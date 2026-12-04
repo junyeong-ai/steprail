@@ -8,7 +8,7 @@ use steprail_multica::{
     ActivityId, Actor, Issue, StatusCatalog, StatusChange, StatusKey, TimelineEntry, UserId,
 };
 
-use crate::plan_revision::{PlanRevision, Requirements};
+use crate::plan_revision::{PlanRevision, Requirements, Sources};
 
 /// The identity the step tools write to Multica as, whose own moves approve nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,15 +62,21 @@ pub(crate) enum Unapproved {
     Edited { number: u32, by: String },
     /// The issue's description changed after the revision was posted.
     RequirementsChanged { number: u32 },
+    /// The repository's requirement sources changed after the revision was posted, or the revision
+    /// records none.
+    SourcesChanged { number: u32 },
 }
 
-/// Judges the latest of `revisions` against the status changes after it in `timeline`.
+/// Judges the latest of `revisions` against the status changes after it in `timeline`, and against
+/// `sources`, the repository's requirement sources as they are now, when they were read; without
+/// them the sources are not compared.
 pub(crate) fn judge(
     timeline: &[TimelineEntry],
     revisions: &[PlanRevision],
     issue: &Issue,
     catalog: &StatusCatalog,
     writer: Option<&Writer>,
+    sources: Option<&Sources>,
 ) -> Result<Approved, Unapproved> {
     let Some(revision) = revisions.last() else {
         return Err(Unapproved::NoRevision);
@@ -134,6 +140,9 @@ pub(crate) fn judge(
     if Requirements::of(&issue.description) != revision.requirements {
         return Err(Unapproved::RequirementsChanged { number });
     }
+    if sources.is_some_and(|now| revision.sources.as_ref() != Some(now)) {
+        return Err(Unapproved::SourcesChanged { number });
+    }
     Ok(approved)
 }
 
@@ -163,6 +172,9 @@ impl Unapproved {
                 format!("승인 뒤에 리비전 댓글이 고쳐졌습니다(승인한 사람 {by})")
             }
             Self::RequirementsChanged { .. } => "리비전 뒤에 이슈 설명이 바뀌었습니다".to_owned(),
+            Self::SourcesChanged { .. } => {
+                "리비전 뒤에 저장소의 요구사항 출처가 바뀌었습니다".to_owned()
+            }
         }
     }
 }
@@ -209,6 +221,10 @@ impl fmt::Display for Unapproved {
             Self::RequirementsChanged { number } => write!(
                 f,
                 "the issue's description changed after plan revision {number} was posted, so its approval no longer holds; post a plan revision for the description as it is now"
+            ),
+            Self::SourcesChanged { number } => write!(
+                f,
+                "the repository's requirement sources changed after plan revision {number} was posted, or it records none, so its approval no longer holds; read the sources and post a plan revision for them as they are now"
             ),
         }
     }
@@ -264,6 +280,7 @@ mod tests {
                 key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(DESCRIPTION),
+                sources: None,
                 plan: "1. Add the form.",
                 related: &[],
                 approval: None,
@@ -355,7 +372,40 @@ mod tests {
             &issue(status, description),
             &catalog(),
             Some(writer),
+            None,
         )
+    }
+
+    #[test]
+    fn an_approval_lapses_when_the_requirement_sources_changed_or_were_never_recorded() {
+        let (entries, mut revisions) = timeline_by(
+            member("kim"),
+            1,
+            vec![parked(), moved(member("lee"), "backlog", "todo", 3)],
+        );
+        let now = Sources::of(b"criteria 2");
+        let judged = |revisions: &[PlanRevision], sources: Option<&Sources>| {
+            judge(
+                &entries,
+                revisions,
+                &issue("todo", DESCRIPTION),
+                &catalog(),
+                Some(&person()),
+                sources,
+            )
+        };
+        assert_eq!(
+            judged(&revisions, Some(&now)),
+            Err(Unapproved::SourcesChanged { number: 1 })
+        );
+        revisions[0].sources = Some(Sources::of(b"criteria 1"));
+        assert_eq!(
+            judged(&revisions, Some(&now)),
+            Err(Unapproved::SourcesChanged { number: 1 })
+        );
+        assert!(judged(&revisions, None).is_ok());
+        revisions[0].sources = Some(now.clone());
+        assert!(judged(&revisions, Some(&now)).is_ok());
     }
 
     /// The approval of revision 1 by `user`'s move at minute 3.
@@ -403,6 +453,7 @@ mod tests {
                 &issue("todo", DESCRIPTION),
                 &catalog(),
                 writer,
+                None,
             )
         };
         assert_eq!(
@@ -518,7 +569,8 @@ mod tests {
                 &[],
                 &issue("todo", DESCRIPTION),
                 &catalog(),
-                Some(&person())
+                Some(&person()),
+                None,
             ),
             Err(Unapproved::NoRevision)
         );

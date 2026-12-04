@@ -1,6 +1,6 @@
 //! What a maintainer meets when `steprail.toml` is right, and when it is wrong.
 
-use steprail_contract::{Approver, CheckWhen, ContractError, RepoContract};
+use steprail_contract::{Approver, ChangedSources, CheckWhen, ContractError, RepoContract};
 
 const FULL: &str = r#"
 version = 0
@@ -29,6 +29,10 @@ run = "cargo clippy -- -D warnings"
 
 [approval]
 plan = "another_member"
+
+[requirements]
+run = "scripts/requirement-sources"
+on_change = "refuse"
 "#;
 
 #[test]
@@ -69,10 +73,24 @@ fn a_contract_reads_with_its_defaults() {
         .collect();
     assert_eq!(checks, [("unit-tests", 1800), ("lint", 600)]);
     assert_eq!(contract.approval.plan, Some(Approver::AnotherMember));
+    let requirements = contract.requirements.unwrap();
+    assert_eq!(
+        (
+            requirements.run.as_ref(),
+            requirements.timeout.duration().as_secs().unsigned_abs(),
+            requirements.on_change
+        ),
+        ("scripts/requirement-sources", 600, ChangedSources::Refuse)
+    );
 
     let bare = RepoContract::parse("version = 0").unwrap();
     assert!(bare.setup.is_empty() && bare.writable.is_empty() && bare.checks.is_empty());
-    assert_eq!(bare.approval.plan, None);
+    assert_eq!((bare.approval.plan, bare.requirements), (None, None));
+    let reported = RepoContract::parse("version = 0\n[requirements]\nrun = \"true\"\n").unwrap();
+    assert_eq!(
+        reported.requirements.unwrap().on_change,
+        ChangedSources::Report
+    );
 }
 
 #[test]

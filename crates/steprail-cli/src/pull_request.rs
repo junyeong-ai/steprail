@@ -15,6 +15,7 @@ use crate::checks::Passed;
 use crate::git::{CommitSha, LoggedCommit};
 use crate::issue_comment::{self, Ask};
 use crate::plan_revision::PlanRevision;
+use crate::requirement_sources::Drift;
 use crate::step_report::{self, Pictured};
 use crate::timeout::{Failed, run_bounded};
 use crate::{marker, output};
@@ -153,6 +154,9 @@ pub(crate) struct PullRequestReport<'a> {
     /// Where the pictures of the change are, or `None` when the repository declares no pictures
     /// command.
     pub(crate) pictures: Option<PicturesAt<'a>>,
+    /// How the requirement sources stood to the latest plan revision, when they no longer matched
+    /// it and the contract lets the work be handed over.
+    pub(crate) sources: Option<Drift>,
 }
 
 /// What the issue's timeline holds for a review summary.
@@ -329,6 +333,12 @@ impl fmt::Display for PullRequestReport<'_> {
                 "플랜 리비전을 읽지 못해 플랜이 승인되었는지 확인하지 못했습니다.".to_owned(),
             ),
             PlanState::None | PlanState::NotNeeded { .. } | PlanState::Approved { .. } => {}
+        }
+        if let Some(drift) = self.sources {
+            asks.push(format!(
+                "{} 이 풀 리퀘스트는 그 리비전의 플랜대로 만든 것입니다.",
+                drift.in_korean()
+            ));
         }
         let ask = Ask {
             label: "리뷰",
@@ -613,6 +623,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
             commits,
             plan,
             pictures,
+            sources: None,
         }
         .to_string()
     }
@@ -625,6 +636,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
                 key: &IssueKey::from("APP-12"),
                 number: 2,
                 requirements: &plan_revision::Requirements::of(""),
+                sources: None,
                 plan: "1. Add the form.",
                 related: &[],
                 approval: None,
@@ -649,6 +661,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
             pictures: Some(step_report::Pictures::Compared(&comparison)),
             overlaps: None,
             agent_cli: None,
+            sources: None,
         };
         vec![
             comment("revision-2", &revision, false),
@@ -698,6 +711,7 @@ printf 'https://example.com/app/pull/7\n\n'"#,
                 read.map(|reviewed| reviewed.timeline.as_slice()),
                 &base_now,
             )),
+            sources: None,
         };
         assert_eq!(
             report.to_string(),

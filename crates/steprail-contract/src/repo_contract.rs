@@ -36,6 +36,10 @@ pub struct RepoContract {
     /// Opens or updates the issue branch's pull request when the agent hands the work over for
     /// review. Without it, the step tools open none and the branch waits on the remote.
     pub pull_request: Option<PullRequestCommand>,
+    /// Reads the requirements the repository keeps in its own files, which each plan revision is
+    /// bound to beside the issue's description. Without it, a plan revision answers the
+    /// description alone.
+    pub requirements: Option<RequirementsCommand>,
 }
 
 /// Whose approval the work needs.
@@ -140,6 +144,48 @@ impl PullRequestCommand {
     /// The variable that holds the base branch, the pull request's base: the branch the issue's
     /// project pins its repository to, or else the remote's default branch.
     pub const BASE_BRANCH_VARIABLE: &str = "STEPRAIL_BASE_BRANCH";
+}
+
+/// The command that reads the repository's requirement sources: the files where it keeps what the
+/// work must do. It prints what they say for the linked issue, and the step tools take the SHA-256
+/// of everything it prints as their digest. They run it at the checkout's root, outside any
+/// sandbox, after fetching the base branch, and it reads the sources as the base branch holds them
+/// at the commit `STEPRAIL_BASE_BRANCH_HEAD` names, so a change published there is seen before this
+/// branch takes it in. It also reads the issue key, the issue branch and the base branch from
+/// `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. A plan revision records
+/// the digest; when it differs from the digest at a later step, the revision's approval lapses as it
+/// does when the issue's description changes, and `on_change` says what else happens.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequirementsCommand {
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
+    /// What a step and a hand-over for review do when the sources changed since the latest plan
+    /// revision.
+    #[serde(default)]
+    pub on_change: ChangedSources,
+}
+
+impl RequirementsCommand {
+    /// The variable that holds the commit the remote's base branch is at, fetched just before the
+    /// command runs.
+    pub const BASE_BRANCH_HEAD_VARIABLE: &str = "STEPRAIL_BASE_BRANCH_HEAD";
+}
+
+/// What happens when the requirement sources changed since the latest plan revision.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangedSources {
+    /// The step is committed and the hand-over goes ahead; the step tools' answer, the step report
+    /// and the review summary say the sources changed since that revision.
+    #[default]
+    Report,
+    /// The step is not committed and the work is not handed over until a plan revision for the
+    /// sources as they are now is posted.
+    Refuse,
 }
 
 /// A command that prepares a fresh checkout.

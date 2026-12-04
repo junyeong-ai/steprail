@@ -28,6 +28,21 @@
         }
       ]
     },
+    "ChangedSources": {
+      "description": "What happens when the requirement sources changed since the latest plan revision.",
+      "oneOf": [
+        {
+          "const": "report",
+          "description": "The step is committed and the hand-over goes ahead; the step tools' answer, the step report\nand the review summary say the sources changed since that revision.",
+          "type": "string"
+        },
+        {
+          "const": "refuse",
+          "description": "The step is not committed and the work is not handed over until a plan revision for the\nsources as they are now is posted.",
+          "type": "string"
+        }
+      ]
+    },
     "Check": {
       "additionalProperties": false,
       "description": "A check.",
@@ -129,6 +144,28 @@
       ],
       "type": "object"
     },
+    "RequirementsCommand": {
+      "additionalProperties": false,
+      "description": "The command that reads the repository's requirement sources: the files where it keeps what the\nwork must do. It prints what they say for the linked issue, and the step tools take the SHA-256\nof everything it prints as their digest. They run it at the checkout's root, outside any\nsandbox, after fetching the base branch, and it reads the sources as the base branch holds them\nat the commit `STEPRAIL_BASE_BRANCH_HEAD` names, so a change published there is seen before this\nbranch takes it in. It also reads the issue key, the issue branch and the base branch from\n`STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. A plan revision records\nthe digest; when it differs from the digest at a later step, the revision's approval lapses as it\ndoes when the issue's description changes, and `on_change` says what else happens.",
+      "properties": {
+        "on_change": {
+          "$ref": "#/$defs/ChangedSources",
+          "description": "What a step and a hand-over for review do when the sources changed since the latest plan\nrevision."
+        },
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
     "Run": {
       "description": "A command line, run with `sh -c` at the checkout's root.",
       "minLength": 1,
@@ -216,6 +253,17 @@
         }
       ],
       "description": "Opens or updates the issue branch's pull request when the agent hands the work over for\nreview. Without it, the step tools open none and the branch waits on the remote."
+    },
+    "requirements": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RequirementsCommand"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Reads the requirements the repository keeps in its own files, which each plan revision is\nbound to beside the issue's description. Without it, a plan revision answers the\ndescription alone."
     },
     "setup": {
       "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",

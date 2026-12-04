@@ -18,6 +18,7 @@ mod output;
 mod pictures;
 mod plan_revision;
 mod pull_request;
+mod requirement_sources;
 mod setup;
 mod sha256;
 mod smoke;

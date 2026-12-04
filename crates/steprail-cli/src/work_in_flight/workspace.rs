@@ -195,8 +195,9 @@ fn from_timeline(
 }
 
 /// The issue's latest plan revision, judged as the step tools judge it before committing a step,
-/// short of the rule only the session that commits can apply: that its own identity did not make
-/// the approving move.
+/// short of the rules only the session that commits can apply: that its own identity did not make
+/// the approving move, and that the repository's requirement sources, which only its checkout can
+/// read, did not change since.
 fn latest_revision(
     timeline: &[TimelineEntry],
     issue: &Issue,
@@ -212,7 +213,7 @@ fn latest_revision(
     let approval = match latest.approver {
         None => ApprovalState::NotNeeded,
         Some(Approver::AnotherMember) => {
-            match approval::judge(timeline, &revisions, issue, catalog, None) {
+            match approval::judge(timeline, &revisions, issue, catalog, None, None) {
                 Ok(approved) => ApprovalState::Approved(approved),
                 Err(unapproved) => ApprovalState::Unapproved(unapproved),
             }
@@ -745,6 +746,7 @@ esac
                 key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(""),
+                sources: None,
                 plan: "1. Add it.",
                 related,
                 approval: Some(NeededApproval {

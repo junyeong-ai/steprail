@@ -35,6 +35,26 @@ impl Requirements {
     }
 }
 
+/// The digest of what the repository's requirements command printed for a plan revision: the
+/// requirement sources the plan answers beside the issue's description. An approval lapses when the
+/// sources no longer match it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sources(String);
+
+impl Sources {
+    pub(crate) fn of(printed: &[u8]) -> Self {
+        Self(sha256::hex(printed))
+    }
+}
+
+/// Whether `text` is a SHA-256 digest as a marker writes one: 64 lowercase hexadecimal digits.
+fn is_digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// How a plan relates to another issue's work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +122,8 @@ pub(crate) struct Draft<'a> {
     pub(crate) key: &'a IssueKey,
     pub(crate) number: u32,
     pub(crate) requirements: &'a Requirements,
+    /// The requirement sources it answers, when the repository contract declares them.
+    pub(crate) sources: Option<&'a Sources>,
     pub(crate) plan: &'a str,
     pub(crate) related: &'a [Related],
     /// The approval it needs, when the repository contract wants plan revisions approved.
@@ -121,6 +143,8 @@ pub(crate) struct PlanRevision {
     pub(crate) number: u32,
     /// The requirements it answers.
     pub(crate) requirements: Requirements,
+    /// The requirement sources it answers, when the repository contract declared them.
+    pub(crate) sources: Option<Sources>,
     /// The other issues it names, as its marker records them.
     pub(crate) related: Vec<NamedRelation>,
     /// Who must approve it, as its marker records; `None` when the repository contract wanted no
@@ -191,16 +215,19 @@ pub(crate) fn dropped_relations<'a>(
 }
 
 impl PlanRevision {
-    /// Whether posting `plan` with `related` for `requirements` would only repeat this revision. A
-    /// revision for a description that changed since this one is not a repeat, since an approval
-    /// of this one has lapsed. The notes are not compared, since the marker does not keep them.
+    /// Whether posting `plan` with `related` for `requirements` and `sources` would only repeat
+    /// this revision. A revision for a description or sources that changed since this one is not a
+    /// repeat, since an approval of this one has lapsed. The notes are not compared, since the
+    /// marker does not keep them.
     pub(crate) fn repeated_by(
         &self,
         requirements: &Requirements,
+        sources: Option<&Sources>,
         plan: &str,
         related: &[Related],
     ) -> bool {
         self.requirements == *requirements
+            && self.sources.as_ref() == sources
             && self.plan == plan
             && new_relations(related, Some(self)).next().is_none()
             && dropped_relations(related, self).next().is_none()
@@ -293,6 +320,7 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         key,
         number,
         requirements,
+        sources,
         plan,
         related,
         approval,
@@ -301,6 +329,9 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         "version={VERSION} number={number} requirements={}",
         requirements.0
     );
+    if let Some(sources) = sources {
+        let _ = write!(marker, " sources={}", sources.0);
+    }
     if !related.is_empty() {
         let pairs: Vec<String> = related
             .iter()
@@ -363,7 +394,7 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         }
     }
     if let Some(previous) = previous {
-        write_changes(&mut text, requirements, plan, related, previous);
+        write_changes(&mut text, requirements, *sources, plan, related, previous);
     }
     text
 }
@@ -387,6 +418,7 @@ fn approver_named(name: &str) -> Option<Approver> {
 fn write_changes(
     text: &mut String,
     requirements: &Requirements,
+    sources: Option<&Sources>,
     plan: &str,
     related: &[Related],
     previous: &PlanRevision,
@@ -408,13 +440,20 @@ fn write_changes(
         .map(|named| format!("{} {}", named.relation.label(), named.key))
         .collect();
     let described = previous.requirements != *requirements;
-    if described || !added.is_empty() || !dropped.is_empty() {
+    let other_sources = sources.is_some() && previous.sources.as_ref() != sources;
+    if described || other_sources || !added.is_empty() || !dropped.is_empty() {
         text.push('\n');
     }
     if described {
         let _ = writeln!(
             text,
             "- 이슈 설명이 바뀌었습니다. 이 리비전은 지금의 설명에 답합니다."
+        );
+    }
+    if other_sources {
+        let _ = writeln!(
+            text,
+            "- 저장소의 요구사항 출처가 바뀌었습니다. 이 리비전은 지금의 출처에 답합니다."
         );
     }
     if !added.is_empty() {
@@ -460,6 +499,7 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
         |Fields {
              number,
              requirements,
+             sources,
              related,
              approver,
          }| {
@@ -472,6 +512,7 @@ fn read(comment: &Comment) -> Option<Result<PlanRevision, PlanError>> {
             PlanRevision {
                 number,
                 requirements,
+                sources,
                 related,
                 approver,
                 plan: plan.join("\n").trim().to_owned(),
@@ -507,15 +548,22 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
         .filter(|number| *number > 0)
         .ok_or_else(|| malformed("its `number` is not a positive number".to_owned()))?;
     let requirements = value("requirements")?;
-    if requirements.len() != 64
-        || !requirements
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if !is_digest(requirements) {
         return Err(malformed(
             "its `requirements` is not a SHA-256 digest".to_owned(),
         ));
     }
+    let sources = field("sources")
+        .map(|sources| {
+            if is_digest(sources) {
+                Ok(Sources(sources.to_owned()))
+            } else {
+                Err(malformed(
+                    "its `sources` is not a SHA-256 digest".to_owned(),
+                ))
+            }
+        })
+        .transpose()?;
     let mut related = Vec::new();
     for pair in field("related")
         .into_iter()
@@ -545,6 +593,7 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
     Ok(Fields {
         number,
         requirements: Requirements(requirements.to_owned()),
+        sources,
         related,
         approver,
     })
@@ -554,6 +603,7 @@ fn fields_of(fields: &str, comment: &Comment) -> Result<Fields, PlanError> {
 struct Fields {
     number: u32,
     requirements: Requirements,
+    sources: Option<Sources>,
     related: Vec<NamedRelation>,
     approver: Option<Approver>,
 }
@@ -594,10 +644,42 @@ mod tests {
             key: &KEY,
             number,
             requirements,
+            sources: None,
             plan,
             related,
             approval,
         }
+    }
+
+    #[test]
+    fn a_revision_records_the_requirement_sources_and_a_change_of_them_is_not_a_repeat() {
+        let requirements = Requirements::of("Sign in with Google.");
+        let (before, now) = (Sources::of(b"criteria 1"), Sources::of(b"criteria 2"));
+        let first = Draft {
+            sources: Some(&before),
+            ..draft(1, &requirements, PLAN, &[], None)
+        };
+        let posted = revisions(&[comment("c1", &render(&first, None), false)])
+            .unwrap()
+            .remove(0);
+        assert_eq!(posted.sources.as_ref(), Some(&before));
+        assert!(posted.repeated_by(&requirements, Some(&before), PLAN, &[]));
+        assert!(!posted.repeated_by(&requirements, Some(&now), PLAN, &[]));
+        let second = Draft {
+            sources: Some(&now),
+            ..draft(2, &requirements, PLAN, &[], None)
+        };
+        assert!(render(&second, Some(&posted)).contains(
+            "\n- 저장소의 요구사항 출처가 바뀌었습니다. 이 리비전은 지금의 출처에 답합니다.\n"
+        ));
+        let unrecorded = revisions(&[comment(
+            "c2",
+            &render(&draft(1, &requirements, PLAN, &[], None), None),
+            false,
+        )])
+        .unwrap()
+        .remove(0);
+        assert_eq!(unrecorded.sources, None);
     }
 
     fn named(key: &str, relation: Relation) -> NamedRelation {

@@ -127,6 +127,7 @@ fn act(multica: &Multica, run: &RunContext) -> Result<(), SmokeError> {
             key: &issue.key,
             number: 1,
             requirements: &Requirements::of(&issue.description),
+            sources: None,
             plan: PROBE_PLAN,
             related: &[],
             approval: None,
@@ -457,6 +458,7 @@ fn judge(
                 issue,
                 catalog,
                 Some(&Writer::Agent),
+                None,
             ) {
                 Ok(_) => None,
                 Err(unapproved) => Some(unapproved.to_string()),
@@ -470,6 +472,7 @@ fn judge(
                 issue,
                 catalog,
                 Some(&Writer::Member(me.id.clone())),
+                None,
             ) {
                 Err(Unapproved::ByWriter { .. }) => None,
                 other => Some(format!("judged {other:?}")),
@@ -523,6 +526,7 @@ mod tests {
                 key: &IssueKey::from("APP-12"),
                 number: 1,
                 requirements: &Requirements::of(DESCRIPTION),
+                sources: None,
                 plan: PROBE_PLAN,
                 related: &[],
                 approval: None,

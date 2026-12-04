@@ -359,6 +359,13 @@ impl Git {
             .map(str::to_owned))
     }
 
+    /// The commit the remote's `branch` is at, as last fetched.
+    pub(crate) fn fetched_head(&self, branch: &str) -> Result<CommitSha, GitError> {
+        let reference = format!("{}^{{commit}}", remote_ref(branch));
+        let args = ["rev-parse", "--verify", reference.as_str()];
+        sha(&args, self.success(&args)?)
+    }
+
     /// The commit HEAD is at.
     pub(crate) fn head(&self) -> Result<CommitSha, GitError> {
         let args = ["rev-parse", "HEAD"];
