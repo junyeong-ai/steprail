@@ -11,6 +11,7 @@ use crate::ids::{
     ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
     UserId,
 };
+use crate::repository::RepositoryIdentity;
 use crate::run::RunContext;
 
 /// The `multica` CLI, signed in as its environment says. In a run it reads the run token, the
@@ -438,6 +439,14 @@ pub struct Repository {
     pub url: String,
     /// The branch, tag or commit the project checks out instead of the remote's default branch.
     pub pinned_ref: Option<String>,
+}
+
+impl Repository {
+    /// The repository its URL names, as Multica tells repositories apart.
+    #[must_use]
+    pub fn identity(&self) -> RepositoryIdentity {
+        RepositoryIdentity::of_url(&self.url)
+    }
 }
 
 /// Why a `multica` call gave no answer Steprail can use.

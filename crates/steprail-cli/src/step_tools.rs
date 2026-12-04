@@ -12,8 +12,8 @@ use steprail_contract::{
     PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
-    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue, RunContext, RunId,
-    RunStart, StatusKey, TimelineEntry,
+    Actor, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewIssue,
+    RepositoryIdentity, RunContext, RunId, RunStart, StatusKey, TimelineEntry,
 };
 use tempfile::TempDir;
 
@@ -399,9 +399,17 @@ impl StepTools {
         }
         let project = self.multica.project(project)?;
         let base_branch = BaseBranch::of_project(&self.multica, &self.git, Some(&project.id))?;
+        let repository = self.git.repository()?;
         let catalog = self.multica.status_catalog()?;
         if let Some(branch) = branch {
-            issue_branch::claim(&self.multica, &catalog, None, branch, base_branch.name())?;
+            issue_branch::claim(
+                &self.multica,
+                &catalog,
+                None,
+                branch,
+                base_branch.name(),
+                &repository,
+            )?;
         }
         let issue = self.multica.create_issue(&NewIssue {
             title,
@@ -424,13 +432,14 @@ impl StepTools {
                 Some(&issue.id),
                 &branch,
                 base_branch.name(),
+                &repository,
             )
             .map_err(not_made)?;
             branch
         };
         let followed =
             issue_branch::follow(&self.git, &branch, Checkout::Person).map_err(not_made)?;
-        self.record_branch(&issue, &branch)?;
+        self.record_branch(&issue, &branch, &repository)?;
         Ok(format!(
             "Created {key} ({id}) and linked this session to it on the branch `{branch}`, {how}, which the issue now records. \
              Uncommitted changes came along. {base} End each step with finish_step.",
@@ -441,9 +450,15 @@ impl StepTools {
         ))
     }
 
-    /// Records `branch` as `issue`'s, once the checkout is on it.
-    fn record_branch(&self, issue: &Issue, branch: &str) -> Result<(), StepError> {
-        issue_branch::record(&self.multica, &issue.id, branch).map_err(|source| {
+    /// Records `branch` in `repository` as `issue`'s, once the checkout is on it, as far as the
+    /// issue does not record them yet.
+    fn record_branch(
+        &self,
+        issue: &Issue,
+        branch: &str,
+        repository: &RepositoryIdentity,
+    ) -> Result<(), StepError> {
+        issue_branch::record(&self.multica, issue, branch, repository).map_err(|source| {
             StepError::BranchNotRecorded {
                 key: issue.key.clone(),
                 branch: branch.to_owned(),
@@ -452,9 +467,15 @@ impl StepTools {
         })
     }
 
-    /// The branch `issue` works on: the one it records, or else `asked` or the issue key's, checked
-    /// before the issue records it; and whether it records none yet.
-    fn branch_of(&self, issue: &Issue, asked: Option<&str>) -> Result<(String, bool), StepError> {
+    /// The branch `issue` works on in `repository`: the one it records, or else `asked` or the
+    /// issue key's, checked before the issue records it.
+    fn branch_of(
+        &self,
+        issue: &Issue,
+        asked: Option<&str>,
+        repository: &RepositoryIdentity,
+    ) -> Result<String, StepError> {
+        issue_branch::in_repository(issue, repository)?;
         match (issue_branch::recorded(issue)?, asked) {
             (Some(recorded), Some(asked)) if recorded != asked => {
                 Err(StepError::Branch(BranchError::Differs {
@@ -462,7 +483,7 @@ impl StepTools {
                     recorded: recorded.to_owned(),
                 }))
             }
-            (Some(recorded), _) => Ok((recorded.to_owned(), false)),
+            (Some(recorded), _) => Ok(recorded.to_owned()),
             (None, asked) => {
                 let branch =
                     asked.map_or_else(|| issue_branch::default_name(&issue.key), str::to_owned);
@@ -473,8 +494,9 @@ impl StepTools {
                     Some(&issue.id),
                     &branch,
                     base_branch.name(),
+                    repository,
                 )?;
-                Ok((branch, true))
+                Ok(branch)
             }
         }
     }
@@ -512,11 +534,10 @@ impl StepTools {
             (None, None) => (self.linked()?.issue, Followed::Stayed),
             (None, Some(key)) => {
                 let issue = self.multica.issue(key)?;
-                let (branch, unrecorded) = self.branch_of(&issue, branch)?;
+                let repository = self.git.repository()?;
+                let branch = self.branch_of(&issue, branch, &repository)?;
                 let followed = issue_branch::follow(&self.git, &branch, Checkout::Person)?;
-                if unrecorded {
-                    self.record_branch(&issue, &branch)?;
-                }
+                self.record_branch(&issue, &branch, &repository)?;
                 (issue, followed)
             }
         };
@@ -1545,7 +1566,8 @@ impl StepTools {
             });
         }
         let branch = current.ok_or(StepError::NotLinked)?;
-        let listed = issue_branch::issue_on(&self.multica, &branch)?.ok_or(StepError::NotLinked)?;
+        let listed = issue_branch::issue_on(&self.multica, &branch, &self.git.repository()?)?
+            .ok_or(StepError::NotLinked)?;
         Ok(Linked {
             // Read by itself, the issue names the issues waiting on it, which a listing leaves out.
             issue: self.multica.issue(listed.id.as_ref())?,
@@ -2443,6 +2465,7 @@ esac
             issue("issue-9", "APP-12", "in_progress", "none", Some("steprail/APP-12")),
             issue("issue-7", "APP-7", "in_progress", "low", Some("worktree-form")),
             issue("issue-10", "APP-10", "todo", "none", Some("steprail/APP-10")),
+            serde_json::json!({"id": "issue-11", "identifier": "APP-11", "title": "APP-11", "status": "todo", "priority": "none", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-form", "steprail.repository": "example.com/acme/other"}}),
         ], "has_more": false});
         fs::write(root.path().join("issues.json"), issues.to_string()).unwrap();
 
@@ -2462,7 +2485,8 @@ esac
                 && listed.contains("- APP-9 ")
                 && listed.contains("It records no branch yet")
                 && listed.contains("Its branch `steprail/APP-10` is not pushed")
-                && listed.contains("Its branch `worktree-form` changed 1 paths: `form.txt`"),
+                && listed.contains("Its branch `worktree-form` changed 1 paths: `form.txt`")
+                && listed.contains("It records its branch in another repository, `example.com/acme/other`, so its paths are not compared"),
             "{listed}"
         );
         assert_eq!(
@@ -3532,9 +3556,14 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             opened.contains("Branch: `worktree-reset`, where the checkout already was"),
             "{opened}"
         );
+        let remote = root.path().join("remote.git");
+        let remote = remote.to_str().unwrap();
         assert_eq!(
             fs::read_to_string(&written).unwrap(),
-            "issue\nmetadata\nset\nissue-13\n--key\nsteprail.branch\n--value\nworktree-reset\n--type\nstring\n--output\njson\n"
+            format!(
+                "issue\nmetadata\nset\nissue-13\n--key\nsteprail.branch\n--value\nworktree-reset\n--type\nstring\n--output\njson\n\
+                 issue\nmetadata\nset\nissue-13\n--key\nsteprail.repository\n--value\n{remote}\n--type\nstring\n--output\njson\n"
+            )
         );
 
         fs::remove_file(&written).unwrap();
@@ -3547,6 +3576,17 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             git(&work, &["branch", "--show-current"]),
             "steprail/APP-12\n"
         );
+        assert_eq!(
+            fs::read_to_string(&written).unwrap(),
+            format!(
+                "issue\nmetadata\nset\nissue-9\n--key\nsteprail.repository\n--value\n{remote}\n--type\nstring\n--output\njson\n"
+            ),
+            "an issue linked before repositories were recorded gets its repository"
+        );
+        fs::remove_file(&written).unwrap();
+        let both = APP_12_RECORDED.replace("REMOTE", remote);
+        fs::write(root.path().join("get-APP-12.json"), &both).unwrap();
+        tools.open_issue(Some("APP-12"), None).unwrap();
         assert!(!written.exists());
 
         let created = tools
@@ -3560,6 +3600,51 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             fs::read_to_string(&written)
                 .unwrap()
                 .contains("\n--value\nsteprail/APP-13\n")
+        );
+    }
+
+    /// APP-12 recording its branch `steprail/APP-12` in the repository `REMOTE`.
+    const APP_12_RECORDED: &str = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12", "steprail.repository": "REMOTE"}}"#;
+
+    #[test]
+    fn a_branch_recorded_in_another_repository_is_neither_taken_nor_linked_to() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        let elsewhere = |key: &str, branch: &str| {
+            serde_json::json!({"issues": [{"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": branch, "steprail.repository": "example.com/acme/other"}}], "has_more": false}).to_string()
+        };
+        fs::write(
+            root.path().join("recorded.json"),
+            elsewhere("APP-7", "steprail/APP-12"),
+        )
+        .unwrap();
+        assert!(matches!(tools.linked(), Err(StepError::NotLinked)));
+
+        fs::write(
+            root.path().join("recorded.json"),
+            elsewhere("APP-7", "worktree-reset"),
+        )
+        .unwrap();
+        git(&work, &["switch", "--quiet", "--create", "worktree-reset"]);
+        fs::write(root.path().join("get-APP-13.json"), UNRECORDED).unwrap();
+        tools
+            .open_issue(Some("APP-13"), Some("worktree-reset"))
+            .unwrap();
+
+        fs::write(
+            root.path().join("get-APP-8.json"),
+            r#"{"id": "issue-8", "identifier": "APP-8", "title": "Form", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-8", "steprail.repository": "example.com/acme/other"}}"#,
+        )
+        .unwrap();
+        let Err(StepError::Branch(BranchError::OtherRepository { recorded, .. })) =
+            tools.open_issue(Some("APP-8"), None)
+        else {
+            panic!("an issue of another repository was opened in this checkout");
+        };
+        assert_eq!(recorded.as_str(), "example.com/acme/other");
+        assert_eq!(
+            git(&work, &["branch", "--show-current"]),
+            "worktree-reset\n"
         );
     }
 

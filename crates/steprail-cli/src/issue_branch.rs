@@ -1,18 +1,22 @@
 //! The issue's branch, where an issue's step commits go in a local session and in a Multica run
-//! alike, so that either picks up what the other pushed. An issue records it in its metadata when a
-//! session or a run first links to it, and every reader reads it there: a local session finds its
-//! issue by the branch it is on, and the work in flight reads what other issues' branches changed.
+//! alike, so that either picks up what the other pushed. An issue records it in its metadata, with
+//! the repository it is in, when a session or a run first links to it, and every reader reads it
+//! there: a local session finds its issue by the branch it is on in its repository, and the work in
+//! flight reads what other issues' branches changed.
 
 use std::collections::BTreeSet;
 
 use steprail_multica::{
-    Issue, IssueId, IssueKey, MetadataValue, Multica, MulticaError, StatusCatalog,
+    Issue, IssueId, IssueKey, MetadataValue, Multica, MulticaError, RepositoryIdentity,
+    StatusCatalog,
 };
 
 use crate::git::{Git, GitError, Standing};
 
 /// The metadata key an issue records its branch under.
-const KEY: &str = "steprail.branch";
+const BRANCH_KEY: &str = "steprail.branch";
+/// The metadata key an issue records its branch's repository under.
+const REPOSITORY_KEY: &str = "steprail.repository";
 
 /// The branch Steprail names for the issue `key` when the session names none.
 pub(crate) fn default_name(key: &IssueKey) -> String {
@@ -21,30 +25,80 @@ pub(crate) fn default_name(key: &IssueKey) -> String {
 
 /// The branch `issue` records, or `None` when it records none yet.
 pub(crate) fn recorded(issue: &Issue) -> Result<Option<&str>, BranchError> {
-    match issue.metadata.get(KEY) {
+    recorded_text(issue, BRANCH_KEY)
+}
+
+/// The repository `issue` records its branch in, or `None` when it records none, as an issue linked
+/// before repositories were recorded does.
+pub(crate) fn recorded_repository(
+    issue: &Issue,
+) -> Result<Option<RepositoryIdentity>, BranchError> {
+    Ok(recorded_text(issue, REPOSITORY_KEY)?.map(RepositoryIdentity::recorded))
+}
+
+fn recorded_text<'a>(
+    issue: &'a Issue,
+    metadata: &'static str,
+) -> Result<Option<&'a str>, BranchError> {
+    match issue.metadata.get(metadata) {
         None => Ok(None),
-        Some(MetadataValue::String(branch)) if !branch.is_empty() => Ok(Some(branch)),
+        Some(MetadataValue::String(text)) if !text.is_empty() => Ok(Some(text)),
         Some(_) => Err(BranchError::Unreadable {
             key: issue.key.clone(),
+            metadata,
         }),
     }
 }
 
-/// Records `branch` as the branch of `issue`, which records none yet.
-pub(crate) fn record(multica: &Multica, issue: &IssueId, branch: &str) -> Result<(), MulticaError> {
-    multica.set_metadata(issue, KEY, branch)
+/// Whether `issue`'s branch may be in `repository`: it records `repository`, or no repository or
+/// one that cannot be read, so that its branch could be there.
+fn may_be_in(issue: &Issue, repository: &RepositoryIdentity) -> bool {
+    !matches!(recorded_repository(issue), Ok(Some(recorded)) if recorded != *repository)
 }
 
-/// Refuses `branch` as the branch an issue is to record: the base branch `base_branch`, where step
-/// commits would land on what every issue starts from, or a branch an unfinished issue other than
-/// `issue` records, since a branch holds the work of one issue. `issue` is `None` for an issue not
-/// created yet.
+/// Refuses to work on `issue` in a checkout of `repository` when it records its branch in another.
+pub(crate) fn in_repository(
+    issue: &Issue,
+    repository: &RepositoryIdentity,
+) -> Result<(), BranchError> {
+    match recorded_repository(issue)? {
+        Some(recorded) if recorded != *repository => Err(BranchError::OtherRepository {
+            key: issue.key.clone(),
+            recorded,
+            here: repository.clone(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Records on `issue` what it lacks of `branch` and `repository`: both when it records no branch
+/// yet, and the repository alone when it was linked before repositories were recorded.
+pub(crate) fn record(
+    multica: &Multica,
+    issue: &Issue,
+    branch: &str,
+    repository: &RepositoryIdentity,
+) -> Result<(), MulticaError> {
+    if !issue.metadata.contains_key(BRANCH_KEY) {
+        multica.set_metadata(&issue.id, BRANCH_KEY, branch)?;
+    }
+    if !issue.metadata.contains_key(REPOSITORY_KEY) {
+        multica.set_metadata(&issue.id, REPOSITORY_KEY, repository.as_str())?;
+    }
+    Ok(())
+}
+
+/// Refuses `branch` as the branch an issue is to record in `repository`: the base branch
+/// `base_branch`, where step commits would land on what every issue starts from, or a branch an
+/// unfinished issue other than `issue` records there, since a branch holds the work of one issue.
+/// `issue` is `None` for an issue not created yet.
 pub(crate) fn claim(
     multica: &Multica,
     catalog: &StatusCatalog,
     issue: Option<&IssueId>,
     branch: &str,
     base_branch: &str,
+    repository: &RepositoryIdentity,
 ) -> Result<(), BranchError> {
     if branch == base_branch {
         return Err(BranchError::BaseBranch {
@@ -52,9 +106,9 @@ pub(crate) fn claim(
         });
     }
     let holder = multica
-        .issues_with_metadata(KEY, branch, &catalog.unfinished())?
+        .issues_with_metadata(BRANCH_KEY, branch, &catalog.unfinished())?
         .into_iter()
-        .find(|other| Some(&other.id) != issue);
+        .find(|other| Some(&other.id) != issue && may_be_in(other, repository));
     match holder {
         Some(holder) => Err(BranchError::Taken {
             branch: branch.to_owned(),
@@ -64,12 +118,20 @@ pub(crate) fn claim(
     }
 }
 
-/// The issue that records `branch`, as Multica lists it, or `None` when none does. Of several, the
-/// one that is not finished; several unfinished, or several finished and none unfinished, are
-/// refused rather than guessed between.
-pub(crate) fn issue_on(multica: &Multica, branch: &str) -> Result<Option<Issue>, BranchError> {
+/// The issue that records `branch` in `repository`, as Multica lists it, or `None` when none does.
+/// Of several, the one that is not finished; several unfinished, or several finished and none
+/// unfinished, are refused rather than guessed between.
+pub(crate) fn issue_on(
+    multica: &Multica,
+    branch: &str,
+    repository: &RepositoryIdentity,
+) -> Result<Option<Issue>, BranchError> {
     let catalog = multica.status_catalog()?;
-    let mut recording = multica.issues_with_metadata(KEY, branch, &catalog.all())?;
+    let mut recording: Vec<Issue> = multica
+        .issues_with_metadata(BRANCH_KEY, branch, &catalog.all())?
+        .into_iter()
+        .filter(|issue| may_be_in(issue, repository))
+        .collect();
     if recording.len() > 1 {
         let unfinished = catalog.unfinished();
         let (open, finished): (Vec<Issue>, Vec<Issue>) = recording
@@ -172,9 +234,20 @@ pub(crate) enum BranchError {
     )]
     Diverged { branch: String },
     #[error(
-        "{key} records something other than a branch name under the metadata key `steprail.branch`; a person must correct or remove it on the issue"
+        "{key} records something other than text under the metadata key `{metadata}`; a person must correct or remove it on the issue"
     )]
-    Unreadable { key: IssueKey },
+    Unreadable {
+        key: IssueKey,
+        metadata: &'static str,
+    },
+    #[error(
+        "{key} records its branch in the repository `{recorded}`, and this checkout is of `{here}`; work on it in a checkout of that repository"
+    )]
+    OtherRepository {
+        key: IssueKey,
+        recorded: RepositoryIdentity,
+        here: RepositoryIdentity,
+    },
     #[error(
         "`{branch}` is the base branch, which every issue's work starts from; name a branch of the issue's own"
     )]

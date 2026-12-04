@@ -192,6 +192,8 @@ pub(crate) fn prepare(
     };
     let git = Git::discover(&multica.checkout(&workdir, &repository)?)?;
     let base_branch = BaseBranch::of(&git, std::slice::from_ref(&repository))?;
+    let identity = git.repository()?;
+    issue_branch::in_repository(&issue, &identity)?;
     let recorded = issue_branch::recorded(&issue)?.map(str::to_owned);
     let branch = if let Some(branch) = &recorded {
         branch.clone()
@@ -203,6 +205,7 @@ pub(crate) fn prepare(
             Some(&issue.id),
             &branch,
             base_branch.name(),
+            &identity,
         )?;
         branch
     };
@@ -213,14 +216,12 @@ pub(crate) fn prepare(
             base_branch: base_branch.name(),
         },
     )?;
-    if recorded.is_none() {
-        issue_branch::record(multica, &issue.id, &branch).map_err(|source| {
-            Refusal::BranchNotRecorded {
-                branch: branch.clone(),
-                source,
-            }
-        })?;
-    }
+    issue_branch::record(multica, &issue, &branch, &identity).map_err(|source| {
+        Refusal::BranchNotRecorded {
+            branch: branch.clone(),
+            source,
+        }
+    })?;
     eprintln!(
         "steprail: the run works on `{branch}`, {}. {}",
         followed.how(),

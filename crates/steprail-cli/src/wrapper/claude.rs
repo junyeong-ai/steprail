@@ -516,7 +516,7 @@ mod tests {
     /// A bare repository whose default branch has `contract` as its `steprail.toml`, and a fake
     /// `multica` whose run's project lists it and checks it out by cloning. The run's issue is
     /// APP-12, recording no branch unless `issue.json` beside the fake says otherwise; no other
-    /// issue records one, and the fake keeps the arguments of a metadata write in `metadata-args`.
+    /// issue records one, and the fake keeps the arguments of each metadata write in `metadata-args`.
     fn daemon(root: &Path, contract: &str) -> Multica {
         let seed = root.join("seed");
         fs::create_dir(&seed).unwrap();
@@ -544,7 +544,7 @@ case "$1 $2" in
   "issue get") cat "$(dirname "$0")/issue.json" 2>/dev/null || printf '%s' '{{"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3"}}' ;;
   "issue-status list") printf '%s' '[{{"key": "todo", "category": "todo"}}]' ;;
   "issue list") printf '%s' '{{"issues": [], "has_more": false}}' ;;
-  "issue metadata") printf '%s\n' "$@" > "$(dirname "$0")/metadata-args" ;;
+  "issue metadata") printf '%s\n' "$@" >> "$(dirname "$0")/metadata-args" ;;
   "project resource") printf '%s' '[{{"resource_type": "github_repo", "resource_ref": {{"url": "{remote}"}}}}]' ;;
   "repo checkout") git clone --quiet "$3" app >&2 && printf '%s\n' "$PWD/app" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
@@ -586,9 +586,14 @@ esac
             git(&checkout, &["branch", "--show-current"]),
             "steprail/APP-12\n"
         );
+        let remote = root.path().join("remote.git");
         assert_eq!(
             fs::read_to_string(root.path().join("metadata-args")).unwrap(),
-            "issue\nmetadata\nset\nissue-9\n--key\nsteprail.branch\n--value\nsteprail/APP-12\n--type\nstring\n--output\njson\n"
+            format!(
+                "issue\nmetadata\nset\nissue-9\n--key\nsteprail.branch\n--value\nsteprail/APP-12\n--type\nstring\n--output\njson\n\
+                 issue\nmetadata\nset\nissue-9\n--key\nsteprail.repository\n--value\n{}\n--type\nstring\n--output\njson\n",
+                remote.display()
+            )
         );
 
         let arguments = Arguments::parse(daemon_args(daemon_settings.to_str().unwrap())).unwrap();
@@ -657,14 +662,18 @@ esac
     }
 
     #[test]
-    fn a_run_continues_on_the_branch_its_issue_records_and_records_nothing() {
+    fn a_run_continues_on_the_branch_its_issue_records_in_its_repository_only() {
         let root = tempfile::tempdir().unwrap();
         let multica = daemon(root.path(), "version = 0\n");
-        fs::write(
-            root.path().join("issue.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-sign-in"}}"#,
-        )
-        .unwrap();
+        let recording = |repository: Option<&str>| {
+            let mut metadata = json!({"steprail.branch": "worktree-sign-in"});
+            if let Some(repository) = repository {
+                metadata["steprail.repository"] = json!(repository);
+            }
+            let issue = json!({"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3", "metadata": metadata});
+            fs::write(root.path().join("issue.json"), issue.to_string()).unwrap();
+        };
+        recording(None);
         let workdir = root.path().join("workdir");
         fs::create_dir(&workdir).unwrap();
         let issue = multica.issue("APP-12").unwrap().id;
@@ -673,7 +682,23 @@ esac
             git(prepared.start(), &["branch", "--show-current"]),
             "worktree-sign-in\n"
         );
-        assert!(!root.path().join("metadata-args").exists());
+        let written = fs::read_to_string(root.path().join("metadata-args")).unwrap();
+        assert!(
+            written.contains("--key\nsteprail.repository\n")
+                && !written.contains("steprail.branch"),
+            "{written}"
+        );
+
+        recording(Some("example.com/acme/other"));
+        let other = root.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let refusal = super::super::prepare(&multica, Some(&issue), other).unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("records its branch in the repository `example.com/acme/other`"),
+            "{refusal}"
+        );
     }
 
     #[test]

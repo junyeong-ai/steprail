@@ -4,6 +4,7 @@ use std::process::{Command, ExitStatus, Output};
 use std::time::Duration;
 
 use crate::output;
+use steprail_multica::RepositoryIdentity;
 use steprail_process::{Captured, output_within};
 
 /// The remote Steprail reads the default branch from and pushes to.
@@ -343,6 +344,16 @@ impl Git {
             });
         };
         Ok(self.has_fetched_branch(branch)?.then(|| branch.to_owned()))
+    }
+
+    /// The repository the remote is, as Multica tells repositories apart, from its URL with git's
+    /// `insteadOf` rewrites applied.
+    pub(crate) fn repository(&self) -> Result<RepositoryIdentity, GitError> {
+        let args = ["remote", "get-url", REMOTE];
+        Ok(RepositoryIdentity::of_url(&text(
+            &args,
+            self.success(&args)?,
+        )?))
     }
 
     /// The remote's default branch as the remote names it now, or `None` when it names none, as an

@@ -178,8 +178,8 @@ impl Server {
     /// Creates a Multica issue from the requirements refined in this session and links the
     /// session to it on its branch, which the issue records: `branch` when given, else
     /// `steprail/<issue key>`, made from the current commit when it does not exist; uncommitted
-    /// changes come along. A branch that is the base branch, or that an unfinished issue records,
-    /// is refused before the issue is created. Use it for work that has no issue yet, and `open_issue` for an issue
+    /// changes come along. A branch that is the base branch, or that an unfinished issue records in
+    /// this checkout's repository, is refused before the issue is created. Use it for work that has no issue yet, and `open_issue` for an issue
     /// that exists. Local sessions only. Multica refuses the title when an unfinished top-level
     /// issue of the same project, outside triage, already has it, ignoring case and spacing, and
     /// names that issue: when it is the same work, link the session to it with `open_issue`;
@@ -205,9 +205,10 @@ impl Server {
     /// recent comments, and links the session to it on the branch the issue records, or, when it
     /// records none yet, on `branch` or else `steprail/<issue key>`, which it then records: the one
     /// someone pushed, brought into the local branch, else the local one, else a new one from the
-    /// current commit. Without a key it reads the issue the session is linked to: the one that
-    /// records the branch the checkout is on. In a Multica run, that is the run's issue and no
-    /// other.
+    /// current commit. An issue that records its branch in another repository is refused. Without a
+    /// key it reads the issue the session is linked to: the one that records the branch the
+    /// checkout is on, in this checkout's repository. In a Multica run, that is the run's issue and
+    /// no other.
     #[tool]
     async fn open_issue(&self, Parameters(input): Parameters<OpenIssue>) -> Result<String, String> {
         self.call(move |tools| tools.open_issue(input.key.as_deref(), input.branch.as_deref()))

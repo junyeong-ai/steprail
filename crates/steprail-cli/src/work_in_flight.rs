@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use steprail_multica::{
     Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError,
+    RepositoryIdentity,
 };
 
 use crate::base_commit::Base;
@@ -91,7 +92,7 @@ impl Unknown {
         for in_flight in gathered {
             let key = in_flight.issue.key.clone();
             match in_flight.paths {
-                Paths::Changed { .. } => {}
+                Paths::Changed { .. } | Paths::OtherRepository { .. } => {}
                 Paths::NoBranch => unknown.no_branch.push(key),
                 Paths::NotPushed { .. } => unknown.not_pushed.push(key),
                 Paths::Unreadable { .. } => unknown.unreadable.push(key),
@@ -136,6 +137,10 @@ pub(crate) enum Paths {
     /// Its branch is not on the remote yet, so what it changes is not known.
     NotPushed {
         branch: String,
+    },
+    /// It records its branch in another repository, whose paths are not this checkout's.
+    OtherRepository {
+        repository: RepositoryIdentity,
     },
     /// Its branch could not be read, or the remote could not.
     Unreadable {
@@ -209,12 +214,22 @@ pub(crate) fn gather(
         .collect();
     let base_branch = base.branch.name();
     let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
+    let repository = git.repository()?;
+    let elsewhere: Vec<Option<RepositoryIdentity>> = others
+        .iter()
+        .map(|other| match issue_branch::recorded_repository(other) {
+            Ok(Some(recorded)) if recorded != repository => Some(recorded),
+            _ => None,
+        })
+        .collect();
     let branches: Vec<Result<Option<String>, String>> = others
         .iter()
-        .map(|other| {
-            issue_branch::recorded(other)
+        .zip(&elsewhere)
+        .map(|(other, elsewhere)| match elsewhere {
+            Some(_) => Ok(None),
+            None => issue_branch::recorded(other)
                 .map(|branch| branch.map(str::to_owned))
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string()),
         })
         .collect();
     let pushed = {
@@ -226,16 +241,22 @@ pub(crate) fn gather(
     };
     let mut gathered: Vec<InFlight> = others
         .into_iter()
-        .zip(branches)
-        .map(|(other, branch)| {
-            let paths = Paths::of(git, branch, &pushed, base_branch);
+        .zip(branches.into_iter().zip(elsewhere))
+        .map(|(other, (branch, elsewhere))| {
+            let paths = match elsewhere {
+                Some(repository) => Paths::OtherRepository { repository },
+                None => Paths::of(git, branch, &pushed, base_branch),
+            };
             let overlaps = match &paths {
                 Paths::Changed { paths, .. } => paths
                     .iter()
                     .filter(|path| own.contains(*path))
                     .cloned()
                     .collect(),
-                Paths::NoBranch | Paths::NotPushed { .. } | Paths::Unreadable { .. } => Vec::new(),
+                Paths::NoBranch
+                | Paths::NotPushed { .. }
+                | Paths::OtherRepository { .. }
+                | Paths::Unreadable { .. } => Vec::new(),
             };
             InFlight {
                 issue: other,
@@ -418,6 +439,10 @@ impl InFlight {
             Paths::NotPushed { branch } => writeln!(
                 text,
                 "  Its branch `{branch}` is not pushed, so what it changes is not known."
+            ),
+            Paths::OtherRepository { repository } => writeln!(
+                text,
+                "  It records its branch in another repository, `{repository}`, so its paths are not compared with this checkout's."
             ),
             Paths::Unreadable {
                 branch: Some(branch),

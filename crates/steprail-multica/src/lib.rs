@@ -5,6 +5,7 @@
 
 mod cli;
 mod ids;
+mod repository;
 mod run;
 
 pub use cli::{
@@ -17,4 +18,5 @@ pub use ids::{
     ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
     UserId,
 };
+pub use repository::RepositoryIdentity;
 pub use run::{MissingVariable, RunContext};
