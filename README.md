@@ -27,14 +27,14 @@ Steprail은 저장소 계약 `steprail.toml`이 선언한 명령을 부를 뿐�
 
 - Multica 워크스페이스의 member 계정, 이슈를 올릴 프로젝트, 그 계정으로 로그인한 `multica` CLI.
 - git, 그리고 Claude Code나 Codex.
-- 이 저장소의 checkout과, 그 `rust-toolchain.toml`이 정한 Rust 툴체인. Steprail은 소스에서 설치한다.
 
 ## 시작하기
 
-1. 이 저장소의 checkout에서 설치한다. `steprail`, `steprail-claude`, `steprail-codex`, `steprail-smoke`가 `~/.cargo/bin`에 놓인다.
+1. 릴리스의 바이너리를 설치한다. mise를 쓰면 `steprail`, `steprail-claude`, `steprail-codex`, `steprail-smoke`가 PATH에 놓인다.
+   직접 내려받기와 소스 빌드는 [설치](docs/guides/local-sessions.md#설치)에 있다.
 
    ```bash
-   cargo install --path crates/steprail-cli --locked
+   mise use -g github:junyeong-ai/steprail
    ```
 
 2. 일할 저장소에 단계 도구를 등록한다: [저장소에 등록하기](docs/guides/local-sessions.md#저장소에-등록하기).

@@ -7,8 +7,8 @@
 
 확인용 워크스페이스에 다음을 고정으로 둔다.
 
-- 데몬 하나. 그 기계의 PATH에 `steprail-smoke`가 있어야 한다. 이 저장소의 checkout에서
-  `cargo install --path crates/steprail-cli --locked`로 설치하면 함께 놓인다.
+- 데몬 하나. 그 기계의 PATH에 `steprail-smoke`가 있어야 한다. [local-sessions.md](local-sessions.md#설치)처럼 설치하면 함께
+  놓인다.
 - 그 데몬의 런타임 프로필과, 그 런타임의 에이전트.
 
   ```bash

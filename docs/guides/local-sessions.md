@@ -5,17 +5,34 @@
 
 ## 준비
 
-- 이 저장소의 checkout과, 그 `rust-toolchain.toml`이 정한 Rust 툴체인.
 - git과, Claude Code나 Codex.
 - `multica` CLI와 그 로그인(`multica login`). 단계 도구는 이 로그인으로 이슈를 만들고 단계 보고를 쓰므로, 보고는 로그인한 사람의 이름으로
   남는다.
 
 ## 설치
 
-이 저장소의 checkout에서 설치한다. `steprail`이 `~/.cargo/bin`에 놓인다. 이 저장소를 갱신한 뒤에는 같은 명령으로 다시 설치한다.
+릴리스의 바이너리를 설치한다. 압축 파일 하나에 `steprail`, `steprail-claude`, `steprail-codex`, `steprail-smoke`가 함께 들어 있다.
+mise를 쓰면 네 실행 파일이 PATH에 놓인다. 버전을 붙이면(`@0.2.0`) 그 버전에 고정되고, 새 릴리스는 그 버전을 붙여 다시 설치한다.
 
 ```bash
-cargo install --path crates/steprail-cli --locked
+mise use -g github:junyeong-ai/steprail
+```
+
+mise를 쓰지 않으면 릴리스에서 자기 플랫폼의 압축 파일을 받아 풀고, 안의 네 실행 파일을 PATH의 한 폴더에 둔다. macOS는
+`aarch64-apple-darwin`이나 `x86_64-apple-darwin`, Linux는 `x86_64-unknown-linux-musl`이나 `aarch64-unknown-linux-musl`이다. macOS
+바이너리는 서명하지 않았으므로 브라우저로 받으면 Gatekeeper가 막을 수 있다. 터미널로 받는다.
+
+```bash
+gh release download --repo junyeong-ai/steprail --pattern '*aarch64-apple-darwin.tar.gz'
+tar -xzf steprail-*-aarch64-apple-darwin.tar.gz
+gh attestation verify steprail-*-aarch64-apple-darwin.tar.gz --repo junyeong-ai/steprail   # 이 저장소의 CI가 빌드했는지
+```
+
+소스에서 빌드하려면 Rust 1.100 이상이 있어야 한다. 이 저장소의 `rust-toolchain.toml`은 clone한 폴더 안에서만 적용되므로, 툴체인을
+명시한다.
+
+```bash
+cargo +1.100.1 install --git https://github.com/junyeong-ai/steprail --tag v0.2.0 --locked steprail-cli
 ```
 
 ## 저장소에 등록하기

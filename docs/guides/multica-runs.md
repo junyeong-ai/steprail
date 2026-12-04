@@ -9,17 +9,12 @@
 
 - Multica 데몬이 도는 기계. 그 기계의 `multica` CLI와, 쓸 에이전트 CLI(`claude`나 `codex`)가 로그인되어 있어야 한다. Codex는
   0.172.0부터 받는다.
-- 이 저장소의 checkout과, 그 `rust-toolchain.toml`이 정한 Rust 툴체인.
 - 실제로 확인한 것은 macOS다([premises.md](../premises.md)의 5절과 7절). Linux에서의 샌드박스는 확인하지 않았다.
 
 ## 설치
 
-이 저장소의 checkout에서 설치한다. `steprail`, `steprail-claude`, `steprail-codex`, `steprail-smoke`가 함께 `~/.cargo/bin`에 놓인다. 래퍼는 단계 도구를 자기 옆의 `steprail`에서
-찾으므로, 둘은 같은 폴더에 있어야 한다. 그 폴더는 데몬의 `PATH`에 있어야 한다.
-
-```bash
-cargo install --path crates/steprail-cli --locked
-```
+데몬이 도는 기계에 [local-sessions.md](local-sessions.md#설치)처럼 설치한다. 래퍼는 단계 도구를 자기 옆의 `steprail`에서 찾으므로, 둘은
+같은 폴더에 있어야 한다. 릴리스의 압축 파일과 mise는 네 실행 파일을 한 폴더에 둔다. 그 폴더는 데몬의 `PATH`에 있어야 한다.
 
 ## 런타임과 에이전트 등록하기
 
