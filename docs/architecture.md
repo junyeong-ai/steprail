@@ -28,6 +28,7 @@ behaves.
 |---|---|
 | `step_tools.rs`, `mcp.rs` | The step tools' calls, and the MCP server that offers them with the instructions an agent reads first |
 | `approval.rs`, `plan_revision.rs` | Plan revisions with the relations they name, and whether the latest is approved |
+| `writer.rs` | The identity the step tools write as, and whether it may write an issue's branch now |
 | `checks.rs`, `timeout.rs`, `output.rs` | Running the contract's checks within their limits, and the tail of an output an agent reads |
 | `step_report.rs`, `pull_request.rs`, `pictures.rs` | The step report, the pull request with its review summary, and the pictures they compare |
 | `issue_branch.rs`, `base_branch.rs`, `base_commit.rs` | The branch an issue records, the branch it starts on and the commit it started from |

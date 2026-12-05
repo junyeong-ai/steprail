@@ -9,15 +9,7 @@ use steprail_multica::{
 };
 
 use crate::plan_revision::{PlanRevision, Requirements, Sources};
-
-/// The identity the step tools write to Multica as, whose own moves approve nothing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Writer {
-    /// A Multica run's agent, through the run token.
-    Agent,
-    /// The person who opened a local session.
-    Member(UserId),
-}
+use crate::writer::Writer;
 
 /// The move that approved a plan revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,7 +427,12 @@ mod tests {
         );
         let by_the_owner = vec![parked(), moved(member("kim"), "backlog", "in_progress", 3)];
         assert_eq!(
-            judged(1, by_the_owner, "in_progress", &Writer::Agent),
+            judged(
+                1,
+                by_the_owner,
+                "in_progress",
+                &Writer::Agent(AgentId::from("agent-1"))
+            ),
             Ok(approved_by("kim")),
             "a run writes as its agent, so the daemon owner approves"
         );
@@ -459,7 +456,7 @@ mod tests {
             )
         };
         assert_eq!(
-            judged_as("kim", Some(&Writer::Agent)),
+            judged_as("kim", Some(&Writer::Agent(AgentId::from("agent-1")))),
             Err(Unapproved::ByAuthor { number: 1 }),
             "a run continuing the local session that posted it"
         );
@@ -474,7 +471,7 @@ mod tests {
             "the local session that posted it"
         );
         assert_eq!(
-            judged_as("lee", Some(&Writer::Agent)),
+            judged_as("lee", Some(&Writer::Agent(AgentId::from("agent-1")))),
             Ok(approved_by("lee"))
         );
     }
@@ -508,7 +505,7 @@ mod tests {
                     1,
                     vec![parked(), moved(agent(), "backlog", "todo", 3)],
                     "todo",
-                    &Writer::Agent,
+                    &Writer::Agent(AgentId::from("agent-1")),
                 ),
                 Unapproved::NotByMember {
                     number: 1,
@@ -520,7 +517,7 @@ mod tests {
                     1,
                     vec![parked(), moved(Actor::System, "backlog", "todo", 3)],
                     "todo",
-                    &Writer::Agent,
+                    &Writer::Agent(AgentId::from("agent-1")),
                 ),
                 Unapproved::NotByMember {
                     number: 1,

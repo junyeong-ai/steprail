@@ -287,7 +287,9 @@ impl Server {
     /// current commit. An issue that records its branch in another repository is refused. Without a
     /// key it reads the issue the session is linked to: the one that records the branch the
     /// checkout is on, in this checkout's repository. In a Multica run, that is the run's issue and
-    /// no other.
+    /// no other. It says whether this session may write the issue's branch: only the issue's
+    /// assignee, or a member of the squad it is assigned to, writes it while the issue is
+    /// unfinished, and a session that may not still reads, asks and answers.
     #[tool]
     async fn open_issue(&self, Parameters(input): Parameters<OpenIssue>) -> Result<String, String> {
         self.call(move |tools| tools.open_issue(input.key.as_deref(), input.branch.as_deref()))

@@ -12,14 +12,14 @@ use steprail_contract::{
     PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
-    Actor, Assignee, COMMENT_MAX_CHARS, Comment, CommentId, Issue, IssueKey, Multica, MulticaError,
+    Actor, COMMENT_MAX_CHARS, Comment, CommentId, Issue, IssueKey, Multica, MulticaError,
     NewAssignee, NewIssue, RepositoryIdentity, RunContext, RunId, RunStart, StatusKey,
     TimelineEntry,
 };
 use tempfile::TempDir;
 
 use crate::agent_cli::AgentCli;
-use crate::approval::{self, Approved, Unapproved, Writer};
+use crate::approval::{self, Approved, Unapproved};
 use crate::base_branch::{BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
@@ -40,6 +40,7 @@ use crate::requirement_sources::{self, Asked, Drift, Unread};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
 use crate::work_in_flight::{self, GatherError, Plans, WorkInFlight};
+use crate::writer::{Barred, BarredFrom, Writer};
 
 /// What a run waiting for an approval does.
 const RUN_WAITS: &str = " End this run once nothing else is left: after a member approves the plan, the next run continues on this branch.";
@@ -173,6 +174,12 @@ pub(crate) enum StepError {
     OtherIssueInRun {
         run_issue: IssueKey,
         asked: IssueKey,
+    },
+    #[error("{}", BarredFrom { key, barred, in_run: *in_run })]
+    NotWriter {
+        key: IssueKey,
+        barred: Barred,
+        in_run: bool,
     },
     #[error("the step title is blank or spans lines; it becomes the commit subject")]
     Title,
@@ -605,11 +612,20 @@ impl StepTools {
             &plan,
             &comments,
         );
-        let described = match (&self.run, &issue.assignee) {
-            (None, Some(Assignee::Agent(_) | Assignee::Squad(_))) => {
-                described + &agent_assigned(&issue.key)
-            }
-            _ => described,
+        let described = match self.writing(&issue) {
+            Ok(Ok(())) => described,
+            Ok(Err(barred)) => format!(
+                "{described}\n\n{}.",
+                BarredFrom {
+                    key: &issue.key,
+                    barred: &barred,
+                    in_run: self.run.is_some(),
+                }
+            ),
+            Err(error) => format!(
+                "{described}\n\nWhether this session may write {}'s branch could not be read, so the step tools will ask again before they write: {error}",
+                issue.key
+            ),
         };
         Ok(match unread {
             None => described,
@@ -759,6 +775,7 @@ impl StepTools {
         let plan = plan_revision::plan_text(plan)?;
         let _held = self.hold_checkout()?;
         let linked = self.linked()?;
+        self.ensure_writer(&linked.issue)?;
         let related = self.resolve(&linked.issue, relating)?;
         let base = self.base(&linked.issue)?;
         let approved_by = base
@@ -1073,6 +1090,7 @@ impl StepTools {
             .collect::<Result<Vec<_>, _>>()?;
         let _held = self.hold_checkout()?;
         let linked = self.linked()?;
+        self.ensure_writer(&linked.issue)?;
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
         let base = self.base(&linked.issue)?;
         if !self.git.has_changes()? {
@@ -1113,6 +1131,7 @@ impl StepTools {
             "" => title.to_owned(),
             body => format!("{title}\n\n{body}"),
         };
+        self.ensure_writer_still(&linked.issue)?;
         let commit = self
             .git
             .commit_all(&message, &trailers)
@@ -1202,7 +1221,7 @@ impl StepTools {
         }
 
         let mut told = String::new();
-        let pushed = !unpushed || self.push_lacking(branch, &mut told)?;
+        let pushed = !unpushed || self.push_lacking(&linked.issue, branch, &mut told)?;
         let mut left = !pushed;
         let in_flight = (!unreported.is_empty()).then(|| {
             work_in_flight::gather(
@@ -1280,9 +1299,15 @@ impl StepTools {
         Ok(told.trim_start().to_owned())
     }
 
-    /// Pushes `branch`, whose commits the remote lacks, and says in `told` how it went; whether the
-    /// push went through.
-    fn push_lacking(&self, branch: &str, told: &mut String) -> Result<bool, StepError> {
+    /// Pushes `branch`, whose commits the remote lacks, unless the step tools may no longer write
+    /// `issue`'s branch, and says in `told` how it went; whether the push went through.
+    fn push_lacking(
+        &self,
+        issue: &Issue,
+        branch: &str,
+        told: &mut String,
+    ) -> Result<bool, StepError> {
+        self.ensure_writer_still(issue)?;
         match self.git.push(branch) {
             Ok(()) => {
                 let _ = write!(
@@ -1311,6 +1336,7 @@ impl StepTools {
         }
         let _held = self.hold_checkout()?;
         let linked = self.linked()?;
+        self.ensure_writer(&linked.issue)?;
         let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
         let base = self.base(&linked.issue)?;
         let Some((contract, command)) = base.contract.as_ref().and_then(|contract| {
@@ -1340,6 +1366,7 @@ impl StepTools {
                 return Err(StepError::PullRequestCheckFailed(Box::new(failure)));
             }
         };
+        self.ensure_writer_still(&linked.issue)?;
         if let Err(source) = self.git.push(&branch) {
             return Err(StepError::PushRefused { branch, source });
         }
@@ -1483,10 +1510,7 @@ impl StepTools {
         issue: &Issue,
         sources: Option<&Sources>,
     ) -> Result<Result<Approved, Unapproved>, StepError> {
-        let writer = match &self.run {
-            Some(_) => Writer::Agent,
-            None => Writer::Member(self.multica.signed_in_user()?.id),
-        };
+        let writer = self.writer()?;
         let catalog = self.multica.status_catalog()?;
         Ok(approval::judge(
             timeline,
@@ -1666,6 +1690,36 @@ impl StepTools {
             Err(TryLockError::WouldBlock) => Err(StepError::CheckoutBusy),
             Err(TryLockError::Error(error)) => Err(StepError::Hold(error)),
         }
+    }
+
+    /// The identity the step tools write as: the run's agent in a run, or the member `multica` is
+    /// signed in as.
+    fn writer(&self) -> Result<Writer, StepError> {
+        Ok(match &self.run {
+            Some(run) => Writer::Agent(run.agent.clone()),
+            None => Writer::Member(self.multica.signed_in_user()?.id),
+        })
+    }
+
+    /// Refuses unless the step tools may write the branch of `issue`, read again now: its assignee
+    /// can change and it can finish while a step's checks run.
+    fn ensure_writer_still(&self, issue: &Issue) -> Result<(), StepError> {
+        self.ensure_writer(&self.multica.issue(issue.key.as_ref())?)
+    }
+
+    /// Whether the step tools may write `issue`'s branch now, as `issue` stands.
+    fn writing(&self, issue: &Issue) -> Result<Result<(), Barred>, StepError> {
+        let catalog = self.multica.status_catalog()?;
+        Ok(self.writer()?.may_write(&self.multica, issue, &catalog)?)
+    }
+
+    /// Refuses unless the step tools may write the branch of `issue` as it stands.
+    fn ensure_writer(&self, issue: &Issue) -> Result<(), StepError> {
+        self.writing(issue)?.map_err(|barred| StepError::NotWriter {
+            key: issue.key.clone(),
+            barred,
+            in_run: self.run.is_some(),
+        })
     }
 
     /// The issue the session is linked to: the run's issue in a run, refused unless the checkout
@@ -2123,17 +2177,6 @@ fn describe(
     text
 }
 
-/// What a local session is told of an issue it links to that an agent or a squad is assigned to.
-fn agent_assigned(key: &IssueKey) -> String {
-    format!(
-        "\n\n{key} is assigned to a Multica agent or squad. Multica starts it on each plan revision, step report and \
-         review summary the step tools post here as the person, and on the move out of backlog that approves a \
-         plan, so its runs would work on this issue's branch beside this session. Tell the person, who decides: \
-         to work on it here, they assign it to themselves, as `multica issue assign {key} --to <their name>` does; \
-         to leave it to the agent, this session does not work on it."
-    )
-}
-
 /// What `open_issue` adds for issue `key`'s new comments `unread`, which it then marks read, or why
 /// they could not be read or marked read.
 fn shown_and_marked_read(
@@ -2188,7 +2231,8 @@ mod tests {
     /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
     /// one, reading `issue-9` as APP-12, else with APP-7 or APP-8 when asked for one, refuses
     /// `issue-41`, and answers anything else with APP-12, which records the branch
-    /// `steprail/APP-12`. It lists the comments since a time as `timeline.json` holds them, a
+    /// `steprail/APP-12` and is assigned to the signed-in member, kim, or to the run's agent,
+    /// agent-1, while `assigned-to-agent` is beside it. It lists the comments since a time as `timeline.json` holds them, a
     /// comment's thread as `thread-<comment>.json` does or else as not found, and other comment
     /// listings as `comments.json` does. A listing filtered by a repository is `same-repository.json` when there is
     /// one, else empty; one filtered by a branch is `recorded.json` when there is one, else APP-12
@@ -2196,11 +2240,14 @@ mod tests {
     /// apart for another issue's, refuses one on APP-12 while `refuse-comments` is beside it, and
     /// refuses a blocker other than APP-7. It answers `issue timeline` with `timeline-<id>.json`
     /// when there is one, else `timeline.json`, adding a line to the file `edit-on-read` names
-    /// first when there is one. It creates APP-13 in project-3, keeping the
+    /// first when there is one. It reads a squad as `squad.json` and its members as
+    /// `squad-members.json`. It creates APP-13 in project-3, keeping the
     /// description in `created`, and keeps the arguments of each metadata write in
     /// `metadata-args`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
-APP_12='{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12"}}'
+ASSIGNEE='"assignee_type": "member", "assignee_id": "kim"'
+[ -f "$(dirname "$0")/assigned-to-agent" ] && ASSIGNEE='"assignee_type": "agent", "assignee_id": "agent-1"'
+APP_12='{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", '"$ASSIGNEE"', "metadata": {"steprail.branch": "steprail/APP-12"}}'
 case "$1 $2" in
   "issue get")
     ref="$3"; [ "$ref" = issue-9 ] && ref=APP-12
@@ -2252,8 +2299,10 @@ case "$1 $2" in
   "project resource") cat "$(dirname "$0")/resources.json" 2>/dev/null || printf '[]' ;;
   "issue status") printf '%s\n' "$@" > "$(dirname "$0")/status-args" ;;
   "user profile") printf '%s' '{"id": "kim", "name": "Kim"}' ;;
+  "squad get") cat "$(dirname "$0")/squad.json" ;;
+  "squad member") cat "$(dirname "$0")/squad-members.json" ;;
   "workspace member") printf '%s' '[{"user_id": "lee", "name": "LEE"}]' ;;
-  "issue-status list") printf '%s' '[{"key": "backlog", "category": "backlog"}, {"key": "todo", "category": "todo"}]' ;;
+  "issue-status list") printf '%s' '[{"key": "backlog", "category": "backlog"}, {"key": "todo", "category": "todo"}, {"key": "in_progress", "category": "in_progress"}, {"key": "done", "category": "done"}, {"key": "cancelled", "category": "cancelled"}]' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
@@ -2347,7 +2396,7 @@ esac
         fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
         fs::write(
             root.path().join("get-APP-12.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "backlog", "project_id": "project-3"}"#,
+            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "backlog", "project_id": "project-3"}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -2373,7 +2422,7 @@ esac
         fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
         fs::write(
             root.path().join("get-APP-12.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": "Show why the sign-in failed.", "status": "todo", "project_id": "project-3"}"#,
+            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": "Show why the sign-in failed.", "status": "todo", "project_id": "project-3"}"#,
         )
         .unwrap();
 
@@ -2716,24 +2765,98 @@ esac
     }
 
     #[test]
-    fn a_local_session_is_told_when_the_issue_it_links_to_is_assigned_to_an_agent() {
+    fn only_the_assignee_or_a_member_of_its_squad_writes_an_unfinished_issue_s_branch() {
         let root = tempfile::tempdir().unwrap();
-        let (_work, tools) = checkout(root.path(), "version = 0\n");
-        let assigned = |kind: &str, id: &str| {
-            fs::write(
-                root.path().join("get-APP-12.json"),
-                serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null,
-                    "status": "todo", "project_id": "project-3", "assignee_type": kind, "assignee_id": id,
-                    "metadata": {"steprail.branch": "steprail/APP-12"}})
-                .to_string(),
-            )
-            .unwrap();
-            tools.open_issue(None, None).unwrap()
+        let issue_file = root.path().join("get-APP-12.json");
+        let reassigned = root.path().join("reassigned.json");
+        let (work, tools) = checkout(
+            root.path(),
+            &format!(
+                "version = 0\n[[checks]]\nname = \"handover\"\nrun = \"test ! -e {moved} || cp {moved} {issue}\"\n",
+                moved = reassigned.display(),
+                issue = issue_file.display()
+            ),
+        );
+        let issue = |status: &str, kind: &str, id: &str| {
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null,
+                "status": status, "project_id": "project-3", "assignee_type": kind, "assignee_id": id,
+                "metadata": {"steprail.branch": "steprail/APP-12"}})
+            .to_string()
         };
-        let told = "APP-12 is assigned to a Multica agent or squad.";
-        assert!(assigned("agent", "agent-1").contains(told));
-        assert!(assigned("squad", "squad-1").contains(told));
-        assert!(!assigned("member", "lee").contains(told));
+        let assign = |status: &str, kind: &str, id: &str| {
+            fs::write(&issue_file, issue(status, kind, id)).unwrap();
+        };
+        fs::write(
+            root.path().join("squad.json"),
+            r#"{"id": "squad-1", "name": "Web", "leader_id": "agent-1"}"#,
+        )
+        .unwrap();
+        let members =
+            |members: &str| fs::write(root.path().join("squad-members.json"), members).unwrap();
+        members(r#"[{"member_type": "agent", "member_id": "agent-2", "role": "member"}]"#);
+        fs::write(work.join("sign-in.txt"), "form").unwrap();
+        let committed = || git(&work, &["rev-list", "--count", "origin/main..HEAD"]);
+
+        for (status, kind, id, told) in [
+            (
+                "todo",
+                "agent",
+                "agent-1",
+                "APP-12 is assigned to the agent agent-1",
+            ),
+            (
+                "todo",
+                "member",
+                "lee",
+                "APP-12 is assigned to the member lee",
+            ),
+            (
+                "todo",
+                "squad",
+                "squad-1",
+                "the signed-in member is not a member of",
+            ),
+            (
+                "cancelled",
+                "member",
+                "kim",
+                "APP-12 is `cancelled`, which is not a status of unfinished work",
+            ),
+        ] {
+            assign(status, kind, id);
+            let opened = tools.open_issue(None, None).unwrap();
+            assert!(opened.contains(told), "{opened}");
+            let refused = tools.finish_step("Add sign-in", "", &[], None).unwrap_err();
+            assert!(refused.to_string().contains(told), "{refused}");
+        }
+        assert_eq!(committed(), "0\n");
+
+        members(r#"[{"member_type": "member", "member_id": "kim", "role": "member"}]"#);
+        assign("in_progress", "squad", "squad-1");
+        assert!(
+            !tools
+                .open_issue(None, None)
+                .unwrap()
+                .contains("only its assignee")
+        );
+        tools.finish_step("Add sign-in", "", &[], None).unwrap();
+        assert_eq!(committed(), "1\n");
+
+        assign("in_progress", "member", "kim");
+        fs::write(&reassigned, issue("in_progress", "agent", "agent-1")).unwrap();
+        fs::write(work.join("sign-in.txt"), "form and label").unwrap();
+        let Err(StepError::NotWriter { barred, .. }) =
+            tools.finish_step("Add the label", "", &[], None)
+        else {
+            panic!("a step committed after its issue was reassigned while its checks ran");
+        };
+        assert_eq!(
+            barred,
+            Barred::AssignedElsewhere(steprail_multica::Assignee::Agent(
+                steprail_multica::AgentId::from("agent-1")
+            ))
+        );
+        assert_eq!(committed(), "1\n");
     }
 
     #[test]
@@ -2750,6 +2873,7 @@ esac
             r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
         )
         .unwrap();
+        fs::write(root.path().join("assigned-to-agent"), "").unwrap();
         let run = StepTools::new(
             Git::discover(&work).unwrap(),
             Multica::new(root.path().join("multica")),
@@ -2929,7 +3053,7 @@ esac
             .iter()
             .map(|key| serde_json::json!({"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": format!("steprail/{key}")}}))
             .collect();
-        listed.push(serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "project_id": "project-3"}));
+        listed.push(serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "in_progress", "project_id": "project-3"}));
         fs::write(
             root.path().join("issues.json"),
             serde_json::json!({"issues": listed, "has_more": false}).to_string(),
@@ -2982,7 +3106,7 @@ esac
         );
         write(
             "get-APP-12.json",
-            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "project_id": "project-3",
+            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": "project-3",
                 "blocked_by": [tie("issue-7", "APP-7", "Form", false), tie("issue-30", "API-2", "Accounts API", false), tie("issue-31", "API-1", "Old API", true), tie("issue-50", "APP-30", "Moved in", false)],
                 "blocking": [tie("issue-40", "WEB-3", "Login page", false), tie("issue-41", "WEB-9", "Gone", false), tie("issue-42", "WEB-1", "Old page", true)]}),
         );
@@ -3020,7 +3144,7 @@ esac
 
         write(
             "get-APP-12.json",
-            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "project_id": null,
+            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": null,
                 "blocked_by": [tie("issue-40", "WEB-3", "Login page", false)], "blocking": []}),
         );
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
@@ -3069,7 +3193,7 @@ esac
         });
         fs::write(
             root.path().join("get-APP-12.json"),
-            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3",
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3",
                 "metadata": {"steprail.branch": "steprail/APP-12", "steprail.snapshot": ours.to_string()}})
             .to_string(),
         )
@@ -3130,7 +3254,7 @@ esac
 
         fs::write(
             root.path().join("get-APP-12.json"),
-            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "project_id": null}).to_string(),
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": null}).to_string(),
         )
         .unwrap();
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
@@ -3260,6 +3384,7 @@ esac
             r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
         )
         .unwrap();
+        fs::write(root.path().join("assigned-to-agent"), "").unwrap();
         let run = StepTools::new(
             Git::discover(&work).unwrap(),
             Multica::new(root.path().join("multica")),
@@ -3384,11 +3509,11 @@ esac
         assert!(!root.path().join("comment-issue-8.md").exists());
     }
 
-    /// APP-12 in `status`, waiting on APP-7, as `multica issue get` reads it.
+    /// APP-12 in `status`, assigned to kim and waiting on APP-7, as `multica issue get` reads it.
     fn waiting_on_app_7(status: &str) -> serde_json::Value {
         serde_json::json!({
             "id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": status,
-            "project_id": "project-3",
+            "project_id": "project-3", "assignee_type": "member", "assignee_id": "kim",
             "blocked_by": [{"id": "issue-7", "identifier": "APP-7", "title": "Form", "status": "todo", "via": "manual", "closed": false}],
         })
     }
@@ -4138,7 +4263,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     }
 
     /// APP-12 recording its branch `steprail/APP-12` in the repository `REMOTE`.
-    const APP_12_RECORDED: &str = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12", "steprail.repository": "REMOTE"}}"#;
+    const APP_12_RECORDED: &str = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12", "steprail.repository": "REMOTE"}}"#;
 
     #[test]
     fn a_branch_recorded_in_another_repository_is_neither_taken_nor_linked_to() {
@@ -4263,6 +4388,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
         )
         .unwrap();
+        fs::write(root.path().join("assigned-to-agent"), "").unwrap();
         let run = StepTools::new(
             Git::discover(&work).unwrap(),
             Multica::new(root.path().join("multica")),
@@ -4283,7 +4409,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         ));
         fs::write(
             root.path().join("get-APP-12.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3"}"#,
+            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3"}"#,
         )
         .unwrap();
         assert!(matches!(

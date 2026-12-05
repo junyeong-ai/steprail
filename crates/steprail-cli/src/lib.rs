@@ -34,6 +34,7 @@ mod step_tools;
 mod timeout;
 mod work_in_flight;
 mod wrapper;
+mod writer;
 
 use std::error::Error;
 use std::ffi::OsString;

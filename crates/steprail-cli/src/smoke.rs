@@ -15,8 +15,9 @@ use steprail_multica::{
     User,
 };
 
-use crate::approval::{self, Unapproved, Writer};
+use crate::approval::{self, Unapproved};
 use crate::plan_revision::{self, Draft, Requirements};
+use crate::writer::Writer;
 
 /// How long the check waits for the probe's run to end.
 const WAIT: Duration = Duration::from_secs(600);
@@ -492,7 +493,7 @@ fn judge(
                 &revisions,
                 issue,
                 catalog,
-                Some(&Writer::Agent),
+                Some(&Writer::Agent(agent.clone())),
                 None,
             ) {
                 Ok(_) => None,
