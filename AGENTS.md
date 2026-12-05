@@ -31,6 +31,8 @@ on which.
 | How a person installs and uses Steprail | `docs/guides/`, in Korean |
 | What a design weighed before it was decided | `docs/design/`, in Korean |
 | What comes next | `docs/design/implementation-plan.md` |
+| Exactly how a part behaves | its module's doc comments and tests |
+| Which kind of fact lives where | `.claude/rules/documents.md` |
 
 Find the one place a fact lives before writing it again; point to it instead.
 
@@ -49,8 +51,9 @@ Find the one place a fact lives before writing it again; point to it instead.
   is pre-authorized. Never commit on `main`.
 - **Implement as though it had always been this way.** Delete what a change replaces, update every
   consumer in the same change, and leave no compatibility shim or comment about what the code used to do.
-- **A document states what exists.** What is planned lives in `docs/design/implementation-plan.md` until it
-  lands, and then leaves it: `docs/architecture.md` and the milestone's design record tell what it made.
+- **Each fact lives where it changes at its own pace.** What is planned lives in
+  `docs/design/implementation-plan.md` until it lands, and then leaves it. A design record is frozen once its
+  milestone lands; how the code behaves now is the code's to say (`.claude/rules/documents.md`).
 - **A recurring, checkable mistake earns a check.** Add it to `xtask` or a lint rather than a sentence,
   when the check costs less than the mistakes it stops.
 - **Change approach after two failures from the same cause.** Report instead of trying a third time.

@@ -46,11 +46,6 @@ created: 2026-12-04
 [repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md](repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md)에서
 스냅숏의 경로를 계약으로 빼게 하고, 비교 대상에서 빠진 이슈가 남긴 알림에 답글로 알리게 정해 결정 2번과 3번을 고쳤다.
 
-같은 날 세션이 철회하는 방법을 바꿨다. 처음에는 알림 댓글을 고쳐 철회했는데, Multica는 댓글을 작성자나 admin만 고치게 한다.
-그래서 다른 사람이 `--take-over`로 넘겨받은 이슈는 범위를 더 나누지 않게 되어도 알림을 거두지 못하고, 게시가 계속 실패했다. 두 clone이
-한 이슈를 동시에 처음 게시해 알림이 둘 달리면, 기록에 없는 쪽은 아무도 거두지 않았다. 답글과 스레드 해결은 member 누구나 하므로
-철회를 그 둘로 하고, 범위를 더 나누지 않을 때 기록에 없는 살아 있는 알림까지 거둔다. 따진 것은 설계 기록의 철회 항목에 있다.
-
 이 결정으로
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](steprail-runs-on-multica-through-the-surfaces-it-promises.md)의 부분,
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
@@ -67,9 +62,8 @@ created: 2026-12-04
    명시해 가져온다. 메타데이터는 누구나 쓸 수 있으므로, 스냅숏은 보이고 알리는 데만 쓰고 승인이나 단계를 판단하는 데 쓰지 않는다.
 3. **범위는 저장소가 정하고, 범위가 같은 이슈끼리 상대 이슈에 댓글로 알린다.** 계약이 범위를 내는 명령을 선언한다. 같은 프로젝트의
    이슈와 같은 저장소를 기록한 이슈를 비교하고, 게시할 때마다 비교한다. 각 이슈는 상대 이슈에만 알림을 달고, 범위마다 양쪽이 처음 낸 때를
-   적는다. 나누는 범위가 늘면 그 알림의 스레드에 답글을 달고, 범위를 더는 나누지 않으면 그 스레드에 답글을 달고 스레드를 해결해
-   철회한다. 비교 대상에서 빠진 이슈가 이 이슈에 남긴 알림에는 더 성립하지 않는다고 답글을 달고 스레드를 해결한다. 경로의 겹침은 알리지
-   않고 지금처럼 사실로 보인다. 아무것도 막지 않는다.
+   적는다. 나누는 범위가 늘면 그 알림의 스레드에 답글을 달고, 범위를 더는 나누지 않으면 철회한다. 비교 대상에서 빠진 이슈가 이 이슈에
+   남긴 알림에는 더 성립하지 않는다고 알린다. 경로의 겹침은 알리지 않고 지금처럼 사실로 보인다. 아무것도 막지 않는다.
 4. **다른 이슈에 묻는 것은 그 이슈의 댓글이고, 답은 그 스레드다.** 새 댓글은 checkout이 이슈마다 둔 읽은 자리부터 읽는다. 받은편지함의
    읽음은 사람의 것이므로 쓰지 않는다.
 5. **저장소는 Multica가 같은 저장소를 판단하는 규칙으로 구별한다.** 브랜치 하나에는 저장소마다 끝나지 않은 이슈 하나를 둔다. 겹침은 같은
