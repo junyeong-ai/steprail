@@ -242,28 +242,53 @@
         }
       ]
     },
+    "ScopeKind": {
+      "description": "How an issue names a scope.",
+      "oneOf": [
+        {
+          "const": "changed",
+          "description": "Its checkout's work changed what the scope names, as its snapshot says.",
+          "type": "string"
+        },
+        {
+          "const": "planned",
+          "description": "It declared the scope planned, before changing it.",
+          "type": "string"
+        }
+      ]
+    },
     "SharedScope": {
-      "description": "A scope two issues' snapshots both name.",
+      "description": "A scope two issues both name, by their snapshots or their planned scopes.",
       "properties": {
         "here": {
-          "description": "When this issue's snapshot first named it, in RFC 3339.",
+          "description": "When this issue first named it, in RFC 3339.",
           "format": "date-time",
           "type": "string"
+        },
+        "here_kind": {
+          "$ref": "#/$defs/ScopeKind",
+          "description": "How this issue names it."
         },
         "scope": {
           "description": "The scope.",
           "type": "string"
         },
         "there": {
-          "description": "When the other issue's snapshot first named it, in RFC 3339.",
+          "description": "When the other issue first named it, in RFC 3339.",
           "format": "date-time",
           "type": "string"
+        },
+        "there_kind": {
+          "$ref": "#/$defs/ScopeKind",
+          "description": "How the other issue names it."
         }
       },
       "required": [
         "scope",
         "here",
-        "there"
+        "here_kind",
+        "there",
+        "there_kind"
       ],
       "type": "object"
     },

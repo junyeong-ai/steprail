@@ -28,7 +28,7 @@ use crate::git::{CommitSha, Git, GitError};
 use crate::in_zone::{self, InZone};
 use crate::issue_branch::{self, BranchError};
 use crate::output;
-use crate::planned_scopes::{self, DeclareError, Declared};
+use crate::planned_scopes::{self, DeclareError, Declared, Planned};
 use crate::requirement_sources::Asked;
 use crate::scope_notice::{self, NoticeError, Notices};
 use crate::snapshot::{
@@ -212,6 +212,11 @@ pub(crate) enum PublishError {
     Scopes(#[from] ScopesUnread),
     #[error(transparent)]
     Planned(#[from] DeclareError),
+    #[error(
+        "{key} keeps something other than planned scopes under the metadata key `{}` ({reason}), so what it shares with other issues is not known; declare its planned scopes again with --planned",
+        planned_scopes::KEY
+    )]
+    PlannedUnreadable { key: IssueKey, reason: String },
     #[error(transparent)]
     Oversized(#[from] Oversized),
     #[error("a snapshot valid for {0:#} would hold past the last time Steprail can write")]
@@ -539,6 +544,9 @@ fn work(
     if branch == base_branch.name() {
         return Ok(Outcome::Nothing(Nothing::BaseBranch { branch }));
     }
+    if let Planned::Unreadable(reason) = Planned::of(&issue) {
+        return Err(PublishError::PlannedUnreadable { key, reason });
+    }
     let me = checkout_id(git)?;
     let earlier = Published::of(&issue, now);
     if !take_over {
@@ -604,7 +612,7 @@ fn write(
 ) -> Result<(Written, Notices), PublishError> {
     let others = reads.beside(issue)?;
     let mut stored = earlier.cloned();
-    let intended = scope_notice::intend(&mut snapshot, &others, now);
+    let intended = scope_notice::intend(issue, &mut snapshot, &others, now);
     if intended {
         let (written, json) = snapshot.clone().fitted()?;
         reads
@@ -1600,6 +1608,18 @@ esac
     }
 
     #[test]
+    fn a_publish_whose_own_planned_scopes_cannot_be_read_writes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        fs::write(root.path().join("meta-steprail.planned_scopes"), "[1]").unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), at(0)),
+            Err(PublishError::PlannedUnreadable { .. })
+        ));
+        assert_eq!(writes(root.path()), "");
+    }
+
+    #[test]
     fn a_publish_records_the_branch_it_is_on_for_the_issue_it_names_without_moving() {
         let root = tempfile::tempdir().unwrap();
         let (work_tree, checkout, multica) = checkout(root.path(), "version = 0\n");
@@ -1867,7 +1887,8 @@ esac
             report["worktrees"][0]["notices"],
             serde_json::json!({
                 "sharing": [{"issue": "APP-20", "scopes": [{"scope": "area:orders",
-                    "here": "2026-12-04T10:00:00Z", "there": "2026-12-04T09:00:00Z"}]}],
+                    "here": "2026-12-04T10:00:00Z", "here_kind": "changed",
+                    "there": "2026-12-04T09:00:00Z", "there_kind": "changed"}]}],
                 "done": [{"issue": "APP-20", "act": "told"}],
                 "failed": []
             })

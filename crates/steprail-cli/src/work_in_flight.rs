@@ -18,8 +18,9 @@ use crate::base_commit::Base;
 use crate::git::{Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
-use crate::scope_notice::{self, SharedScope};
-use crate::snapshot::{PathsShown, Published, ScopesFrom, Snapshot};
+use crate::planned_scopes::Planned;
+use crate::scope_notice::{self, Named, SharedScope};
+use crate::snapshot::{PathsShown, Published, Scope, ScopesFrom};
 
 pub(crate) mod doc;
 pub(crate) mod workspace;
@@ -142,22 +143,22 @@ pub(crate) struct InFlight {
     pub(crate) published: Published,
     /// The paths both its work, pushed or published, and this issue's checkout changed.
     pub(crate) overlaps: Vec<String>,
-    /// The scopes its snapshot and this issue's both name, while both hold.
+    /// The scopes it and this issue both name, by their current snapshots or their planned scopes.
     pub(crate) shared: Vec<SharedScope>,
 }
 
 impl InFlight {
     /// `issue`, whose plan is not read yet, with the paths both its work, as its pushed branch and
-    /// its snapshot while it holds have it, and this checkout (`own`) changed, and the scopes its
-    /// snapshot and `ours`, this issue's current snapshot, both name. An issue of another
-    /// repository overlaps nothing, though it shares scopes, which a project names across its
-    /// repositories.
+    /// its snapshot while it holds have it, and this checkout (`own`) changed, and the scopes it
+    /// names, by that snapshot or its planned scopes, that this issue names too (`ours`). An issue
+    /// of another repository overlaps nothing, though it shares scopes, which a project names
+    /// across its repositories.
     fn of(
         issue: Issue,
         paths: Paths,
         published: Published,
         own: &BTreeSet<String>,
-        ours: Option<&Snapshot>,
+        ours: &BTreeMap<Scope, Named>,
     ) -> Self {
         let pushed: &[String] = match &paths {
             Paths::Changed { paths, .. } => paths,
@@ -177,10 +178,12 @@ impl InFlight {
             .filter(|path| own.contains(*path))
             .cloned()
             .collect();
-        let shared = match (ours, &published) {
-            (Some(ours), Published::Current(theirs)) => scope_notice::shared(ours, theirs),
-            _ => Vec::new(),
+        let current = match &published {
+            Published::Current(snapshot) => Some(snapshot),
+            Published::None | Published::Stale(_) | Published::Unreadable(_) => None,
         };
+        let theirs = scope_notice::named(current, Planned::of(&issue).scopes());
+        let shared = scope_notice::shared(ours, &theirs);
         Self {
             issue,
             plan: LatestPlan::NotRead,
@@ -312,11 +315,11 @@ pub(crate) fn gather(
         .collect();
     let base_branch = base.branch.name();
     let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
-    let ours = Published::of(issue, now);
-    let ours = match &ours {
+    let ours = match Published::of(issue, now) {
         Published::Current(ours) => Some(ours),
         Published::None | Published::Unreadable(_) | Published::Stale(_) => None,
     };
+    let ours = scope_notice::named(ours.as_ref(), Planned::of(issue).scopes());
     let elsewhere: Vec<Option<RepositoryIdentity>> = others
         .iter()
         .map(|other| match issue_branch::recorded_repository(other) {
@@ -350,7 +353,7 @@ pub(crate) fn gather(
                 None => Paths::of(git, branch, &pushed, base_branch),
             };
             let published = Published::of(&other, now);
-            InFlight::of(other, paths, published, &own, ours)
+            InFlight::of(other, paths, published, &own, &ours)
         })
         .collect();
     gathered.sort_by(|left, right| {
@@ -552,6 +555,7 @@ impl InFlight {
             } => writeln!(text, "  What its branch changed is not known: {error}"),
         };
         describe_published(&self.published, text);
+        describe_planned(&Planned::of(&self.issue), text);
         if !self.overlaps.is_empty() {
             let overlaps: Vec<String> = self
                 .overlaps
@@ -577,7 +581,7 @@ impl InFlight {
                 .collect();
             let _ = writeln!(
                 text,
-                "  This issue's snapshot names the same scopes: {}",
+                "  This issue names the same scopes: {}",
                 shared.join(", ")
             );
         }
@@ -651,6 +655,28 @@ fn describe_published(published: &Published, text: &mut String) {
             .map(|(scope, since)| format!("`{scope}` since {since}"))
             .collect();
         let _ = writeln!(text, "  Its scopes: {}", scopes.join(", "));
+    }
+}
+
+/// The scopes an issue declared planned, as a line under the issue.
+fn describe_planned(planned: &Planned, text: &mut String) {
+    match planned {
+        Planned::None => {}
+        Planned::Unreadable(error) => {
+            let _ = writeln!(text, "  Its planned scopes could not be read: {error}");
+        }
+        Planned::Declared(planned) => {
+            let scopes: Vec<String> = planned
+                .scopes
+                .iter()
+                .map(|(scope, since)| format!("`{scope}` since {since}"))
+                .collect();
+            let _ = writeln!(
+                text,
+                "  It plans to change these scopes: {}",
+                scopes.join(", ")
+            );
+        }
     }
 }
 

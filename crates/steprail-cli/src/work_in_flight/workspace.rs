@@ -17,6 +17,7 @@ use steprail_multica::{
 use super::SHOWN;
 use crate::approval::{self, Approved, Unapproved};
 use crate::plan_revision::{self, NamedRelation};
+use crate::planned_scopes::Planned;
 use crate::pull_request::{self, Review};
 use crate::snapshot::Published;
 
@@ -449,6 +450,7 @@ impl WorkspaceWork {
                 tracked.describe(&mut text);
                 text.push('\n');
                 super::describe_published(&Published::of(&tracked.issue, self.at), &mut text);
+                super::describe_planned(&Planned::of(&tracked.issue), &mut text);
             }
             if group.issues.len() > SHOWN {
                 let _ = writeln!(text, "- and {} more", group.issues.len() - SHOWN);

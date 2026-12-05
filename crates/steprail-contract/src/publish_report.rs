@@ -196,17 +196,31 @@ pub struct Sharing {
     pub scopes: Vec<SharedScope>,
 }
 
-/// A scope two issues' snapshots both name.
+/// How an issue names a scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopeKind {
+    /// Its checkout's work changed what the scope names, as its snapshot says.
+    Changed,
+    /// It declared the scope planned, before changing it.
+    Planned,
+}
+
+/// A scope two issues both name, by their snapshots or their planned scopes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SharedScope {
     /// The scope.
     pub scope: String,
-    /// When this issue's snapshot first named it, in RFC 3339.
+    /// When this issue first named it, in RFC 3339.
     #[schemars(with = "String", extend("format" = "date-time"))]
     pub here: Timestamp,
-    /// When the other issue's snapshot first named it, in RFC 3339.
+    /// How this issue names it.
+    pub here_kind: ScopeKind,
+    /// When the other issue first named it, in RFC 3339.
     #[schemars(with = "String", extend("format" = "date-time"))]
     pub there: Timestamp,
+    /// How the other issue names it.
+    pub there_kind: ScopeKind,
 }
 
 /// What a publish did about its notice on one issue.

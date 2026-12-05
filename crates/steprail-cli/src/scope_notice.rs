@@ -19,6 +19,7 @@ use steprail_multica::{
 use crate::in_zone::{self, InZone};
 use crate::issue_comment;
 use crate::marker;
+use crate::planned_scopes::Planned;
 use crate::sha256;
 use crate::snapshot::{Notice, Published, Scope, Snapshot};
 
@@ -27,17 +28,109 @@ const KIND: &str = "scope-notice";
 /// The version of a scope notice marker's fields.
 const VERSION: u32 = 0;
 
-/// A scope two issues' snapshots both name, with when each first named it.
+/// How an issue names a scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Naming {
+    /// Its checkout's work changed what the scope names, as its current snapshot says.
+    Changed,
+    /// It declared the scope planned, before changing it.
+    Planned,
+}
+
+/// When an issue first named a scope, and how it names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Named {
+    pub(crate) at: Timestamp,
+    pub(crate) how: Naming,
+}
+
+impl From<Naming> for contract::ScopeKind {
+    fn from(naming: Naming) -> Self {
+        match naming {
+            Naming::Changed => Self::Changed,
+            Naming::Planned => Self::Planned,
+        }
+    }
+}
+
+/// Its time, and that it is planned when it is.
+impl fmt::Display for Named {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.how {
+            Naming::Changed => write!(f, "{}", self.at),
+            Naming::Planned => write!(f, "{} as planned", self.at),
+        }
+    }
+}
+
+impl Named {
+    /// As a publish says it after "first named here" or "there": its time in `zone`, and that it
+    /// is planned when it is.
+    pub(crate) fn said(self, zone: &jiff::tz::TimeZone) -> String {
+        match self.how {
+            Naming::Changed => in_zone::time(self.at, zone),
+            Naming::Planned => format!("{} as planned", in_zone::time(self.at, zone)),
+        }
+    }
+
+    /// How a person reads it in a notice's table: its time, and that it is planned when it is.
+    fn cell(self) -> String {
+        match self.how {
+            Naming::Changed => time(self.at),
+            Naming::Planned => format!("{} (예정)", time(self.at)),
+        }
+    }
+}
+
+/// The scopes an issue names: those `snapshot`, its current snapshot, names, as changed, and its
+/// `planned` scopes besides. A scope it both changed and planned is changed.
+pub(crate) fn named(
+    snapshot: Option<&Snapshot>,
+    planned: Option<&BTreeMap<Scope, Timestamp>>,
+) -> BTreeMap<Scope, Named> {
+    let mut named: BTreeMap<Scope, Named> = planned
+        .into_iter()
+        .flatten()
+        .map(|(scope, at)| {
+            let how = Naming::Planned;
+            (scope.clone(), Named { at: *at, how })
+        })
+        .collect();
+    for (scope, at) in snapshot.into_iter().flat_map(|snapshot| &snapshot.scopes) {
+        let how = Naming::Changed;
+        named.insert(scope.clone(), Named { at: *at, how });
+    }
+    named
+}
+
+/// The scopes `other` names at `now`, or `None` when they are not known: its snapshot expired or
+/// cannot be read, so what its checkout holds now is not known, or its planned scopes cannot be
+/// read.
+fn named_by(other: &Issue, now: Timestamp) -> Option<BTreeMap<Scope, Named>> {
+    let snapshot = match Published::of(other, now) {
+        Published::Current(snapshot) => Some(snapshot),
+        Published::None => None,
+        Published::Stale(_) | Published::Unreadable(_) => return None,
+    };
+    let planned = match Planned::of(other) {
+        Planned::Declared(planned) => Some(planned.scopes),
+        Planned::None => None,
+        Planned::Unreadable(_) => return None,
+    };
+    Some(named(snapshot.as_ref(), planned.as_ref()))
+}
+
+/// A scope two issues both name, with when and how each first named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SharedScope {
     pub(crate) scope: Scope,
-    /// When this issue's snapshot first named it.
-    pub(crate) here: Timestamp,
-    /// When the other issue's snapshot first named it.
-    pub(crate) there: Timestamp,
+    /// How this issue names it.
+    pub(crate) here: Named,
+    /// How the other issue names it.
+    pub(crate) there: Named,
 }
 
-/// Another unfinished issue whose current snapshot names scopes this issue's does too.
+/// Another unfinished issue that names scopes this issue names too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Sharing {
     pub(crate) key: IssueKey,
@@ -95,8 +188,10 @@ impl Notices {
                         .iter()
                         .map(|shared| contract::SharedScope {
                             scope: shared.scope.to_string(),
-                            here: shared.here,
-                            there: shared.there,
+                            here: shared.here.at,
+                            here_kind: shared.here.how.into(),
+                            there: shared.there.at,
+                            there_kind: shared.there.how.into(),
                         })
                         .collect(),
                 })
@@ -141,8 +236,8 @@ impl fmt::Display for InZone<'_, Notices> {
                     format!(
                         "`{}` (first named here {}, there {})",
                         shared.scope,
-                        in_zone::time(shared.here, self.zone),
-                        in_zone::time(shared.there, self.zone)
+                        shared.here.said(self.zone),
+                        shared.there.said(self.zone)
                     )
                 })
                 .collect();
@@ -192,19 +287,25 @@ impl fmt::Display for InZone<'_, Notices> {
 }
 
 /// Writes into `snapshot`'s `telling` each of `others` that [`compare`] is about to post a new
-/// notice on: one whose current snapshot shares scopes with `snapshot` and that `snapshot` records
-/// neither a notice on nor an intent to tell. Returns whether it wrote any, in which case the
-/// publish writes the snapshot before comparing, so that a notice posted and then not recorded is
-/// still looked for.
-pub(crate) fn intend(snapshot: &mut Snapshot, others: &[Issue], now: Timestamp) -> bool {
+/// notice on: one that names scopes `issue` names, by `snapshot` or its planned scopes, and that
+/// `snapshot` records neither a notice on nor an intent to tell. Returns whether it wrote any, in
+/// which case the publish writes the snapshot before comparing, so that a notice posted and then
+/// not recorded is still looked for.
+pub(crate) fn intend(
+    issue: &Issue,
+    snapshot: &mut Snapshot,
+    others: &[Issue],
+    now: Timestamp,
+) -> bool {
+    let ours = named(Some(snapshot), Planned::of(issue).scopes());
     let mut intended = false;
     for other in others {
         let id = other.id.as_ref();
         if snapshot.told.contains_key(id) || snapshot.telling.contains_key(id) {
             continue;
         }
-        if let Published::Current(theirs) = Published::of(other, now)
-            && !shared(snapshot, &theirs).is_empty()
+        if let Some(theirs) = named_by(other, now)
+            && !shared(&ours, &theirs).is_empty()
         {
             snapshot
                 .telling
@@ -215,14 +316,15 @@ pub(crate) fn intend(snapshot: &mut Snapshot, others: &[Issue], now: Timestamp) 
     intended
 }
 
-/// Compares `snapshot`, which this publish writes for `issue`, with the snapshots of `others`,
-/// the unfinished issues `issue` is compared with, at `now`, and tells each of them on its issue
-/// what they share, recording in `snapshot.told` each notice it posted and has not withdrawn: a
+/// Compares the scopes `issue` names, by `snapshot`, which this publish writes for it, and by its
+/// planned scopes, with those `others` name, the unfinished issues `issue` is compared with, at
+/// `now`, and tells each of them on its issue what they share, recording in `snapshot.told` each notice it posted and has not withdrawn: a
 /// notice when there is none, a reply in its thread when they share scopes it did not tell, and
-/// the notice withdrawn when they share none or the other's snapshot was removed. A notice changes
+/// the notice withdrawn when they share none. A notice changes
 /// only by replies and its thread's resolution, which any member may make, so whoever publishes
-/// the issue after the one who posted it can withdraw it. Sharing fewer scopes is not told. An issue whose snapshot expired or cannot be read is left alone, since
-/// what its checkout holds now is not known. A notice on an issue no longer among `others` is
+/// the issue after the one who posted it can withdraw it. Sharing fewer scopes is not told, and nor
+/// is a scope one of them planned that it now changed. An issue whose snapshot expired or whose
+/// snapshot or planned scopes cannot be read is left alone, since what it names now is not known. A notice on an issue no longer among `others` is
 /// forgotten unedited: that issue finished, was deleted or is no longer compared, and an edit
 /// would bring it back to its people for nothing. Its own notice on `issue` then holds no more,
 /// and nothing of its publishes will withdraw it, so a reply under it says so. An issue
@@ -236,12 +338,12 @@ pub(crate) fn compare(
     now: Timestamp,
 ) -> Notices {
     let mut notices = Notices::default();
+    let ours = named(Some(snapshot), Planned::of(issue).scopes());
     for other in others.iter().filter(|other| other.id != issue.id) {
-        let shared = match Published::of(other, now) {
-            Published::Current(theirs) => shared(snapshot, &theirs),
-            Published::None => Vec::new(),
-            Published::Stale(_) | Published::Unreadable(_) => continue,
+        let Some(theirs) = named_by(other, now) else {
+            continue;
         };
+        let shared = shared(&ours, &theirs);
         if !shared.is_empty() {
             notices.sharing.push(Sharing {
                 key: other.key.clone(),
@@ -395,11 +497,13 @@ pub(crate) fn withdraw_all(
 }
 
 /// The scopes `ours` and `theirs` both name, in order.
-pub(crate) fn shared(ours: &Snapshot, theirs: &Snapshot) -> Vec<SharedScope> {
-    ours.scopes
-        .iter()
+pub(crate) fn shared(
+    ours: &BTreeMap<Scope, Named>,
+    theirs: &BTreeMap<Scope, Named>,
+) -> Vec<SharedScope> {
+    ours.iter()
         .filter_map(|(scope, here)| {
-            theirs.scopes.get(scope).map(|there| SharedScope {
+            theirs.get(scope).map(|there| SharedScope {
                 scope: scope.clone(),
                 here: *here,
                 there: *there,
@@ -545,7 +649,7 @@ fn ended_key(notice: &CommentId) -> String {
 fn told_of(issue: &Issue, shared: &[SharedScope]) -> String {
     let this = &issue.key;
     format!(
-        "{}{}\n범위는 저장소 계약의 `[scopes]` 명령이 각 checkout의 작업에서 낸 이름입니다. 처음 낸 때는 사실로만 적었고, 어느 쪽이 먼저 착지할지는 정하지 않습니다. 두 작업이 같은 것을 바꾸면, 조율한 결과를 플랜 리비전에 관계로 적습니다.\n\n함께 내는 범위가 늘면 이 스레드에 답글로 알리고, 하나도 함께 내지 않게 되면 알림을 거둔다는 답글을 달고 이 스레드를 해결합니다. 줄어든 범위는 알리지 않으므로, 표는 알린 때까지 함께 낸 범위입니다.\n\n{}",
+        "{}{}\n범위는 저장소 계약의 `[scopes]` 명령이 각 checkout의 작업에서 낸 이름이거나, 이슈가 착수 전에 선언한 예정 범위(표의 '예정')입니다. 처음 낸 때는 사실로만 적었고, 어느 쪽이 먼저 착지할지는 정하지 않습니다. 두 작업이 같은 것을 바꾸면, 조율한 결과를 플랜 리비전에 관계로 적습니다.\n\n함께 내는 범위가 늘면 이 스레드에 답글로 알리고, 하나도 함께 내지 않게 되면 알림을 거둔다는 답글을 달고 이 스레드를 해결합니다. 줄어든 범위는 알리지 않으므로, 표는 알린 때까지 함께 낸 범위입니다.\n\n{}",
         issue_comment::opening(
             &issue_comment::note(&format!(
                 "{this}의 작업이 이 이슈와 같은 범위 {}개를 냅니다.",
@@ -603,8 +707,8 @@ fn table(issue: &Issue, shared: &[SharedScope]) -> String {
             text,
             "| `{}` | {} | {} |",
             shared.scope.to_string().replace('|', "\\|"),
-            time(shared.here),
-            time(shared.there)
+            shared.here.cell(),
+            shared.there.cell()
         );
     }
     text
@@ -792,7 +896,7 @@ esac
             at(6),
         );
         assert_eq!(notices.done, [(IssueKey::from("APP-3"), Act::Told)]);
-        assert_eq!(notices.sharing[0].scopes[0].there, at(5));
+        assert_eq!(notices.sharing[0].scopes[0].there.at, at(5));
         let posted = fs::read_to_string(root.join("posted-1")).unwrap();
         assert!(
             posted.starts_with("/note APP-1의 작업이 이 이슈와 같은 범위 1개를 냅니다.\n\n| 범위 | [APP-1](mention://issue/issue-1)에서 처음 낸 때 | 이 이슈에서 처음 낸 때 |\n|---|---|---|\n| `api:orders` | 2026-12-04 10:00 UTC | 2026-12-04 10:05 UTC |\n")
@@ -926,9 +1030,19 @@ esac
         let sharing = issue(3, Some(&snapshot(&[("api:orders", 5)])));
         let telling_3 = BTreeMap::from([("issue-3".to_owned(), "APP-3".to_owned())]);
 
-        assert!(intend(&mut ours, std::slice::from_ref(&sharing), at(6)));
+        assert!(intend(
+            &this,
+            &mut ours,
+            std::slice::from_ref(&sharing),
+            at(6)
+        ));
         assert_eq!(ours.telling, telling_3);
-        assert!(!intend(&mut ours, std::slice::from_ref(&sharing), at(6)));
+        assert!(!intend(
+            &this,
+            &mut ours,
+            std::slice::from_ref(&sharing),
+            at(6)
+        ));
 
         // The notice was posted and the snapshot recording it was not written; then the two parted.
         timeline(root, &[("c-9", live, false)]);
@@ -961,6 +1075,99 @@ esac
         let unread = withdraw_all(&multica, &this, &mut told, &mut telling, &[sharing]);
         assert_eq!(unread.failed.len(), 1);
         assert_eq!(telling, telling_3);
+    }
+
+    /// `issue` declaring `scopes` planned, each first at the minute given.
+    fn planning(mut issue: Issue, scopes: &[(&str, i64)]) -> Issue {
+        let planned = crate::planned_scopes::PlannedScopes {
+            scopes: scopes
+                .iter()
+                .map(|(name, minute)| (scope(name), at(*minute)))
+                .collect(),
+        };
+        issue.metadata.insert(
+            crate::planned_scopes::KEY.to_owned(),
+            MetadataValue::String(serde_json::to_string(&planned).unwrap()),
+        );
+        issue
+    }
+
+    #[test]
+    fn an_issue_that_only_plans_a_scope_is_told_and_a_planned_scope_it_starts_changing_is_not_told_again()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let multica = fake(root);
+        let this = issue(1, None);
+        let mut ours = snapshot(&[("api:orders", 0)]);
+
+        let told = compare(
+            &multica,
+            &this,
+            &mut ours,
+            &[planning(issue(3, None), &[("api:orders", 2)])],
+            at(6),
+        );
+        assert_eq!(told.done, [(IssueKey::from("APP-3"), Act::Told)]);
+        let shared = &told.sharing[0].scopes[0];
+        assert_eq!(
+            (shared.here.how, shared.there),
+            (
+                Naming::Changed,
+                Named {
+                    at: at(2),
+                    how: Naming::Planned
+                }
+            )
+        );
+        let notice = fs::read_to_string(root.join("posted-1")).unwrap();
+        assert!(
+            notice
+                .contains("| `api:orders` | 2026-12-04 10:00 UTC | 2026-12-04 10:02 UTC (예정) |"),
+            "{notice}"
+        );
+
+        let before = calls(root);
+        let changing = planning(
+            issue(3, Some(&snapshot(&[("api:orders", 7)]))),
+            &[("api:orders", 2)],
+        );
+        let moved = compare(&multica, &this, &mut ours, &[changing], at(8));
+        assert!(moved.done.is_empty(), "{:?}", moved.done);
+        assert_eq!(moved.sharing[0].scopes[0].there.how, Naming::Changed);
+        assert_eq!(
+            calls(root),
+            before,
+            "a planned scope it started changing was told again"
+        );
+
+        timeline(
+            root,
+            &[(
+                "c-1",
+                "/note …\n```steprail\nscope-notice version=0 issue=issue-1 state=live\n```\n",
+                false,
+            )],
+        );
+        let dropped = compare(
+            &multica,
+            &this,
+            &mut ours,
+            &[planning(issue(3, None), &[])],
+            at(9),
+        );
+        assert_eq!(dropped.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
+
+        let mut ours = snapshot(&[]);
+        let planner = planning(issue(1, None), &[("ui:cart", 1)]);
+        let planned_here = compare(
+            &multica,
+            &planner,
+            &mut ours,
+            &[issue(4, Some(&snapshot(&[("ui:cart", 5)])))],
+            at(10),
+        );
+        assert_eq!(planned_here.sharing[0].scopes[0].here.how, Naming::Planned);
     }
 
     #[test]

@@ -14,7 +14,7 @@ mod values;
 pub use pictures::{ManifestError, Picture, PictureManifest};
 pub use publish_report::{
     NoticeAct, NoticeDone, NoticeFailed, NoticeReport, PublishReport, PublishedPaths,
-    PublishedScopes, SharedScope, Sharing, Skip, WorktreeOutcome, WorktreeReport,
+    PublishedScopes, ScopeKind, SharedScope, Sharing, Skip, WorktreeOutcome, WorktreeReport,
 };
 pub use repo_contract::{
     Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, PicturesCommand,

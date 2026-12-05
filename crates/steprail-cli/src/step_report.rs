@@ -8,7 +8,7 @@ use crate::issue_comment::{self, Ask};
 use crate::marker;
 use crate::pictures::PictureComparison;
 use crate::requirement_sources::Drift;
-use crate::scope_notice::SharedScope;
+use crate::scope_notice::{Naming, SharedScope};
 use crate::work_in_flight::Unknown;
 use steprail_multica::{IssueKey, TimelineEntry};
 
@@ -338,7 +338,7 @@ fn sharing(
     if sharing.is_empty() {
         return Ok(());
     }
-    f.write_str("\n#### 범위\n\n이 이슈가 게시한 범위를 진행 중인 다른 이슈의 게시도 냅니다.\n\n")?;
+    f.write_str("\n#### 범위\n\n이 이슈가 내는 범위를 진행 중인 다른 이슈도 냅니다.\n\n")?;
     f.write_str(&listed(
         sharing,
         "개 이슈",
@@ -346,11 +346,21 @@ fn sharing(
         |(key, shared)| {
             let scopes: Vec<String> = shared
                 .iter()
-                .map(|shared| format!("`{}`", shared.scope))
+                .map(|shared| format!("`{}`{}", shared.scope, planned_on(shared)))
                 .collect();
             format!("{key}: {}", scopes.join(", "))
         },
     ))
+}
+
+/// Which side of `shared` only plans it, as a note after the scope.
+fn planned_on(shared: &SharedScope) -> &'static str {
+    match (shared.here.how, shared.there.how) {
+        (Naming::Changed, Naming::Changed) => "",
+        (Naming::Planned, Naming::Changed) => "(이 이슈 예정)",
+        (Naming::Changed, Naming::Planned) => "(그 이슈 예정)",
+        (Naming::Planned, Naming::Planned) => "(둘 다 예정)",
+    }
 }
 
 /// The paths this branch and other unfinished issues' branches both changed, each issue's folded,

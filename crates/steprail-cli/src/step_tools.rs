@@ -3463,8 +3463,8 @@ esac
 
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
         assert!(
-            listed.contains("Its checkout published, until 2999-01-01T00:00:00Z, 2 changed paths: `form.txt`, `x.txt`\n  Its scopes: `api:orders` since 2026-12-04T09:00:00Z\n  This checkout changed the same paths: `form.txt`\n  This issue's snapshot names the same scopes: `api:orders` (first named here 2026-12-04T08:00:00Z, there 2026-12-04T09:00:00Z)")
-                && listed.matches("This issue's snapshot names the same scopes").count() == 1
+            listed.contains("Its checkout published, until 2999-01-01T00:00:00Z, 2 changed paths: `form.txt`, `x.txt`\n  Its scopes: `api:orders` since 2026-12-04T09:00:00Z\n  This checkout changed the same paths: `form.txt`\n  This issue names the same scopes: `api:orders` (first named here 2026-12-04T08:00:00Z, there 2026-12-04T09:00:00Z)")
+                && listed.matches("This issue names the same scopes").count() == 1
                 && listed.contains("Its checkout's snapshot expired at 2000-01-01T00:00:00Z, so what it holds now is not known.")
                 && listed.matches("This checkout changed the same paths").count() == 1
                 && listed.contains("2999-01-01T00:00:00Z, 3 changed paths, which its repository's contract keeps out of snapshots\n"),
@@ -3480,7 +3480,7 @@ esac
                 && report.contains("- 브랜치를 push하지 않았고 게시에서 경로를 빼는 이슈 1개: APP-23\n")
                 && !report.contains("push하지도 게시하지도")
                 && report.contains("범위를 함께 내는 진행 중인 다른 이슈: APP-20.")
-                && report.contains("\n#### 범위\n\n이 이슈가 게시한 범위를 진행 중인 다른 이슈의 게시도 냅니다.\n\n- APP-20: `api:orders`\n")
+                && report.contains("\n#### 범위\n\n이 이슈가 내는 범위를 진행 중인 다른 이슈도 냅니다.\n\n- APP-20: `api:orders`\n")
                 && !report.contains("- APP-21: "),
             "{report}"
         );

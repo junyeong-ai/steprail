@@ -18,8 +18,9 @@ use super::workspace::{
     WorkspaceWork,
 };
 use crate::approval::Unapproved;
+use crate::planned_scopes::Planned;
 use crate::pull_request::Review;
-use crate::snapshot::{Published, ScopesFrom};
+use crate::snapshot::{self, Published, ScopesFrom};
 use crate::{marker, sha256};
 
 /// How many of an issue's scopes its row names.
@@ -403,10 +404,40 @@ fn plan_cell(tracked: &Tracked) -> String {
     }
 }
 
-/// What the issue's checkout published at `at`: its scopes while the snapshot holds, or that it
-/// expired. When it holds until is left out, since a doc rewritten at each renewal would pile up
-/// revisions.
+/// What the issue published at `at`: its checkout's scopes while the snapshot holds, or that it
+/// expired, and the scopes it plans. When the snapshot holds until is left out, since a doc
+/// rewritten at each renewal would pile up revisions.
 fn published_cell(tracked: &Tracked, at: Timestamp) -> String {
+    let planned = match Planned::of(&tracked.issue) {
+        Planned::None => String::new(),
+        Planned::Unreadable(_) => "예정: 읽을 수 없음".to_owned(),
+        Planned::Declared(planned) => format!("예정: {}", first_scopes(planned.scopes.keys())),
+    };
+    let snapshot = snapshot_text(tracked, at);
+    match (snapshot.is_empty(), planned.is_empty()) {
+        (false, false) => format!("{snapshot}<br>{planned}"),
+        (true, _) => planned,
+        (false, true) => snapshot,
+    }
+}
+
+/// The first scopes of `scopes`, with how many more there are.
+fn first_scopes<'a>(scopes: impl ExactSizeIterator<Item = &'a snapshot::Scope>) -> String {
+    let more = scopes.len().saturating_sub(PUBLISHED_SCOPES);
+    let shown: Vec<String> = scopes
+        .take(PUBLISHED_SCOPES)
+        .map(|scope| format!("`{}`", cell(scope.as_str())))
+        .collect();
+    if more > 0 {
+        format!("{} 외 {more}", shown.join(", "))
+    } else {
+        shown.join(", ")
+    }
+}
+
+/// What the issue's checkout published at `at`: its scopes while the snapshot holds, or that it
+/// expired.
+fn snapshot_text(tracked: &Tracked, at: Timestamp) -> String {
     let snapshot = match Published::of(&tracked.issue, at) {
         Published::None => return String::new(),
         Published::Unreadable(_) => return "읽을 수 없음".to_owned(),
@@ -419,18 +450,7 @@ fn published_cell(tracked: &Tracked, at: Timestamp) -> String {
     if snapshot.scopes.is_empty() {
         return "게시 중".to_owned();
     }
-    let scopes: Vec<String> = snapshot
-        .scopes
-        .keys()
-        .take(PUBLISHED_SCOPES)
-        .map(|scope| format!("`{}`", cell(&scope.to_string())))
-        .collect();
-    let more = snapshot.scopes.len().saturating_sub(PUBLISHED_SCOPES);
-    if more > 0 {
-        format!("게시 중: {} 외 {more}", scopes.join(", "))
-    } else {
-        format!("게시 중: {}", scopes.join(", "))
-    }
+    format!("게시 중: {}", first_scopes(snapshot.scopes.keys()))
 }
 
 fn review_cell(tracked: &Tracked) -> String {
@@ -643,10 +663,14 @@ mod tests {
         );
         let mut expired = issue(2, Some("p-app"), "todo", 4);
         expired["metadata"] = snapshot("2026-01-01T00:00:00Z", &["api:a"]);
+        let planned = json!({"scopes": {"unit:y": "2026-12-03T08:00:00Z"}}).to_string();
+        expired["metadata"]["steprail.planned_scopes"] = json!(planned);
+        let mut planning = issue(4, Some("p-app"), "todo", 2);
+        planning["metadata"] = json!({"steprail.planned_scopes": planned});
         write_json(
             root,
             "issues.json",
-            &json!({"issues": [holding, expired, issue(3, Some("p-app"), "todo", 3)], "has_more": false}),
+            &json!({"issues": [holding, expired, issue(3, Some("p-app"), "todo", 3), planning], "has_more": false}),
         );
 
         let work = workspace::gather(&multica, app(&multica)).unwrap();
@@ -656,13 +680,15 @@ mod tests {
 
         assert!(
             shown.contains("| 게시 중: `api:a`, `api:b`, `api:c` 외 1 |\n| [APP-2]")
-                && shown.contains("| 만료 |\n| [APP-3]")
-                && shown.contains("|  |  |\n"),
+                && shown.contains("| 만료<br>예정: `unit:y` |\n| [APP-3]")
+                && shown.contains("|  |  |\n")
+                && shown.contains("| 예정: `unit:y` |\n"),
             "{shown}"
         );
         assert!(
             described.contains("Its checkout published, until 2999-01-01T00:00:00Z, 1 changed paths: `src/orders.rs`")
-                && described.contains("Its checkout's snapshot expired at 2026-01-01T00:00:00Z"),
+                && described.contains("Its checkout's snapshot expired at 2026-01-01T00:00:00Z")
+                && described.matches("It plans to change these scopes: `unit:y` since 2026-12-03T08:00:00Z").count() == 2,
             "{described}"
         );
     }
