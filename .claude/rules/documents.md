@@ -21,7 +21,7 @@ fact in its home and point to it from anywhere else.
 | A public format | its version | `contracts/`, rendered from types |
 | What a person does with Steprail | a release changes it | `docs/guides/`, one guide per task |
 | Exactly how a part behaves | every change | the code: doc comments, tests, the MCP tools' descriptions |
-| What Multica or an agent CLI does | their version | `docs/premises.md`, by topic; each row names the version and the method, and a row checked again is rewritten |
+| What Multica or an agent CLI does | their version | `docs/premises.md`, by topic: a fact current code or a decision relies on, as a row naming its version and method, and what is still unchecked. A row checked again is rewritten; how a measurement was run, a superseded result and a log of a Steprail flow stay in git history |
 | What comes next | it lands | `docs/design/implementation-plan.md` |
 
 - A design record is frozen once its milestone lands. Its status line says where the current behaviour
