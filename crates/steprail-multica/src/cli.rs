@@ -242,19 +242,11 @@ pub struct Comment {
     pub updated_at: jiff::Timestamp,
     /// Whether it was deleted.
     pub deleted: bool,
+    /// Whether its thread is resolved on it: Multica marks at most one comment of a thread, the
+    /// root or a reply, as the thread's conclusion, and folds the thread away.
+    pub resolved: bool,
     /// The revision Multica holds it at, which an update must name, when the listing says it.
     pub revision: Option<u64>,
-}
-
-impl Comment {
-    /// The comment as an update names it, when its revision is known.
-    #[must_use]
-    pub fn posted(&self) -> Option<PostedComment> {
-        self.revision.map(|revision| PostedComment {
-            id: self.id.clone(),
-            revision,
-        })
-    }
 }
 
 /// A comment just posted, as `multica issue comment update` needs it.
@@ -1262,6 +1254,24 @@ impl Multica {
         parse_posted_comment(&stdout).map_err(|error| error.into_multica(&args))
     }
 
+    /// Resolves the thread of `comment` on it, which any member who can see the issue may do: the
+    /// thread folds away as concluded, and a comment of it resolved before is no longer.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not resolve it, such as a comment that was deleted.
+    pub fn resolve_comment(&self, comment: &CommentId) -> Result<(), MulticaError> {
+        let args = [
+            "issue",
+            "comment",
+            "resolve",
+            comment.as_ref(),
+            "--output",
+            "json",
+        ];
+        self.call(&args, None, None).map(drop)
+    }
+
     fn post_comment(
         &self,
         issue: &IssueId,
@@ -1713,6 +1723,7 @@ struct ListedComment {
     created_at: String,
     updated_at: String,
     deleted_at: Option<String>,
+    resolved_at: Option<String>,
     revision: Option<u64>,
 }
 
@@ -1732,6 +1743,7 @@ fn parse_comments(text: &str) -> Result<Vec<Comment>, ParseError> {
                 parent: present(comment.parent_id).map(CommentId),
                 content: comment.content,
                 deleted: comment.deleted_at.is_some(),
+                resolved: comment.resolved_at.is_some(),
                 revision: comment.revision,
                 id: CommentId(comment.id),
             })
@@ -1755,6 +1767,7 @@ struct ListedEntry {
     parent_id: Option<String>,
     updated_at: Option<String>,
     deleted_at: Option<String>,
+    resolved_at: Option<String>,
     revision: Option<u64>,
 }
 
@@ -1785,6 +1798,7 @@ fn parse_timeline(text: &str) -> Result<Vec<TimelineEntry>, ParseError> {
                         format!("comment {} `updated_at`", entry.id)
                     })?,
                     deleted: entry.deleted_at.is_some(),
+                    resolved: entry.resolved_at.is_some(),
                     revision: entry.revision,
                     id: CommentId(entry.id),
                 }));
@@ -2172,10 +2186,11 @@ mod tests {
     }
 
     #[test]
-    fn comments_keep_who_wrote_them_what_they_reply_to_and_when_they_changed() {
+    fn comments_keep_who_wrote_them_what_they_reply_to_when_they_changed_and_whether_they_conclude_their_thread()
+     {
         let listing = r#"[
             {"id": "c1", "author_type": "member", "author_id": "u1", "content": "Please add tests", "type": "comment", "parent_id": null, "created_at": "2026-11-29T10:00:00+09:00", "updated_at": "2026-11-29T10:00:00+09:00", "revision": 1},
-            {"id": "c2", "author_type": "agent", "author_id": "a1", "content": "Done", "parent_id": "c1", "created_at": "2026-11-29T11:00:00Z", "updated_at": "2026-11-29T11:05:00Z", "revision": 3},
+            {"id": "c2", "author_type": "agent", "author_id": "a1", "content": "Done", "parent_id": "c1", "created_at": "2026-11-29T11:00:00Z", "updated_at": "2026-11-29T11:05:00Z", "resolved_at": "2026-11-29T11:05:00Z", "revision": 3},
             {"id": "c3", "author_type": "bot", "author_id": "b1", "content": "", "created_at": "2026-11-29T12:00:00Z", "updated_at": "2026-11-29T12:00:00Z", "deleted_at": "2026-11-29T12:30:00Z"}
         ]"#;
         let comments = parse_comments(listing).unwrap();
@@ -2216,6 +2231,13 @@ mod tests {
                     true
                 ),
             ]
+        );
+        assert_eq!(
+            comments
+                .iter()
+                .map(|comment| comment.resolved)
+                .collect::<Vec<_>>(),
+            [false, true, false]
         );
     }
 
@@ -2264,6 +2286,7 @@ mod tests {
                     created_at: at("2026-11-29T10:01:00Z"),
                     updated_at: at("2026-11-29T10:02:00Z"),
                     deleted: false,
+                    resolved: false,
                     revision: Some(2),
                 }),
                 TimelineEntry::StatusChanged(StatusChange {

@@ -969,6 +969,7 @@ esac
             created_at: at,
             updated_at: at,
             deleted: false,
+            resolved: false,
             revision: None,
         }
     }

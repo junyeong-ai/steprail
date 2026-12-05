@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use steprail_multica::{
-    Actor, AgentId, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, NewAssignee,
-    NewIssue, RunContext, RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry, User,
+    Actor, AgentId, Comment, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError,
+    NewAssignee, NewIssue, RunContext, RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry,
+    User,
 };
 
 use crate::approval::{self, Unapproved, Writer};
@@ -302,7 +303,44 @@ fn run_and_judge(
         &issue,
         agent,
     ));
+    checked.push(judge_resolving(multica, &beside.related, &related_timeline));
     Ok(checked)
+}
+
+/// The probe's comment on the related issue among `related_timeline`'s.
+fn probe_comment(related_timeline: &[TimelineEntry]) -> Option<&Comment> {
+    related_timeline.iter().find_map(|entry| match entry {
+        TimelineEntry::Comment(comment) if comment.content.contains(PROBE_RELATED) => Some(comment),
+        TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
+    })
+}
+
+/// Resolves, as the operator, the thread of the probe's comment on the related issue, which the
+/// run wrote, and judges that the timeline then shows it resolved: withdrawing a scope notice that
+/// someone else posted needs it.
+fn judge_resolving(
+    multica: &Multica,
+    related: &IssueId,
+    related_timeline: &[TimelineEntry],
+) -> Checked {
+    let failure = match probe_comment(related_timeline) {
+        None => Some("the probe's comment on the related issue is not there".to_owned()),
+        Some(comment) => match multica
+            .resolve_comment(&comment.id)
+            .and_then(|()| multica.timeline(related))
+        {
+            Err(error) => Some(error.to_string()),
+            Ok(timeline) => match probe_comment(&timeline) {
+                Some(comment) if comment.resolved => None,
+                Some(_) => Some("the timeline shows its thread unresolved".to_owned()),
+                None => Some("the timeline no longer holds it".to_owned()),
+            },
+        },
+    };
+    Checked {
+        what: "a member resolves the thread of a comment someone else wrote",
+        failure,
+    }
 }
 
 /// What Multica shows of the work in flight the check made: the unfinished listing holds the
@@ -316,10 +354,7 @@ fn judge_relations(
     agent: &AgentId,
 ) -> Vec<Checked> {
     let lists = |id: &IssueId| listed.iter().any(|listed| listed.id == *id);
-    let comment = related_timeline.iter().find_map(|entry| match entry {
-        TimelineEntry::Comment(comment) if comment.content.contains(PROBE_RELATED) => Some(comment),
-        TimelineEntry::Comment(_) | TimelineEntry::StatusChanged(_) => None,
-    });
+    let comment = probe_comment(related_timeline);
     vec![
         Checked {
             what: "a listing by several statuses holds those statuses' issues only",
@@ -543,6 +578,7 @@ mod tests {
                 created_at: at(1),
                 updated_at: at(3),
                 deleted: false,
+                resolved: false,
                 revision: None,
             }),
             moved(parked_by, "todo", "backlog", 4),
@@ -638,6 +674,7 @@ mod tests {
                 created_at: at(2),
                 updated_at: at(2),
                 deleted: false,
+                resolved: false,
                 revision: None,
             })]
         };

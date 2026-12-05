@@ -771,8 +771,8 @@ mod tests {
     /// `meta-<key>` beside it and whose status is `status` when that file is there. A listing
     /// filtered by a branch or a repository lists APP-12 when it records that one, and a listing
     /// by the repository adds what `others` holds after a comma. A timeline is
-    /// `timeline-<id>.json`, or none; a comment posted is saved in `posted-<n>`, and one updated
-    /// in `updated-<id>` unless `refuse-update` is there. Each call is appended to `calls`, and
+    /// `timeline-<id>.json`, or none; a comment posted is saved in `posted-<n>`, and one resolved
+    /// leaves `resolved-<id>` unless `refuse-resolve` is there. Each call is appended to `calls`, and
     /// each metadata write to `writes` as its verb and key.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
@@ -806,10 +806,11 @@ case "$1 $2" in
         n=$(( $(ls "$dir" | grep -c '^posted-') + 1 ))
         cat > "$dir/posted-$n"
         printf '{"id": "c-%s", "revision": 1}' "$n" ;;
-      update)
-        [ -f "$dir/refuse-update" ] && { echo "refused" >&2; exit 1; }
-        cat > "$dir/updated-$4"
-        printf '{"id": "%s", "revision": 2}' "$4" ;;
+      resolve)
+        [ -f "$dir/refuse-resolve" ] && { echo "refused" >&2; exit 1; }
+        : > "$dir/resolved-$4"
+        printf '{"id": "%s"}' "$4" ;;
+      *) echo "unexpected: $*" >&2; exit 1 ;;
     esac ;;
   "issue get") issue ;;
   "issue-status list") printf '%s' '[{"key": "todo", "category": "todo"}, {"key": "done", "category": "done"}]' ;;
@@ -1324,26 +1325,26 @@ esac
             publish(&checkout, &multica, &work(false), at(2)).unwrap(),
             Outcome::Published { .. }
         ));
-        assert!(root.path().join("updated-c-1").exists());
+        assert!(root.path().join("resolved-c-1").exists());
         assert!(told().is_empty(), "the snapshot kept a withdrawn notice");
 
         other(Some("area:orders"));
         publish(&checkout, &multica, &work(false), at(3)).unwrap();
         assert_eq!(told()["issue-20"].comment, "c-1");
-        fs::remove_file(root.path().join("updated-c-1")).unwrap();
-        fs::write(root.path().join("refuse-update"), "").unwrap();
+        fs::remove_file(root.path().join("resolved-c-1")).unwrap();
+        fs::write(root.path().join("refuse-resolve"), "").unwrap();
         assert!(matches!(
             publish(&checkout, &multica, &Publishing::Clear, at(4)),
             Err(PublishError::Withdrawing { .. })
         ));
         assert_eq!(told()["issue-20"].comment, "c-1");
 
-        fs::remove_file(root.path().join("refuse-update")).unwrap();
+        fs::remove_file(root.path().join("refuse-resolve")).unwrap();
         assert!(matches!(
             publish(&checkout, &multica, &Publishing::Clear, at(5)).unwrap(),
             Outcome::Cleared { .. }
         ));
-        assert!(root.path().join("updated-c-1").exists());
+        assert!(root.path().join("resolved-c-1").exists());
         assert!(!root.path().join("meta-steprail.snapshot").exists());
     }
 }

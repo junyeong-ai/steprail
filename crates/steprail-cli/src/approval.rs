@@ -297,6 +297,7 @@ mod tests {
                 created_at: at(1),
                 updated_at: at(edited),
                 deleted: false,
+                resolved: false,
                 revision: None,
             }),
         ];

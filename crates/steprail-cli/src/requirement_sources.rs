@@ -259,6 +259,7 @@ mod tests {
                 created_at: at,
                 updated_at: at,
                 deleted: false,
+                resolved: false,
                 revision: None,
             });
             plan_revision::revisions(&[entry]).unwrap().remove(0)

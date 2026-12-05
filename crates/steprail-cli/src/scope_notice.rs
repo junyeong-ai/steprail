@@ -50,23 +50,22 @@ pub(crate) enum Act {
     Found,
     /// Replied in the notice's thread with the scopes the two newly share.
     Replied(BTreeSet<Scope>),
-    /// Edited the notice to say it is withdrawn, since the two share no scope now.
+    /// Replied in the notice's thread that the two share no scope now and resolved the thread, with
+    /// any other notice this issue left live on that one.
     Withdrew,
     /// Stopped following a notice that is gone, or is on an issue no longer compared.
     Forgot,
     /// Stopped following the notice on an issue no longer compared, and replied under that issue's
-    /// live notice on this one that it holds no more, since its publishes, which would withdraw
-    /// it, have stopped.
+    /// live notice on this one that it holds no more and resolved its thread, since its publishes,
+    /// which would withdraw it, have stopped.
     Ended,
 }
 
-/// Why a notice could not be posted or edited this time; the next publish tries again.
+/// Why a notice could not be posted, replied to or resolved this time; the next publish tries again.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum NoticeError {
     #[error(transparent)]
     Multica(#[from] MulticaError),
-    #[error("Multica lists the notice {0} without the revision an edit must name")]
-    NoRevision(CommentId),
     #[error("this issue's timeline, where its notice is, could not be read: {0}")]
     OwnTimeline(Arc<MulticaError>),
 }
@@ -144,8 +143,9 @@ impl fmt::Display for Notices {
 /// the unfinished issues `issue` is compared with, at `now`, and tells each of them on its issue
 /// what they share, recording in `snapshot.told` each notice it posted and has not withdrawn: a
 /// notice when there is none, a reply in its thread when they share scopes it did not tell, and
-/// the notice withdrawn when they share none or the other's snapshot was removed. Sharing fewer
-/// scopes is not told. An issue whose snapshot expired or cannot be read is left alone, since
+/// the notice withdrawn when they share none or the other's snapshot was removed. A notice changes
+/// only by replies and its thread's resolution, which any member may make, so whoever publishes
+/// the issue after the one who posted it can withdraw it. Sharing fewer scopes is not told. An issue whose snapshot expired or cannot be read is left alone, since
 /// what its checkout holds now is not known. A notice on an issue no longer among `others` is
 /// forgotten unedited: that issue finished, was deleted or is no longer compared, and an edit
 /// would bring it back to its people for nothing. Its own notice on `issue` then holds no more,
@@ -225,22 +225,26 @@ fn end_uncompared(
         }
     };
     for (id, key) in gone {
-        let act = match live_notice(&timeline, &IssueId::from(id.as_str())) {
-            None => Act::Forgot,
-            Some(theirs) => match multica.comment_once(
+        let theirs = live_notices(&timeline, &IssueId::from(id.as_str()));
+        let ending = theirs.iter().try_for_each(|theirs| {
+            multica.comment_once(
                 &issue.id,
                 Some(&theirs.id),
                 &ended(&key),
                 &ended_key(&theirs.id),
-            ) {
-                Ok(_) => Act::Ended,
-                Err(error) => {
-                    notices.failed.push((key, error.into()));
-                    continue;
-                }
-            },
-        };
+            )?;
+            multica.resolve_comment(&theirs.id)
+        });
+        if let Err(error) = ending {
+            notices.failed.push((key, error.into()));
+            continue;
+        }
         snapshot.told.remove(&id);
+        let act = if theirs.is_empty() {
+            Act::Forgot
+        } else {
+            Act::Ended
+        };
         notices.done.push((key, act));
     }
 }
@@ -306,7 +310,8 @@ pub(crate) fn shared(ours: &Snapshot, theirs: &Snapshot) -> Vec<SharedScope> {
 
 /// Brings the notice `issue` keeps on `other` in line with the scopes they now share, reading
 /// `other`'s timeline once: what the notice is after, and what was done. `told` is the notice
-/// recorded, if any.
+/// recorded, if any. Sharing none withdraws it together with any other notice of `issue` live
+/// there, which two publishes posting at once before either recorded its own leave behind.
 fn settle(
     multica: &Multica,
     issue: &Issue,
@@ -315,57 +320,62 @@ fn settle(
     shared: &[SharedScope],
 ) -> Result<(Option<Notice>, Act), NoticeError> {
     let timeline = multica.timeline(&other.id)?;
-    let live = told.and_then(|told| {
-        comment_in(&timeline, &told.comment)
-            .filter(|comment| !comment.deleted)
-            .map(|comment| (told, comment))
+    let recorded = told.filter(|told| {
+        comment_in(&timeline, &told.comment).is_some_and(|comment| !comment.deleted)
     });
+    let live = live_notices(&timeline, &issue.id);
     let notice = |comment: &CommentId, scopes: BTreeSet<Scope>| Notice {
         key: other.key.to_string(),
         comment: comment.to_string(),
         scopes,
     };
     let all: BTreeSet<Scope> = shared.iter().map(|shared| shared.scope.clone()).collect();
-    match live {
-        Some((_, comment)) if shared.is_empty() => {
-            let posted = comment
-                .posted()
-                .ok_or_else(|| NoticeError::NoRevision(comment.id.clone()))?;
-            multica.comment_once(
-                &other.id,
-                Some(&comment.id),
-                &withdrawal(issue),
-                &withdrawal_key(&comment.id),
-            )?;
-            multica.update_comment(&posted, &withdrawn(issue))?;
-            Ok((None, Act::Withdrew))
-        }
-        Some((mut told, _)) => {
-            let new: Vec<SharedScope> = shared
-                .iter()
-                .filter(|shared| !told.scopes.contains(&shared.scope))
-                .cloned()
-                .collect();
-            let scopes: BTreeSet<Scope> = new.iter().map(|new| new.scope.clone()).collect();
-            let parent = CommentId::from(told.comment.as_str());
-            multica.comment_once(
-                &other.id,
-                Some(&parent),
-                &grown(issue, &new),
-                &reply_key(&parent, &scopes),
-            )?;
-            told.scopes.extend(scopes.iter().cloned());
-            Ok((Some(told), Act::Replied(scopes)))
-        }
-        None if shared.is_empty() => Ok((None, Act::Forgot)),
-        None => {
-            if let Some(found) = live_notice(&timeline, &issue.id) {
-                return Ok((Some(notice(&found.id, all)), Act::Found));
+    if shared.is_empty() {
+        let mut withdrawing: Vec<CommentId> = recorded
+            .iter()
+            .map(|told| CommentId::from(told.comment.as_str()))
+            .collect();
+        for comment in live {
+            if !withdrawing.contains(&comment.id) {
+                withdrawing.push(comment.id.clone());
             }
-            let posted = multica.comment(&other.id, None, &told_of(issue, shared))?;
-            Ok((Some(notice(&posted.id, all)), Act::Told))
         }
+        if withdrawing.is_empty() {
+            return Ok((None, Act::Forgot));
+        }
+        for notice in &withdrawing {
+            multica.comment_once(
+                &other.id,
+                Some(notice),
+                &withdrawal(issue),
+                &withdrawal_key(notice),
+            )?;
+            multica.resolve_comment(notice)?;
+        }
+        return Ok((None, Act::Withdrew));
     }
+    let Some(mut told) = recorded else {
+        if let Some(found) = live.first() {
+            return Ok((Some(notice(&found.id, all)), Act::Found));
+        }
+        let posted = multica.comment(&other.id, None, &told_of(issue, shared))?;
+        return Ok((Some(notice(&posted.id, all)), Act::Told));
+    };
+    let new: Vec<SharedScope> = shared
+        .iter()
+        .filter(|shared| !told.scopes.contains(&shared.scope))
+        .cloned()
+        .collect();
+    let scopes: BTreeSet<Scope> = new.iter().map(|new| new.scope.clone()).collect();
+    let parent = CommentId::from(told.comment.as_str());
+    multica.comment_once(
+        &other.id,
+        Some(&parent),
+        &grown(issue, &new),
+        &reply_key(&parent, &scopes),
+    )?;
+    told.scopes.extend(scopes.iter().cloned());
+    Ok((Some(told), Act::Replied(scopes)))
 }
 
 /// The comment `id` among `timeline`'s.
@@ -376,23 +386,27 @@ fn comment_in<'a>(timeline: &'a [TimelineEntry], id: &str) -> Option<&'a Comment
     })
 }
 
-/// The latest notice in `timeline` that `issue` keeps live there, which a publish posted and then
-/// could not record.
-fn live_notice<'a>(timeline: &'a [TimelineEntry], issue: &IssueId) -> Option<&'a Comment> {
+/// The notices in `timeline` that `issue` keeps live there, latest first: neither deleted nor
+/// resolved, nor edited to withdrawn as notices once were. One a publish posted and then could not
+/// record is found here, and so are two that publishes posting at once left.
+fn live_notices<'a>(timeline: &'a [TimelineEntry], issue: &IssueId) -> Vec<&'a Comment> {
     let issue = issue.to_string();
     timeline
         .iter()
         .rev()
         .filter_map(|entry| match entry {
-            TimelineEntry::Comment(comment) if !comment.deleted => Some(comment),
+            TimelineEntry::Comment(comment) if !comment.deleted && !comment.resolved => {
+                Some(comment)
+            }
             _ => None,
         })
-        .find(|comment| {
+        .filter(|comment| {
             marker::last(&comment.content, KIND).is_some_and(|found| {
                 marker::field(found.fields, "issue") == Some(issue.as_str())
                     && marker::field(found.fields, "state") == Some("live")
             })
         })
+        .collect()
 }
 
 /// The idempotency key of the reply under `notice` that tells `scopes`, so a publish that posted
@@ -431,7 +445,7 @@ fn ended_key(notice: &CommentId) -> String {
 fn told_of(issue: &Issue, shared: &[SharedScope]) -> String {
     let this = &issue.key;
     format!(
-        "{}{}\n범위는 저장소 계약의 `[scopes]` 명령이 각 checkout의 작업에서 낸 이름입니다. 처음 낸 때는 사실로만 적었고, 어느 쪽이 먼저 착지할지는 정하지 않습니다. 두 작업이 같은 것을 바꾸면, 조율한 결과를 플랜 리비전에 관계로 적습니다.\n\n{}",
+        "{}{}\n범위는 저장소 계약의 `[scopes]` 명령이 각 checkout의 작업에서 낸 이름입니다. 처음 낸 때는 사실로만 적었고, 어느 쪽이 먼저 착지할지는 정하지 않습니다. 두 작업이 같은 것을 바꾸면, 조율한 결과를 플랜 리비전에 관계로 적습니다.\n\n함께 내는 범위가 늘면 이 스레드에 답글로 알리고, 하나도 함께 내지 않게 되면 알림을 거둔다는 답글을 달고 이 스레드를 해결합니다. 줄어든 범위는 알리지 않으므로, 표는 알린 때까지 함께 낸 범위입니다.\n\n{}",
         issue_comment::opening(
             &issue_comment::note(&format!(
                 "{this}의 작업이 이 이슈와 같은 범위 {}개를 냅니다.",
@@ -463,9 +477,8 @@ fn grown(issue: &Issue, new: &[SharedScope]) -> String {
     )
 }
 
-/// What withdrawing the notice from `issue` says: the reply in the notice's thread, which reaches
-/// the sessions that already read the notice since an edit is not a new comment, and the notice's
-/// own text, without its marker.
+/// What withdrawing the notice from `issue` says in the notice's thread before resolving it: a
+/// reply, which reaches the sessions that already read the notice and the people following it.
 fn withdrawal(issue: &Issue) -> String {
     format!(
         "{}지금 두 이슈의 게시가 함께 내는 범위가 없습니다.\n",
@@ -475,18 +488,6 @@ fn withdrawal(issue: &Issue) -> String {
                 issue.key
             )),
             &[]
-        ),
-    )
-}
-
-/// What a withdrawn notice from `issue` says.
-fn withdrawn(issue: &Issue) -> String {
-    format!(
-        "{}\n{}",
-        withdrawal(issue),
-        marker::block(
-            KIND,
-            &format!("version={VERSION} issue={} state=withdrawn", issue.id)
         ),
     )
 }
@@ -527,24 +528,19 @@ mod tests {
     use crate::git::CommitSha;
     use crate::snapshot::{CheckoutId, KEY, PathsShown, ScopesFrom};
 
-    /// A `multica` that answers `issue timeline <id>` with `timeline-<id>.json`, or none, and
-    /// posts or updates a comment by saving its content in `posted-<n>` or `updated-<id>`. Each
-    /// call is appended to `calls`.
+    /// A `multica` that answers `issue timeline <id>` with `timeline-<id>.json`, or none, posts a
+    /// comment by saving its content in `posted-<n>`, and resolves one. It refuses anything else,
+    /// such as an edit. Each call is appended to `calls`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >> "$dir/calls"
-case "$1 $2" in
-  "issue timeline") cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
-  "issue comment")
-    case "$3" in
-      add)
-        n=$(( $(ls "$dir" | grep -c '^posted-') + 1 ))
-        cat > "$dir/posted-$n"
-        printf '{"id": "c-%s", "revision": 1}' "$n" ;;
-      update)
-        cat > "$dir/updated-$4"
-        printf '{"id": "%s", "revision": %s}' "$4" "$(( $6 + 1 ))" ;;
-    esac ;;
+case "$1 $2 $3" in
+  "issue timeline "*) cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
+  "issue comment add")
+    n=$(( $(ls "$dir" | grep -c '^posted-') + 1 ))
+    cat > "$dir/posted-$n"
+    printf '{"id": "c-%s", "revision": 1}' "$n" ;;
+  "issue comment resolve") printf '{"id": "%s"}' "$4" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
@@ -616,14 +612,16 @@ esac
         fs::read_to_string(root.join("calls")).unwrap_or_default()
     }
 
-    /// `issue-3`'s timeline holding `comments`: id, content and revision.
-    fn timeline(root: &Path, comments: &[(&str, &str, u64)]) {
+    /// `issue-3`'s timeline holding `comments`: id, content and whether its thread is resolved on
+    /// it.
+    fn timeline(root: &Path, comments: &[(&str, &str, bool)]) {
         let entries: Vec<_> = comments
             .iter()
-            .map(|(id, content, revision)| {
+            .map(|(id, content, resolved)| {
                 json!({"type": "comment", "id": id, "actor_type": "member", "actor_id": "u1",
                     "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z",
-                    "content": content, "revision": revision})
+                    "content": content, "revision": 1,
+                    "resolved_at": resolved.then_some("2026-12-04T10:30:00Z")})
             })
             .collect();
         fs::write(
@@ -633,22 +631,39 @@ esac
         .unwrap();
     }
 
-    /// Asserts that the last two calls withdrew the notice `c-1` by a reply in its thread, which
-    /// carries no marker, and then an edit of the notice.
-    fn assert_withdrawn_by_a_reply_then_an_edit(root: &Path) {
-        let withdrawing: Vec<String> = calls(root)
+    /// Asserts that `made`, calls in order, withdrew the notice `notice` from `APP-1` by a reply
+    /// in its thread, which carries no marker, and then its thread resolved, and edited nothing.
+    fn assert_withdrawn(root: &Path, made: &str, notice: &str) {
+        let reply = made
             .lines()
-            .rev()
-            .take(2)
-            .map(str::to_owned)
-            .collect();
-        assert!(
-            withdrawing[0].contains("comment update c-1 --expected-revision 1 ")
-                && withdrawing[1].contains("--parent c-1")
-                && withdrawing[1].contains("--idempotency-key "),
-            "the notice was not withdrawn by a reply in its thread and then an edit: {withdrawing:?}"
+            .position(|call| {
+                let words: Vec<&str> = call.split(' ').collect();
+                call.starts_with("issue comment add issue-3 ")
+                    && words.windows(2).any(|pair| pair == ["--parent", notice])
+                    && words.contains(&"--idempotency-key")
+            })
+            .unwrap_or_else(|| panic!("no reply under {notice}: {made}"));
+        assert_eq!(
+            made.lines().nth(reply + 1),
+            Some(format!("issue comment resolve {notice} --output json").as_str()),
+            "{notice} was not resolved after its reply: {made}"
         );
-        let reply = fs::read_to_string(root.join("posted-3")).unwrap();
+        assert!(
+            !made.contains("comment update"),
+            "a notice was edited: {made}"
+        );
+        let replies = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("posted-")
+            })
+            .max()
+            .unwrap();
+        let reply = fs::read_to_string(replies).unwrap();
         assert!(
             reply.starts_with("/note APP-1의 작업과 같은 범위를 낸다는 알림을 거둡니다.\n")
                 && !reply.contains("```steprail"),
@@ -680,8 +695,12 @@ esac
                 && posted.ends_with("scope-notice version=0 issue=issue-1 state=live\n```\n"),
             "{posted}"
         );
+        assert!(
+            posted.contains("표는 알린 때까지 함께 낸 범위입니다."),
+            "{posted}"
+        );
         assert_eq!(ours.told["issue-3"].comment, "c-1");
-        timeline(root, &[("c-1", &posted, 1)]);
+        timeline(root, &[("c-1", &posted, false)]);
 
         let before = calls(root);
         compare(
@@ -723,6 +742,7 @@ esac
         );
         assert_eq!(calls(root), before, "sharing fewer scopes was told");
 
+        let before = calls(root);
         let notices = compare(
             &multica,
             &this,
@@ -731,16 +751,10 @@ esac
             at(11),
         );
         assert_eq!(notices.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
-        assert_withdrawn_by_a_reply_then_an_edit(root);
-        let withdrawn = fs::read_to_string(root.join("updated-c-1")).unwrap();
-        assert!(
-            withdrawn.starts_with("/note APP-1의 작업과 같은 범위를 낸다는 알림을 거둡니다.\n")
-                && withdrawn.contains("state=withdrawn"),
-            "{withdrawn}"
-        );
+        assert_withdrawn(root, &calls(root)[before.len()..], "c-1");
         assert!(ours.told.is_empty());
 
-        timeline(root, &[("c-1", &withdrawn, 2)]);
+        timeline(root, &[("c-1", &posted, true)]);
         let notices = compare(
             &multica,
             &this,
@@ -765,7 +779,7 @@ esac
             &[(
                 "c-9",
                 "/note APP-1 …\n```steprail\nscope-notice version=0 issue=issue-1 state=live\n```\n",
-                4,
+                false,
             )],
         );
 
@@ -791,9 +805,74 @@ esac
         assert_eq!(calls(root), before, "an expired snapshot was compared");
         assert!(ours.told.contains_key("issue-3"));
 
+        let before = calls(root);
         let removed = compare(&multica, &this, &mut ours, &[issue(3, None)], at(31));
         assert_eq!(removed.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
-        assert!(calls(root).contains("comment update c-9 --expected-revision 4 "));
+        assert_withdrawn(root, &calls(root)[before.len()..], "c-9");
+    }
+
+    #[test]
+    fn sharing_nothing_withdraws_every_notice_left_live_and_a_resolved_one_is_not_found_live() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let multica = fake(root);
+        let this = issue(1, None);
+        let mut ours = snapshot(&[("api:orders", 0)]);
+        let live = |issue: &str| {
+            format!("/note …\n```steprail\nscope-notice version=0 issue={issue} state=live\n```\n")
+        };
+        ours.told.insert(
+            "issue-3".to_owned(),
+            Notice {
+                key: "APP-3".to_owned(),
+                comment: "c-1".to_owned(),
+                scopes: [scope("api:orders")].into(),
+            },
+        );
+        // c-2 is the notice a second publish of APP-1 posted at once with c-1, before either was
+        // recorded; c-3 is one a person resolved, and c-4 is another issue's.
+        timeline(
+            root,
+            &[
+                ("c-1", &live("issue-1"), false),
+                ("c-2", &live("issue-1"), false),
+                ("c-3", &live("issue-1"), true),
+                ("c-4", &live("issue-5"), false),
+            ],
+        );
+
+        let withdrawn = compare(
+            &multica,
+            &this,
+            &mut ours,
+            &[issue(3, Some(&snapshot(&[("ui:cart", 5)])))],
+            at(6),
+        );
+        assert_eq!(withdrawn.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
+        let made = calls(root);
+        assert_withdrawn(root, &made, "c-1");
+        assert_withdrawn(root, &made, "c-2");
+        assert!(
+            !made.contains("c-3") && !made.contains("c-4"),
+            "a notice that was not live, or not this issue's, was withdrawn: {made}"
+        );
+        assert!(ours.told.is_empty());
+
+        timeline(
+            root,
+            &[
+                ("c-1", &live("issue-1"), true),
+                ("c-3", &live("issue-1"), true),
+            ],
+        );
+        let told = compare(
+            &multica,
+            &this,
+            &mut ours,
+            &[issue(3, Some(&snapshot(&[("api:orders", 5)])))],
+            at(7),
+        );
+        assert_eq!(told.done, [(IssueKey::from("APP-3"), Act::Told)]);
     }
 
     #[test]
@@ -872,6 +951,10 @@ esac
         );
         assert_eq!(made.matches("issue comment add").count(), 1, "{made}");
         assert!(made.contains("issue comment add issue-1 ") && made.contains("--parent c-8"));
+        assert!(
+            made.ends_with("issue comment resolve c-8 --output json\n"),
+            "{made}"
+        );
         assert!(
             fs::read_to_string(root.join("posted-2"))
                 .unwrap()

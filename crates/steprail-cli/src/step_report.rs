@@ -878,6 +878,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
                 created_at: at,
                 updated_at: at,
                 deleted: false,
+                resolved: false,
                 revision: None,
             })
         };
