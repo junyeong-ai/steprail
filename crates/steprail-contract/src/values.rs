@@ -91,6 +91,57 @@ impl JsonSchema for Run {
     }
 }
 
+/// A beginning a scope may have, such as `api:` or `unit:payments/`: text that is not empty and holds
+/// no whitespace, since no scope does.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ScopePrefix(String);
+
+impl ScopePrefix {
+    /// Whether `scope` begins with it.
+    #[must_use]
+    pub fn begins(&self, scope: &str) -> bool {
+        scope.starts_with(&self.0)
+    }
+}
+
+impl TryFrom<String> for ScopePrefix {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty() {
+            Err("a scope prefix is empty".to_owned())
+        } else if value.contains(char::is_whitespace) {
+            Err(format!(
+                "scope prefix `{value}` holds whitespace, which no scope does"
+            ))
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+
+impl AsRef<str> for ScopePrefix {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl JsonSchema for ScopePrefix {
+    fn schema_name() -> Cow<'static, str> {
+        "ScopePrefix".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": "^\\S+$",
+            "description": "A beginning a scope may have: text that is not empty and holds no whitespace.",
+            "examples": ["api:", "unit:payments/"]
+        })
+    }
+}
+
 /// How long a command may run: a positive duration with units, such as `90s`, `10m` or `1h 30m`.
 /// Ten minutes when absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

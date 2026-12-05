@@ -172,10 +172,29 @@
       "pattern": "\\S",
       "type": "string"
     },
+    "ScopePrefix": {
+      "description": "A beginning a scope may have: text that is not empty and holds no whitespace.",
+      "examples": [
+        "api:",
+        "unit:payments/"
+      ],
+      "pattern": "^\\S+$",
+      "type": "string"
+    },
     "ScopesCommand": {
       "additionalProperties": false,
       "description": "A command that names the scopes a checkout's work touches. `steprail publish` runs it at the\ncheckout's root, outside any sandbox, with the paths the checkout changed since its base commit\non its standard input, one per line, and the issue key, the issue branch and the base branch in\n`STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per\nline: text without whitespace, whose meaning the repository decides, such as an API, a migration\nchain or a path it must never change silently. Scopes are compared between the issues of one\nMultica project whatever repository each records, and between those of other projects that\nrecord the same repository, so repositories that serve and use one API name it alike.",
       "properties": {
+        "prefixes": {
+          "description": "The beginnings a scope may have, each listed once. A publish whose command prints a scope\nthat begins with none of them writes nothing. They are read at the base commit with the rest\nof the contract, so a branch's own change widens them only once it lands. Without them, any\nscope is accepted.",
+          "items": {
+            "$ref": "#/$defs/ScopePrefix"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "run": {
           "$ref": "#/$defs/Run",
           "description": "The command line."

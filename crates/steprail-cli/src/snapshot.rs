@@ -35,6 +35,10 @@ impl Scope {
         }
         Ok(Some(Self(scope.to_owned())))
     }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Display for Scope {

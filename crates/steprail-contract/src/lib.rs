@@ -23,4 +23,4 @@ pub use repo_contract::{
 };
 pub use schemas::{ContractSchema, schemas};
 pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};
-pub use values::{Name, Run, Timeout, WritablePath};
+pub use values::{Name, Run, ScopePrefix, Timeout, WritablePath};

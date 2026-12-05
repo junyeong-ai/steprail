@@ -39,6 +39,7 @@ on_change = "refuse"
 [scopes]
 run = "scripts/scopes"
 timeout = "30s"
+prefixes = ["api:", "unit:payments/"]
 
 [snapshot]
 paths = "withheld"
@@ -99,6 +100,16 @@ fn a_contract_reads_with_its_defaults() {
         ),
         ("scripts/scopes", 30)
     );
+    let accepted: Vec<bool> = [
+        "api:orders",
+        "unit:payments/refunds",
+        "unit:billing/x",
+        "orders",
+    ]
+    .into_iter()
+    .map(|scope| scopes.accepts(scope))
+    .collect();
+    assert_eq!(accepted, [true, true, false, false]);
     assert_eq!(contract.snapshot.paths, SnapshotPaths::Withheld);
 
     let bare = RepoContract::parse("version = 0").unwrap();
@@ -108,6 +119,8 @@ fn a_contract_reads_with_its_defaults() {
         (None, None, None)
     );
     assert_eq!(bare.snapshot.paths, SnapshotPaths::Listed);
+    let open = RepoContract::parse("version = 0\n[scopes]\nrun = \"scripts/scopes\"\n").unwrap();
+    assert!(open.scopes.unwrap().accepts("anything:at-all"));
     let reported = RepoContract::parse("version = 0\n[requirements]\nrun = \"true\"\n").unwrap();
     assert_eq!(
         reported.requirements.unwrap().on_change,
@@ -217,6 +230,40 @@ fn a_check_may_run_only_before_the_pull_request_the_contract_opens() {
         problems,
         ["check `e2e` runs only before a pull request, but no `[pull_request]` command opens one"]
     );
+}
+
+#[test]
+fn scope_prefixes_that_could_accept_nothing_or_no_scope_are_refused() {
+    let scopes = |prefixes: &str| {
+        RepoContract::parse(&format!(
+            "version = 0\n[scopes]\nrun = \"scripts/scopes\"\nprefixes = {prefixes}\n"
+        ))
+    };
+    let Err(ContractError::Invalid(problems)) = scopes("[]") else {
+        panic!("an empty list of prefixes was accepted");
+    };
+    assert_eq!(
+        problems,
+        [
+            "`scopes.prefixes` lists no prefix, so no scope could be published; list the prefixes scopes may have, or leave it out to accept any"
+        ]
+    );
+    let Err(ContractError::Invalid(problems)) = scopes(r#"["api:", "api:"]"#) else {
+        panic!("a repeated prefix was accepted");
+    };
+    assert_eq!(problems, ["`scopes.prefixes` lists `api:` more than once"]);
+    for (prefixes, said) in [
+        (
+            r#"["unit: payments"]"#,
+            "scope prefix `unit: payments` holds whitespace",
+        ),
+        (r#"[""]"#, "a scope prefix is empty"),
+    ] {
+        let Err(ContractError::Syntax(error)) = scopes(prefixes) else {
+            panic!("{prefixes} was accepted");
+        };
+        assert!(error.to_string().contains(said), "{error}");
+    }
 }
 
 #[test]

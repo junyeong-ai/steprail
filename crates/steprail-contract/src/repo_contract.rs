@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::values::{Name, Run, Timeout, WritablePath};
+use crate::values::{Name, Run, ScopePrefix, Timeout, WritablePath};
 
 /// What a repository declares for Steprail to follow, in `steprail.toml` at its root.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -219,6 +219,21 @@ pub struct ScopesCommand {
     /// How long it may run before it is stopped and counted as failed.
     #[serde(default)]
     pub timeout: Timeout,
+    /// The beginnings a scope may have, each listed once. A publish whose command prints a scope
+    /// that begins with none of them writes nothing. They are read at the base commit with the rest
+    /// of the contract, so a branch's own change widens them only once it lands. Without them, any
+    /// scope is accepted.
+    pub prefixes: Option<Vec<ScopePrefix>>,
+}
+
+impl ScopesCommand {
+    /// Whether a publish may write `scope`: it begins with one of the prefixes, or none are declared.
+    #[must_use]
+    pub fn accepts(&self, scope: &str) -> bool {
+        self.prefixes
+            .as_ref()
+            .is_none_or(|prefixes| prefixes.iter().any(|prefix| prefix.begins(scope)))
+    }
 }
 
 /// What happens when the requirement sources changed since the latest plan revision.
@@ -345,6 +360,21 @@ impl RepoContract {
             "checks",
             self.checks.iter().map(|check| check.name.as_ref()),
         ));
+        if let Some(prefixes) = self
+            .scopes
+            .as_ref()
+            .and_then(|scopes| scopes.prefixes.as_ref())
+        {
+            if prefixes.is_empty() {
+                problems.push(
+                    "`scopes.prefixes` lists no prefix, so no scope could be published; list the prefixes scopes may have, or leave it out to accept any".to_owned(),
+                );
+            }
+            problems.extend(duplicates(
+                "scopes.prefixes",
+                prefixes.iter().map(AsRef::as_ref),
+            ));
+        }
         if self.pull_request.is_none() {
             problems.extend(
                 self.checks

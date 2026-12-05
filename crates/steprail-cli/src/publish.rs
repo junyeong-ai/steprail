@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use steprail_contract::{
-    PublishReport, PublishedPaths, PublishedScopes, PullRequestCommand, ScopesCommand, Skip,
-    SnapshotPaths, WorktreeOutcome, WorktreeReport,
+    PublishReport, PublishedPaths, PublishedScopes, PullRequestCommand, ScopePrefix, ScopesCommand,
+    Skip, SnapshotPaths, WorktreeOutcome, WorktreeReport,
 };
 use steprail_multica::{
     Issue, IssueKey, IssueScope, Multica, MulticaError, ProjectId, Repository, RepositoryIdentity,
@@ -219,7 +219,7 @@ fn withdrawing(key: &IssueKey, failed: &[(IssueKey, NoticeError)]) -> String {
     text
 }
 
-/// Why the scopes command named no scopes.
+/// Why the scopes command named no scopes a publish may write.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ScopesUnread {
     #[error("the scopes command could not be started: {0}")]
@@ -228,6 +228,29 @@ pub(crate) enum ScopesUnread {
     Failed { failed: Failed, output: String },
     #[error("the scopes command printed {0}")]
     Invalid(String),
+    /// It printed scopes that begin with none of the prefixes the contract at the base commit
+    /// declares.
+    #[error("{}", outside(scopes, prefixes))]
+    Outside {
+        scopes: Vec<Scope>,
+        prefixes: Vec<ScopePrefix>,
+    },
+}
+
+/// Why `scopes` were refused: they begin with none of `prefixes`.
+fn outside(scopes: &[Scope], prefixes: &[ScopePrefix]) -> String {
+    let quoted = |names: Vec<&str>| {
+        names
+            .into_iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "the scopes command printed {}, which the contract at the base commit does not accept: a scope must begin with one of {}",
+        quoted(scopes.iter().map(Scope::as_str).collect()),
+        quoted(prefixes.iter().map(AsRef::as_ref).collect()),
+    )
 }
 
 /// Publishes the work of the checkout `git` as `publishing` asks, at `now`.
@@ -416,7 +439,7 @@ fn publish_worktree(
         Publishing::Work { issue: None, .. } | Publishing::Clear => None,
     };
     let issue = match asked {
-        Some(key) => bind(git, reads, key, &branch)?,
+        Some(key) => asked_issue(git, reads, key, &branch)?,
         None => match reads.issue_on(&branch)? {
             Some(issue) => issue,
             None => return Ok(Outcome::Nothing(Nothing::NoIssue { branch })),
@@ -460,6 +483,7 @@ fn publish_worktree(
         .checked_add(*valid_for)
         .map_err(|_| PublishError::TooLong(*valid_for))?;
     let observed = observe(git, &base, &key, &branch)?;
+    issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
     let unlisted = observed.unlisted;
     let earlier = earlier.snapshot();
     let mut snapshot = observed.snapshot(earlier, me, &base.commit, (now, valid_until), *take_over);
@@ -477,7 +501,6 @@ fn publish_worktree(
             unlisted,
         });
     }
-    issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
     reads
         .multica
         .set_metadata(&issue.id, snapshot::KEY, &json)?;
@@ -659,11 +682,15 @@ fn checkout_id(git: &Git) -> Result<CheckoutId, PublishError> {
     Ok(made)
 }
 
-/// The issue `key` names, recording `branch` in the repository for it when it records no branch
-/// yet. The checkout stays where it is.
-fn bind(git: &Git, reads: &mut Reads<'_>, key: &str, branch: &str) -> Result<Issue, PublishError> {
-    let multica = reads.multica;
-    let issue = multica.issue(key)?;
+/// The issue `key` names, which records `branch` in the repository, or no branch yet and may record
+/// `branch`, which a publish that writes records for it. The checkout stays where it is.
+fn asked_issue(
+    git: &Git,
+    reads: &mut Reads<'_>,
+    key: &str,
+    branch: &str,
+) -> Result<Issue, PublishError> {
+    let issue = reads.multica.issue(key)?;
     issue_branch::in_repository(&issue, &reads.repository)?;
     match issue_branch::recorded(&issue)? {
         Some(recorded) if recorded == branch => Ok(issue),
@@ -675,15 +702,14 @@ fn bind(git: &Git, reads: &mut Reads<'_>, key: &str, branch: &str) -> Result<Iss
         None => {
             let base_branch = reads.base_branch(git, &issue)?;
             issue_branch::claim(
-                multica,
+                reads.multica,
                 &reads.catalog,
                 Some(&issue.id),
                 branch,
                 base_branch.name(),
                 &reads.repository,
             )?;
-            issue_branch::record(multica, &issue, branch, &reads.repository)?;
-            Ok(multica.issue(issue.id.as_ref())?)
+            Ok(issue)
         }
     }
 }
@@ -727,7 +753,18 @@ fn scopes_of(
                     scopes.insert(scope);
                 }
             }
-            Ok(scopes)
+            let outside: Vec<Scope> = scopes
+                .iter()
+                .filter(|scope| !command.accepts(scope.as_str()))
+                .cloned()
+                .collect();
+            match &command.prefixes {
+                Some(prefixes) if !outside.is_empty() => Err(ScopesUnread::Outside {
+                    scopes: outside,
+                    prefixes: prefixes.clone(),
+                }),
+                _ => Ok(scopes),
+            }
         }
         Captured::Exited(printed) => {
             let mut written = printed.stdout;
@@ -1251,6 +1288,61 @@ esac
             Outcome::Nothing(Nothing::Detached)
         ));
         assert_eq!(writes(root.path()), "");
+    }
+
+    #[test]
+    fn scopes_outside_the_prefixes_of_the_base_commit_write_nothing_however_the_branch_widens_them()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(
+            root.path(),
+            &format!("{CONTRACT}prefixes = [\"area:orders\"]\n"),
+        );
+        fs::remove_file(root.path().join("meta-steprail.branch")).unwrap();
+        fs::remove_file(root.path().join("meta-steprail.repository")).unwrap();
+        git(
+            &work_tree,
+            &["switch", "--quiet", "--create", "plan/sign-in"],
+        );
+        fs::create_dir_all(work_tree.join("src/billing")).unwrap();
+        fs::write(work_tree.join("src/billing/charge.rs"), "fn charge() {}").unwrap();
+        fs::write(
+            work_tree.join("steprail.toml"),
+            format!("{CONTRACT}prefixes = [\"area:\"]\n"),
+        )
+        .unwrap();
+        let binding = Publishing::Work {
+            valid_for: SignedDuration::from_mins(20),
+            issue: Some("APP-12".to_owned()),
+            take_over: false,
+        };
+        let Err(refused @ PublishError::Scopes(ScopesUnread::Outside { .. })) =
+            publish(&checkout, &multica, &binding, at(0))
+        else {
+            panic!("a scope outside the prefixes was published");
+        };
+        assert_eq!(
+            refused.to_string(),
+            "the scopes command printed `area:billing`, which the contract at the base commit does not accept: a scope must begin with one of `area:orders`"
+        );
+        assert_eq!(writes(root.path()), "");
+
+        fs::remove_file(work_tree.join("src/billing/charge.rs")).unwrap();
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        publish(&checkout, &multica, &binding, at(1)).unwrap();
+        assert_eq!(
+            writes(root.path()),
+            "set steprail.branch\nset steprail.repository\nset steprail.snapshot\n"
+        );
+        assert_eq!(
+            published(root.path())
+                .scopes
+                .keys()
+                .map(Scope::as_str)
+                .collect::<Vec<_>>(),
+            ["area:orders"]
+        );
     }
 
     #[test]
