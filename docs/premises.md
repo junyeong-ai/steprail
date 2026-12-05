@@ -579,3 +579,13 @@ Codex 0.174.0(`codex exec`, `workspace-write`, 안내서의 `-c` 플래그)이 �
 | git이 읽기로 index를 쓰는 때 | 실행 | 내용은 그대로이고 시각만 바뀐 파일이 있으면, `git status`와 커밋과 작업 트리를 비교하는 `git diff <commit>`은 index를 새로 쓰며 `index.lock`을 잡는다. `GIT_OPTIONAL_LOCKS=0`은 `status`의 쓰기만 막고, `diff`는 그 값과 `--no-optional-locks`를 주어도 썼다. `diff.autoRefreshIndex=false`와 `diff-index`는 index를 쓰지 않지만 그 파일을 바뀐 것으로 냈다. index의 사본을 `GIT_INDEX_FILE`로 준 `diff`는 결과가 같았고 checkout의 index는 그대로였다. `ls-files --others`는 index를 쓰지 않았다 |
 
 확인하지 않은 것: v0.14.1 배포에서 상한을 넘는 댓글의 실제 거절. GitHub App을 연결한 워크스페이스에서의 연결과 병합 뒤의 종료.
+
+## 22. 한 이슈에서 나란히 도는 실행
+
+2026-12-05, Multica v0.14.1 태그 소스에서 읽었다. 25번 마일스톤이 이 동작에 기댄다. 아직 실행하지 않았다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 같은 에이전트의 실행 | 코드 | 데몬은 같은 이슈와 같은 에이전트의 실행이 꺼내졌거나 돌고 있으면 그 에이전트의 다음 실행을 꺼내지 않는다. 에이전트는 자기 런타임에서만 실행되고, 런타임이 online일 때만 꺼낸다(`server/pkg/db/queries/agent.sql`의 `ClaimAgentTask`). 다른 에이전트의 실행은 같은 이슈에서 나란히 돈다 |
+| 담당을 바꾼 뒤의 실행 | 코드 | 담당을 바꿔도 이전 담당의 실행은 취소되지 않고, 새 담당의 실행이 나란히 돈다(`server/internal/handler/issue.go`의 `UpdateIssue`, MUL-4113). 이전 담당의 실행을 멈추는 `stop_previous_assignee_runs`는 status를 옮겨 프로젝트 workflow의 단계로 넘길 때만 쓰이고, 웹의 넘김 창에서 고른다 |
+| squad 이슈의 실행 | 코드 | squad에 맡긴 이슈는 squad의 리더가 실행된다(`server/internal/service/issue_trigger.go`). 리더가 같은 이슈에서 구성원을 멘션하면 구성원도 그 이슈에서 실행된다. 리더는 `multica squad get <id>`의 `leader_id`, 구성원은 `multica squad member list <id>`가 준다 |
