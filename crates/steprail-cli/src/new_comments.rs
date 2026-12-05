@@ -508,18 +508,6 @@ fn shown(comment: &Comment) -> bool {
     !comment.deleted && !reports_work(comment) && !question::records_question(comment)
 }
 
-/// Marks read every comment of `timeline`, `issue`'s, which was just shown, leaving the threads of
-/// its questions as they were read.
-pub(crate) fn read_all(
-    git: &Git,
-    issue: &IssueId,
-    timeline: &[TimelineEntry],
-) -> Result<(), ReadError> {
-    let held = Held::hold(git, issue)?;
-    let position = held.read()?.unwrap_or_else(|| start(timeline));
-    held.write(&position.past(comments_in(timeline)))
-}
-
 /// The position just after the latest report of the issue whose timeline is `timeline`, knowing
 /// every question the issue asked.
 fn start(timeline: &[TimelineEntry]) -> ReadPosition {
@@ -922,7 +910,8 @@ esac
     }
 
     #[test]
-    fn a_thread_open_issue_did_not_show_keeps_the_replies_after_the_issue_s_latest_report_unread() {
+    fn a_question_learned_with_the_issue_s_comments_counts_only_the_replies_after_its_latest_report_unread()
+     {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         let (checkout, multica) = checkout_and_multica(root);
@@ -936,7 +925,10 @@ esac
             ..comment("s1", at(6))
         };
         let timeline = [recorded, reported, comment("c1", at(10))].map(TimelineEntry::Comment);
-        read_all(&checkout, &app_1().id, &timeline).unwrap();
+        Held::hold(&checkout, &app_1().id)
+            .unwrap()
+            .write(&start(&timeline).past(comments_in(&timeline)))
+            .unwrap();
         fs::write(
             root.join("since-issue-9.json"),
             serde_json::json!([

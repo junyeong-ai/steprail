@@ -261,7 +261,7 @@ steprail publish --valid-for 20m
 | 단계를 보드에 보인다 | 저장소의 도구가 `multica issue status <키> <status>`로 옮긴다. status는 `in_progress`, `in_review`, `done` 같은 키이고, 프로젝트가 자기 workflow를 두었으면 그 workflow의 것이다 |
 | 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 잇지 못하므로, 주소를 이슈 댓글로 남기고 status는 저장소의 도구가 옮긴다 |
 | 사람의 결정을 기다린다고 알린다 | 기다리는 사람에게 이슈를 배정하거나, `multica issue status <키> blocked`로 옮기고 그 사람을 멘션한 댓글을 단다. 보드에 보이고, 배정과 멘션은 그 사람의 받은편지함에 온다. 그 사람이 이 명령을 부른 사람 자신이면 오지 않는다 |
-| 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다([지켜보고 방향 바꾸기](#지켜보고-방향-바꾸기)) |
+| 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글과 이 checkout이 읽지 않은 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다([지켜보고 방향 바꾸기](#지켜보고-방향-바꾸기)) |
 | 게시의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기)) |
 
 `steprail publish --all`은 작업 트리 수만큼 Multica를 부르지 않는다. 하지만 작업 트리마다 git으로 바뀐 경로를 읽고, 계약의 `[scopes]`
@@ -334,7 +334,8 @@ Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사
 팀원이 이슈에 단 댓글은 세션의 에이전트가 다음에 `post_plan`, `finish_step`, `open_pull_request`를 부를 때 함께 받는다. 이 checkout이
 아직 읽지 않은 댓글 가운데 플랜 리비전, 단계 보고, 검토 요약이 아닌 것이다. checkout은 이슈마다 어디까지 읽었는지를 git 공통 디렉터리에
 두므로, 세션을 다시 열거나 다른 작업 트리에서 열어도 한 댓글을 한 번만 받는다. 처음 읽는 checkout은 마지막 플랜 리비전, 단계 보고, 검토
-요약 뒤부터 읽고, `open_issue`가 보인 댓글은 읽은 것으로 둔다. `open_issue`는 문의의 답글을 보이지 않으므로 답글은 그대로 남는다. 에이전트는 받은 댓글을 세션의 사람에게 알리고, 일을
+요약 뒤부터 읽는다. `open_issue`도 최근 댓글과 함께 이 checkout이 읽지 않은 댓글과 문의의 답글을 모두 보이고, 보인 것만 읽은 것으로
+둔다. 에이전트는 받은 댓글을 세션의 사람에게 알리고, 일을
 바꾸는 요청은 그 사람이 정할 때까지 따르지 않는다. 단계 도구가 그 사람의 이름으로 커밋하고 push하기 때문이다.
 
 - 단계 중간에 단 댓글은 그 단계가 끝날 때 닿고, 세션이 쉬고 있으면 사람이 다시 일을 시킬 때 닿는다. 서두를 일이면 세션의 사람에게 직접

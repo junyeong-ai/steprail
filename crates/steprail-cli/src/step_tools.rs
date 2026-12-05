@@ -517,7 +517,9 @@ impl StepTools {
     }
 
     /// Reads an issue with its recent comments and links the session to it, on `branch` when the
-    /// issue records none yet.
+    /// issue records none yet. A local session is also shown the issue's new comments, as a step
+    /// boundary reads them, and marks read those and no other: a comment written after they were
+    /// read stays new.
     pub(crate) fn open_issue(
         &self,
         key: Option<&str>,
@@ -556,7 +558,25 @@ impl StepTools {
                 (issue, followed)
             }
         };
-        let comments = self.multica.recent_comments(&issue.id, RECENT_THREADS)?;
+        let unread = match self.run {
+            Some(_) => None,
+            None => Some(new_comments::read_new(
+                &self.git,
+                &self.multica,
+                &issue,
+                &new_comments::Activity::default(),
+            )),
+        };
+        let heard = match &unread {
+            Some(Ok(unread)) => unread.heard(),
+            Some(Err(_)) | None => &[],
+        };
+        let comments: Vec<Comment> = self
+            .multica
+            .recent_comments(&issue.id, RECENT_THREADS)?
+            .into_iter()
+            .filter(|comment| !heard.iter().any(|heard| heard.comment.id == comment.id))
+            .collect();
         let timeline = self.multica.timeline(&issue.id)?;
         let base_branch = BaseBranch::of_issue(&self.multica, &self.git, &issue);
         let base = match &base_branch {
@@ -591,14 +611,10 @@ impl StepTools {
             }
             _ => described,
         };
-        Ok(
-            match new_comments::read_all(&self.git, &issue.id, &timeline) {
-                Ok(()) => described,
-                Err(error) => format!(
-                    "{described}\n\nThis checkout could not mark these comments read, so a step boundary may show them again: {error}"
-                ),
-            },
-        )
+        Ok(match unread {
+            None => described,
+            Some(unread) => described + &shown_and_marked_read(&issue.key, unread),
+        })
     }
 
     /// The unfinished work `scope` asks for: beside the linked issue in its project, or across the
@@ -2107,8 +2123,6 @@ fn describe(
     text
 }
 
-/// What a step boundary's tool adds to what it says for issue `key`'s new `comments`: nothing when
-/// there are none.
 /// What a local session is told of an issue it links to that an agent or a squad is assigned to.
 fn agent_assigned(key: &IssueKey) -> String {
     format!(
@@ -2120,6 +2134,28 @@ fn agent_assigned(key: &IssueKey) -> String {
     )
 }
 
+/// What `open_issue` adds for issue `key`'s new comments `unread`, which it then marks read, or why
+/// they could not be read or marked read.
+fn shown_and_marked_read(
+    key: &IssueKey,
+    unread: Result<new_comments::Unread, ReadError>,
+) -> String {
+    match unread {
+        Err(error) => format!("\n\nThe issue's new comments could not be read: {error}"),
+        Ok(unread) => {
+            let told = describe_new_comments(key, unread.heard());
+            match unread.mark_read() {
+                Ok(_) => told,
+                Err(error) => format!(
+                    "{told}\n\nThis checkout could not mark these comments read, so a step boundary may show them again: {error}"
+                ),
+            }
+        }
+    }
+}
+
+/// What a tool adds to what it says for issue `key`'s new comments `heard`: nothing when there are
+/// none.
 fn describe_new_comments(key: &IssueKey, heard: &[Heard]) -> String {
     if heard.is_empty() {
         return String::new();
@@ -2523,6 +2559,58 @@ esac
         assert_eq!(
             tools.at_step_boundary(|_| Err(StepError::NotLinked)),
             Err(StepError::NotLinked.to_string())
+        );
+    }
+
+    #[test]
+    fn open_issue_shows_every_new_comment_beyond_the_recent_threads_and_marks_read_only_those() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work, tools) = checkout(root.path(), "version = 0\n");
+        let write = |file: &str, entries: &[serde_json::Value]| {
+            fs::write(
+                root.path().join(file),
+                serde_json::Value::from(entries.to_vec()).to_string(),
+            )
+            .unwrap();
+        };
+        let report = format!(
+            "Reported.\n\n{}",
+            marker::block(step_report::KIND, "version=0")
+        );
+        let reported = listed_comment("comment-1", 0, None, &report);
+        let old_thread = listed_comment("comment-2", 1, None, "Keep the old form for now.");
+        let recent = listed_comment("comment-3", 2, None, "Looks fine.");
+        write(
+            "timeline.json",
+            &[reported.clone(), old_thread, recent.clone()],
+        );
+        write("comments.json", &[recent]);
+
+        let opened = tools.open_issue(None, None).unwrap();
+        let (context, new) = opened.split_once("New comments on APP-12").unwrap();
+        assert!(
+            new.contains("Keep the old form for now.")
+                && new.contains("Looks fine.")
+                && !context.contains("Looks fine."),
+            "{opened}"
+        );
+
+        let later = listed_comment("comment-4", 3, None, "Stop before the push.");
+        let timeline = [
+            reported,
+            listed_comment("comment-2", 1, None, "Keep the old form for now."),
+            listed_comment("comment-3", 2, None, "Looks fine."),
+            later,
+        ];
+        write("timeline.json", &timeline);
+        let told = tools
+            .at_step_boundary(|_| Ok("Posted.".to_owned()))
+            .unwrap();
+        assert!(
+            told.contains("Stop before the push.")
+                && !told.contains("Keep the old form")
+                && !told.contains("Looks fine."),
+            "{told}"
         );
     }
 
