@@ -21,7 +21,7 @@ use steprail_process::{Captured, output_within};
 
 use crate::base_branch::{self, BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
-use crate::git::{Git, GitError};
+use crate::git::{CommitSha, Git, GitError};
 use crate::issue_branch::{self, BranchError};
 use crate::output;
 use crate::requirement_sources::Asked;
@@ -58,11 +58,16 @@ pub(crate) enum Outcome {
         key: IssueKey,
         until: Timestamp,
         notices: Notices,
+        /// How many changed paths the scopes command was not given, their names holding a line
+        /// break.
+        unlisted: usize,
     },
     Published {
         key: IssueKey,
         snapshot: Snapshot,
         notices: Notices,
+        /// As for [`Outcome::Unchanged`].
+        unlisted: usize,
     },
 }
 
@@ -358,30 +363,13 @@ fn publish_worktree(
         }
     }
     let base = Base::read(git, base_branch)?;
-    let (paths, scopes) = observe(git, &base, &key, &branch)?;
+    let valid_until = now
+        .checked_add(*valid_for)
+        .map_err(|_| PublishError::TooLong(*valid_for))?;
+    let observed = observe(git, &base, &key, &branch)?;
+    let unlisted = observed.unlisted;
     let earlier = earlier.snapshot();
-    let mut snapshot = Snapshot {
-        handed_over: handed_over(earlier, &me, *take_over),
-        told: earlier.map_or_else(BTreeMap::new, |earlier| earlier.told.clone()),
-        checkout: me,
-        published_at: now,
-        valid_until: now
-            .checked_add(*valid_for)
-            .map_err(|_| PublishError::TooLong(*valid_for))?,
-        base: base.commit.clone(),
-        scopes: scopes
-            .into_iter()
-            .map(|scope| {
-                let since = earlier
-                    .and_then(|earlier| earlier.scopes.get(&scope))
-                    .copied()
-                    .unwrap_or(now);
-                (scope, since)
-            })
-            .collect(),
-        paths_total: paths.len(),
-        paths,
-    };
+    let mut snapshot = observed.snapshot(earlier, me, &base.commit, (now, valid_until), *take_over);
     let others = reads.beside(&issue)?;
     let notices = scope_notice::compare(reads.multica, &issue, &mut snapshot, &others, now);
     let (written, json) = snapshot.fitted()?;
@@ -393,6 +381,7 @@ fn publish_worktree(
             key,
             until: earlier.valid_until,
             notices,
+            unlisted,
         });
     }
     issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
@@ -403,6 +392,7 @@ fn publish_worktree(
         key,
         snapshot: written,
         notices,
+        unlisted,
     })
 }
 
@@ -433,15 +423,60 @@ fn clear(reads: &mut Reads<'_>, issue: &Issue, now: Timestamp) -> Result<Outcome
     Ok(Outcome::Cleared { key, notices })
 }
 
-/// The paths the checkout changed since `base`'s commit, and the scopes its contract's command
-/// names for them, if it declares one.
-fn observe(
-    git: &Git,
-    base: &Base,
-    key: &IssueKey,
-    branch: &str,
-) -> Result<(Vec<String>, BTreeSet<Scope>), PublishError> {
+/// What a checkout's work shows of itself: the paths it changed since its base commit, the scopes
+/// its contract's command names for them, if it declares one, and how many paths that command was
+/// not given, since their names hold a line break, which would make them read as two paths.
+struct Observed {
+    paths: Vec<String>,
+    scopes: BTreeSet<Scope>,
+    unlisted: usize,
+}
+
+impl Observed {
+    /// The snapshot `me` publishes of this work on `base`, after `earlier`, from the first to the
+    /// second of `holding`: each scope keeps when an earlier snapshot first named it, and the
+    /// earlier holder joins the clones the issue was taken over from when `me` takes it over.
+    fn snapshot(
+        self,
+        earlier: Option<&Snapshot>,
+        me: CheckoutId,
+        base: &CommitSha,
+        holding: (Timestamp, Timestamp),
+        take_over: bool,
+    ) -> Snapshot {
+        let (now, valid_until) = holding;
+        Snapshot {
+            handed_over: handed_over(earlier, &me, take_over),
+            told: earlier.map_or_else(BTreeMap::new, |earlier| earlier.told.clone()),
+            checkout: me,
+            published_at: now,
+            valid_until,
+            base: base.clone(),
+            scopes: self
+                .scopes
+                .into_iter()
+                .map(|scope| {
+                    let since = earlier
+                        .and_then(|earlier| earlier.scopes.get(&scope))
+                        .copied()
+                        .unwrap_or(now);
+                    (scope, since)
+                })
+                .collect(),
+            paths_total: self.paths.len(),
+            paths: self.paths,
+        }
+    }
+}
+
+/// What the checkout `git` shows of its work on `key` since `base`'s commit.
+fn observe(git: &Git, base: &Base, key: &IssueKey, branch: &str) -> Result<Observed, PublishError> {
     let paths = git.changed_since(&base.commit)?;
+    let listed: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| !path.contains(['\n', '\r']))
+        .collect();
     let scopes = match base
         .contract
         .as_ref()
@@ -455,11 +490,15 @@ fn observe(
                 issue_branch: branch,
                 base_branch: base.branch.name(),
             },
-            &paths,
+            &listed,
         )?,
         None => BTreeSet::new(),
     };
-    Ok((paths, scopes))
+    Ok(Observed {
+        unlisted: paths.len() - listed.len(),
+        paths,
+        scopes,
+    })
 }
 
 /// The clones the issue was taken over from once `me` publishes it after `earlier`: the earlier
@@ -536,12 +575,13 @@ fn bind(git: &Git, reads: &mut Reads<'_>, key: &str, branch: &str) -> Result<Iss
     }
 }
 
-/// The scopes `command` names for the work `asked` describes, given the changed `paths`.
+/// The scopes `command` names for the work `asked` describes, given the changed `paths`, one to a
+/// line.
 fn scopes_of(
     git: &Git,
     command: &ScopesCommand,
     asked: &Asked<'_>,
-    paths: &[String],
+    paths: &[&str],
 ) -> Result<BTreeSet<Scope>, ScopesUnread> {
     let mut run = Command::new("sh");
     run.arg("-c")
@@ -587,6 +627,22 @@ fn scopes_of(
     }
 }
 
+/// How many changed paths the scopes command was not given, as a sentence after a publish's, or
+/// nothing when it was given every one.
+struct Unlisted(usize);
+
+impl fmt::Display for Unlisted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            0 => Ok(()),
+            unlisted => write!(
+                f,
+                " {unlisted} changed paths have a line break in their names, so the scopes command, which reads one path to a line, was not given them."
+            ),
+        }
+    }
+}
+
 /// As the person or the hook that called the publish reads it.
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -621,14 +677,17 @@ impl fmt::Display for Outcome {
                 key,
                 until,
                 notices,
+                unlisted,
             } => write!(
                 f,
-                "The snapshot of {key} is unchanged and holds until {until}; nothing was written.{notices}"
+                "The snapshot of {key} is unchanged and holds until {until}; nothing was written.{}{notices}",
+                Unlisted(*unlisted)
             ),
             Self::Published {
                 key,
                 snapshot,
                 notices,
+                unlisted,
             } => {
                 let paths = if snapshot.paths.len() < snapshot.paths_total {
                     format!(
@@ -646,13 +705,14 @@ impl fmt::Display for Outcome {
                     .collect();
                 write!(
                     f,
-                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.{notices}",
+                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.{}{notices}",
                     if scopes.is_empty() {
                         "no scopes".to_owned()
                     } else {
                         format!("scopes {}", scopes.join(", "))
                     },
-                    snapshot.valid_until
+                    snapshot.valid_until,
+                    Unlisted(*unlisted)
                 )
             }
         }
@@ -865,6 +925,31 @@ esac
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
         publish(&checkout, &multica, &work(false), at(15)).unwrap();
         assert_eq!(published(root.path()).scopes.get(&orders), Some(&at(15)));
+    }
+
+    #[test]
+    fn a_path_whose_name_holds_a_line_break_is_published_but_not_given_to_the_scopes_command() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        // A folder whose name ends in a line break and `src`: read one path to a line, the path
+        // inside it would be taken for `src/payments/refund.rs`.
+        let broken = "draft-note\nsrc/payments/refund.rs";
+        fs::create_dir_all(work_tree.join("draft-note\nsrc/payments")).unwrap();
+        fs::write(work_tree.join(broken), "notes").unwrap();
+
+        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        assert!(
+            outcome.to_string().contains(
+                "1 changed paths have a line break in their names, so the scopes command, which reads one path to a line, was not given them."
+            ),
+            "{outcome}"
+        );
+        let snapshot = published(root.path());
+        assert_eq!(snapshot.paths, [broken, "src/orders/create.rs"]);
+        let scopes: Vec<String> = snapshot.scopes.keys().map(ToString::to_string).collect();
+        assert_eq!(scopes, ["area:orders"]);
     }
 
     #[test]
