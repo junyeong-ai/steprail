@@ -1,6 +1,9 @@
 # 게시의 경계와 거두기
 
-상태: 설계, 2026-12-05. 26번 마일스톤이다. 결정은
+상태: 구현, 2026-12-05. 26번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가
+가리키는 코드가, 쓰는 법은 [guides/local-sessions.md](../guides/local-sessions.md)와
+[guides/repository-contract.md](../guides/repository-contract.md)가 말한다. 남은 확인은 premises.md의
+[게시, 범위 알림, 문의](../premises.md#게시-범위-알림-문의)의 확인하지 않은 것에 있다. 결정은
 [checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](../decisions/checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)와
 [an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md](../decisions/an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md)이고,
 기대는 Multica의 동작은 premises.md의 [이슈의 구조와 목록](../premises.md#이슈의-구조와-목록)과 [이슈 메타데이터](../premises.md#이슈-메타데이터)에 있다.
