@@ -171,7 +171,8 @@ timeout = "30s"
 prefixes = ["api:", "unit:payments/"]
 ```
 
-- 명령은 바뀐 경로를 한 줄에 하나씩 stdin으로 받고, `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH`, `STEPRAIL_BASE_BRANCH`를 받는다.
+- 명령은 바뀐 경로를 한 줄에 하나씩 stdin으로 받고, `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH`, `STEPRAIL_BASE_BRANCH`,
+  `STEPRAIL_BASE_COMMIT`을 받는다. 기준 커밋은 게시가 경로를 센 커밋이고 스냅숏이 기록하는 커밋이므로, 기준에 견준 사실은 그 커밋으로 읽는다.
   범위를 한 줄에 하나씩 출력한다. 범위는 공백이 없는 문자열이다. 이름에 줄바꿈(LF, CR)이 든 경로는 두 경로로 읽히므로 명령에 넘기지
   않고, 게시의 출력이 그 수를 알린다. 스냅숏에는 그 경로도 그대로 실린다.
 - 경로에서 끌어낼 수도 있고, 저장소의 플랜 파일에 선언한 것을 읽을 수도 있다. 플랜 파일을 읽으면 편집하기 전에 범위가 보인다.

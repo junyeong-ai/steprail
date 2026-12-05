@@ -749,6 +749,7 @@ fn observe(git: &Git, base: &Base, key: &IssueKey, branch: &str) -> Result<Obser
                     issue_branch: branch,
                     base_branch: base.branch.name(),
                 },
+                &base.commit,
                 &listed,
             )?,
             ScopesFrom::Command,
@@ -852,12 +853,13 @@ fn asked_issue(
     }
 }
 
-/// The scopes `command` names for the work `asked` describes, given the changed `paths`, one to a
-/// line.
+/// The scopes `command` names for the work `asked` describes since `base`, given the changed
+/// `paths`, one to a line.
 fn scopes_of(
     git: &Git,
     command: &ScopesCommand,
     asked: &Asked<'_>,
+    base: &CommitSha,
     paths: &[&str],
 ) -> Result<BTreeSet<Scope>, ScopesUnread> {
     let mut run = Command::new("sh");
@@ -869,7 +871,8 @@ fn scopes_of(
             PullRequestCommand::ISSUE_BRANCH_VARIABLE,
             asked.issue_branch,
         )
-        .env(PullRequestCommand::BASE_BRANCH_VARIABLE, asked.base_branch);
+        .env(PullRequestCommand::BASE_BRANCH_VARIABLE, asked.base_branch)
+        .env(ScopesCommand::BASE_COMMIT_VARIABLE, base.to_string());
     let input = paths.iter().fold(String::new(), |mut input, path| {
         input.push_str(path);
         input.push('\n');
@@ -1620,6 +1623,19 @@ esac
             Err(PublishError::PlannedUnreadable { .. })
         ));
         assert_eq!(writes(root.path()), "");
+    }
+
+    #[test]
+    fn the_scopes_command_is_given_the_base_commit_the_snapshot_records() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work_tree, checkout, multica) = checkout(
+            root.path(),
+            "version = 0\n[scopes]\nrun = \"echo base:$STEPRAIL_BASE_COMMIT\"\n",
+        );
+        publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        let snapshot = published(root.path());
+        let scopes: Vec<&str> = snapshot.scopes.keys().map(Scope::as_str).collect();
+        assert_eq!(scopes, [format!("base:{}", snapshot.base)]);
     }
 
     #[test]

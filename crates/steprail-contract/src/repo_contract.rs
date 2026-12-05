@@ -205,8 +205,9 @@ impl RequirementsCommand {
 
 /// A command that names the scopes a checkout's work touches. `steprail publish` runs it at the
 /// checkout's root, outside any sandbox, with the paths the checkout changed since its base commit
-/// on its standard input, one per line, and the issue key, the issue branch and the base branch in
-/// `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH` and `STEPRAIL_BASE_BRANCH`. It prints one scope per
+/// on its standard input, one per line, and the issue key, the issue branch, the base branch and
+/// the base commit in `STEPRAIL_ISSUE_KEY`, `STEPRAIL_ISSUE_BRANCH`, `STEPRAIL_BASE_BRANCH` and
+/// `STEPRAIL_BASE_COMMIT`. It prints one scope per
 /// line: text without whitespace, whose meaning the repository decides, such as an API, a migration
 /// chain or a path it must never change silently. Scopes are compared between the issues of one
 /// Multica project whatever repository each records, and between those of other projects that
@@ -227,6 +228,11 @@ pub struct ScopesCommand {
 }
 
 impl ScopesCommand {
+    /// The variable that holds the base commit the publish counts the work from, the one its
+    /// snapshot records, so that what the command reads relative to it is read from the same
+    /// commit.
+    pub const BASE_COMMIT_VARIABLE: &str = "STEPRAIL_BASE_COMMIT";
+
     /// Whether a publish may write `scope`: it begins with one of the prefixes, or none are declared.
     #[must_use]
     pub fn accepts(&self, scope: &str) -> bool {
