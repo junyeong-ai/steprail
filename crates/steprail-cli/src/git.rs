@@ -272,7 +272,11 @@ impl Git {
     }
 
     /// A copy of this checkout's index, or of HEAD's tree when the checkout has none yet, which
-    /// git can refresh or change without taking the checkout's index lock.
+    /// git can refresh or change without taking the checkout's index lock. The copy keeps the
+    /// index's modification time: git compares by content an entry no older than its index file,
+    /// since a file rewritten at the same size within the same clock tick looks unchanged by its
+    /// stat, and a copy as new as the moment it was made would let those entries be trusted. The
+    /// time is read before the copy, so an index rewritten meanwhile errs towards comparing.
     fn index_copy(&self) -> Result<IndexCopy, GitError> {
         let dir = tempfile::tempdir().map_err(GitError::Spawn)?;
         let copy = IndexCopy {
@@ -281,7 +285,17 @@ impl Git {
         };
         let own = self.git_dir()?.join("index");
         if own.exists() {
-            std::fs::copy(&own, copy.path()).map_err(GitError::Spawn)?;
+            let modified = std::fs::metadata(&own)
+                .and_then(|metadata| metadata.modified())
+                .map_err(GitError::Spawn)?;
+            std::fs::read(&own)
+                .and_then(|content| std::fs::write(copy.path(), content))
+                .map_err(GitError::Spawn)?;
+            std::fs::File::options()
+                .write(true)
+                .open(copy.path())
+                .and_then(|file| file.set_modified(modified))
+                .map_err(GitError::Spawn)?;
         } else {
             self.success_in(copy.path(), &["read-tree", "HEAD"])?;
         }
@@ -1137,6 +1151,30 @@ mod tests {
             .unwrap();
         assert_ne!(committed, before);
         assert_eq!(repository.head().unwrap(), committed);
+    }
+
+    #[test]
+    fn a_copy_of_the_index_keeps_the_time_git_tells_racy_entries_by() {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(root.path().join("a.txt"), "one\n").unwrap();
+        git(root.path(), &["add", "a.txt"]);
+        let index = root.path().join(".git/index");
+        let then = std::time::SystemTime::UNIX_EPOCH + Duration::from_hours(24);
+        std::fs::File::options()
+            .write(true)
+            .open(&index)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+
+        let copy = Git::discover(root.path()).unwrap().index_copy().unwrap();
+        let copied = std::fs::metadata(copy.path()).unwrap();
+        assert_eq!(copied.modified().unwrap(), then);
+        assert_eq!(
+            std::fs::read(copy.path()).unwrap(),
+            std::fs::read(&index).unwrap()
+        );
     }
 
     #[test]
