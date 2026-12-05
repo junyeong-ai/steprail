@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use steprail_multica::{
@@ -53,6 +54,10 @@ pub(crate) enum Act {
     Withdrew,
     /// Stopped following a notice that is gone, or is on an issue no longer compared.
     Forgot,
+    /// Stopped following the notice on an issue no longer compared, and replied under that issue's
+    /// live notice on this one that it holds no more, since its publishes, which would withdraw
+    /// it, have stopped.
+    Ended,
 }
 
 /// Why a notice could not be posted or edited this time; the next publish tries again.
@@ -62,6 +67,8 @@ pub(crate) enum NoticeError {
     Multica(#[from] MulticaError),
     #[error("Multica lists the notice {0} without the revision an edit must name")]
     NoRevision(CommentId),
+    #[error("this issue's timeline, where its notice is, could not be read: {0}")]
+    OwnTimeline(Arc<MulticaError>),
 }
 
 /// What a publish found and did about the scopes its issue shares with others.
@@ -117,6 +124,10 @@ impl fmt::Display for Notices {
                     f,
                     "\nStopped following the notice on {key}, which is gone or on an issue no longer compared."
                 ),
+                Act::Ended => write!(
+                    f,
+                    "\nStopped following the notice on {key}, an issue no longer compared, and replied under its notice here that it holds no more."
+                ),
             }?;
         }
         for (key, error) in &self.failed {
@@ -137,7 +148,8 @@ impl fmt::Display for Notices {
 /// scopes is not told. An issue whose snapshot expired or cannot be read is left alone, since
 /// what its checkout holds now is not known. A notice on an issue no longer among `others` is
 /// forgotten unedited: that issue finished, was deleted or is no longer compared, and an edit
-/// would bring it back to its people for nothing.
+/// would bring it back to its people for nothing. Its own notice on `issue` then holds no more,
+/// and nothing of its publishes will withdraw it, so a reply under it says so.
 pub(crate) fn compare(
     multica: &Multica,
     issue: &Issue,
@@ -182,8 +194,66 @@ pub(crate) fn compare(
             Err(error) => notices.failed.push((other.key.clone(), error)),
         }
     }
-    forget_uncompared(snapshot, others, &mut notices);
+    end_uncompared(multica, issue, snapshot, others, &mut notices);
     notices
+}
+
+/// Forgets the notices `snapshot` records on issues that are not among `others`, replying first
+/// under each such issue's live notice on `issue` that it holds no more. A notice whose reply could
+/// not be posted stays recorded, so the next publish tries again.
+fn end_uncompared(
+    multica: &Multica,
+    issue: &Issue,
+    snapshot: &mut Snapshot,
+    others: &[Issue],
+    notices: &mut Notices,
+) {
+    let gone = uncompared(snapshot, others);
+    if gone.is_empty() {
+        return;
+    }
+    let timeline = match multica.timeline(&issue.id) {
+        Ok(timeline) => timeline,
+        Err(error) => {
+            let error = Arc::new(error);
+            for (_, key) in gone {
+                notices
+                    .failed
+                    .push((key, NoticeError::OwnTimeline(Arc::clone(&error))));
+            }
+            return;
+        }
+    };
+    for (id, key) in gone {
+        let act = match live_notice(&timeline, &IssueId::from(id.as_str())) {
+            None => Act::Forgot,
+            Some(theirs) => match multica.comment_once(
+                &issue.id,
+                Some(&theirs.id),
+                &ended(&key),
+                &ended_key(&theirs.id),
+            ) {
+                Ok(_) => Act::Ended,
+                Err(error) => {
+                    notices.failed.push((key, error.into()));
+                    continue;
+                }
+            },
+        };
+        snapshot.told.remove(&id);
+        notices.done.push((key, act));
+    }
+}
+
+/// The notices `snapshot` records on issues that are not among `others`: each issue's id and key.
+fn uncompared(snapshot: &Snapshot, others: &[Issue]) -> Vec<(String, IssueKey)> {
+    let compared: BTreeSet<&str> = others.iter().map(|other| other.id.as_ref()).collect();
+    snapshot
+        .told
+        .iter()
+        .filter(|(id, _)| !compared.contains(id.as_str()))
+        .map(|(id, notice)| (id.clone(), IssueKey::from(notice.key.as_str())))
+        .collect()
 }
 
 /// Withdraws every notice `snapshot` records that is on one of `others`, the unfinished issues
@@ -214,16 +284,10 @@ pub(crate) fn withdraw_all(
 
 /// Forgets, unedited, the notices `snapshot` records on issues that are not among `others`.
 fn forget_uncompared(snapshot: &mut Snapshot, others: &[Issue], notices: &mut Notices) {
-    let compared: BTreeSet<&str> = others.iter().map(|other| other.id.as_ref()).collect();
-    snapshot.told.retain(|id, notice| {
-        let kept = compared.contains(id.as_str());
-        if !kept {
-            notices
-                .done
-                .push((IssueKey::from(notice.key.as_str()), Act::Forgot));
-        }
-        kept
-    });
+    for (id, key) in uncompared(snapshot, others) {
+        snapshot.told.remove(&id);
+        notices.done.push((key, Act::Forgot));
+    }
 }
 
 /// The scopes `ours` and `theirs` both name, in order.
@@ -345,6 +409,22 @@ fn reply_key(notice: &CommentId, scopes: &BTreeSet<Scope>) -> String {
 /// not edit the notice does not post it again.
 fn withdrawal_key(notice: &CommentId) -> String {
     sha256::hex(format!("{KIND} withdrawal {notice}").as_bytes())
+}
+
+/// The reply under `other`'s live notice on this issue, saying it holds no more.
+fn ended(other: &IssueKey) -> String {
+    format!(
+        "{}그 이슈는 끝났거나 이 이슈와 더 비교하지 않는 이슈가 되었고, 그쪽의 게시가 이 알림을 거두지 않습니다.\n",
+        issue_comment::opening(
+            &issue_comment::note(&format!("{other}이 단 범위 알림은 더 성립하지 않습니다.")),
+            &[]
+        ),
+    )
+}
+
+/// The idempotency key of the reply that says the notice `notice` holds no more.
+fn ended_key(notice: &CommentId) -> String {
+    sha256::hex(format!("{KIND} ended {notice}").as_bytes())
 }
 
 /// The notice telling another issue the scopes it shares with `issue`.
@@ -717,7 +797,7 @@ esac
     }
 
     #[test]
-    fn a_notice_on_an_issue_no_longer_compared_is_forgotten_unedited_and_a_deleted_one_is_told_again()
+    fn a_notice_on_an_issue_no_longer_compared_is_forgotten_unedited_its_own_notice_here_is_answered_and_a_deleted_one_is_told_again()
      {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
@@ -755,20 +835,47 @@ esac
                 ..notice("c-7")
             },
         );
+        fs::write(root.join("timeline-issue-1.json"), "not a timeline").unwrap();
+        let unread = compare(&multica, &this, &mut ours, &[], at(7));
+        assert_eq!(unread.done, []);
+        assert_eq!(unread.failed.len(), 2, "{unread}");
+        assert_eq!(
+            ours.told.len(),
+            2,
+            "a notice whose issue's reply was not posted is kept for the next publish"
+        );
+
+        // APP-8's own notice on this issue, which its publishes no longer withdraw.
+        fs::write(
+            root.join("timeline-issue-1.json"),
+            json!([{"type": "comment", "id": "c-8", "actor_type": "member", "actor_id": "u2",
+                "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z",
+                "content": "/note APP-8 …\n```steprail\nscope-notice version=0 issue=issue-8 state=live\n```\n",
+                "revision": 1}])
+            .to_string(),
+        )
+        .unwrap();
         let before = calls(root);
         let forgotten = compare(&multica, &this, &mut ours, &[], at(7));
         assert_eq!(
             forgotten.done,
             [
                 (IssueKey::from("APP-3"), Act::Forgot),
-                (IssueKey::from("APP-8"), Act::Forgot)
+                (IssueKey::from("APP-8"), Act::Ended)
             ]
         );
         assert!(ours.told.is_empty());
-        assert_eq!(
-            calls(root),
-            before,
-            "a notice no longer compared was edited"
+        let made = calls(root)[before.len()..].to_owned();
+        assert!(
+            !made.contains("comment update"),
+            "a notice no longer compared was edited: {made}"
+        );
+        assert_eq!(made.matches("issue comment add").count(), 1, "{made}");
+        assert!(made.contains("issue comment add issue-1 ") && made.contains("--parent c-8"));
+        assert!(
+            fs::read_to_string(root.join("posted-2"))
+                .unwrap()
+                .starts_with("/note APP-8이 단 범위 알림은 더 성립하지 않습니다.")
         );
     }
 }
