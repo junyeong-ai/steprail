@@ -316,7 +316,7 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 ### 샌드박스 안의 브라우저, 중첩 에이전트 CLI, 텔레메트리 쓰기
 
 2026-12-05, 래퍼가 맡긴 실행에 주는 샌드박스를 Claude Code 2.1.337과 Codex 0.174.0에서 재현해, 작업 폴더 밖의 폴더 하나를 계약의 쓰기
-경로로 두고 Playwright가 내려받은 `chrome-headless-shell`과 아래 명령을 한 번씩 돌렸다.
+경로로 두고 헤드리스 Chrome(`chrome-headless-shell`)과 아래 명령을 한 번씩 돌렸다.
 
 | 명령 | Claude Code 2.1.337 | Codex 0.174.0 |
 | --- | --- | --- |
