@@ -12,7 +12,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use steprail_contract::{PullRequestCommand, ScopesCommand};
+use steprail_contract::{PullRequestCommand, ScopesCommand, SnapshotPaths};
 use steprail_multica::{
     Issue, IssueKey, IssueScope, Multica, MulticaError, ProjectId, Repository, RepositoryIdentity,
     StatusCatalog,
@@ -26,7 +26,9 @@ use crate::issue_branch::{self, BranchError};
 use crate::output;
 use crate::requirement_sources::Asked;
 use crate::scope_notice::{self, NoticeError, Notices};
-use crate::snapshot::{self, CheckoutId, Oversized, Published, Scope, ScopesFrom, Snapshot};
+use crate::snapshot::{
+    self, CheckoutId, Oversized, PathsShown, Published, Scope, ScopesFrom, Snapshot,
+};
 use crate::timeout::Failed;
 
 /// What a publish is asked to do.
@@ -428,6 +430,7 @@ fn clear(reads: &mut Reads<'_>, issue: &Issue, now: Timestamp) -> Result<Outcome
 /// not given, since their names hold a line break, which would make them read as two paths.
 struct Observed {
     paths: Vec<String>,
+    paths_shown: PathsShown,
     scopes: BTreeSet<Scope>,
     scopes_from: ScopesFrom,
     unlisted: usize,
@@ -466,7 +469,11 @@ impl Observed {
                 .collect(),
             scopes_from: self.scopes_from,
             paths_total: self.paths.len(),
-            paths: self.paths,
+            paths: match self.paths_shown {
+                PathsShown::Listed => self.paths,
+                PathsShown::Withheld => Vec::new(),
+            },
+            paths_shown: self.paths_shown,
         }
     }
 }
@@ -499,9 +506,18 @@ fn observe(git: &Git, base: &Base, key: &IssueKey, branch: &str) -> Result<Obser
         ),
         None => (BTreeSet::new(), ScopesFrom::NoCommand),
     };
+    let paths_shown = match base
+        .contract
+        .as_ref()
+        .map(|contract| contract.snapshot.paths)
+    {
+        Some(SnapshotPaths::Withheld) => PathsShown::Withheld,
+        Some(SnapshotPaths::Listed) | None => PathsShown::Listed,
+    };
     Ok(Observed {
         unlisted: paths.len() - listed.len(),
         paths,
+        paths_shown,
         scopes,
         scopes_from,
     })
@@ -695,7 +711,12 @@ impl fmt::Display for Outcome {
                 notices,
                 unlisted,
             } => {
-                let paths = if snapshot.paths.len() < snapshot.paths_total {
+                let paths = if snapshot.paths_shown == PathsShown::Withheld {
+                    format!(
+                        "{} changed paths, which the repository's contract keeps out of snapshots",
+                        snapshot.paths_total
+                    )
+                } else if snapshot.paths.len() < snapshot.paths_total {
                     format!(
                         "{} changed paths, of which the first {} fit",
                         snapshot.paths_total,
@@ -969,6 +990,37 @@ esac
                 .contains("scopes_from"),
             "the common case adds nothing to the metadata"
         );
+    }
+
+    #[test]
+    fn a_contract_that_withholds_paths_publishes_their_count_and_scopes_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(
+            root.path(),
+            &format!("{CONTRACT}[snapshot]\npaths = \"withheld\"\n"),
+        );
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        fs::write(work_tree.join("customer-acme.md"), "notes").unwrap();
+
+        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        assert!(
+            outcome.to_string().contains(
+                "2 changed paths, which the repository's contract keeps out of snapshots, scopes `area:orders`"
+            ),
+            "{outcome}"
+        );
+        let snapshot = published(root.path());
+        assert_eq!(
+            (
+                snapshot.paths.len(),
+                snapshot.paths_total,
+                snapshot.paths_shown
+            ),
+            (0, 2, PathsShown::Withheld)
+        );
+        let written = fs::read_to_string(root.path().join("meta-steprail.snapshot")).unwrap();
+        assert!(!written.contains("customer-acme"), "{written}");
     }
 
     #[test]

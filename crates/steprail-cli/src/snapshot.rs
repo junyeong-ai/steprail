@@ -89,10 +89,14 @@ pub(crate) struct Snapshot {
     /// scopes command names none, whatever its work holds.
     #[serde(default, skip_serializing_if = "ScopesFrom::is_command")]
     pub(crate) scopes_from: ScopesFrom,
-    /// The paths the checkout changed since the base commit, in order, as many as fit.
+    /// The paths the checkout changed since the base commit, in order, as many as fit, or none when
+    /// its repository's contract withholds them.
     pub(crate) paths: Vec<String>,
-    /// How many paths the checkout changed, those that did not fit included.
+    /// How many paths the checkout changed, those that did not fit or were withheld included.
     pub(crate) paths_total: usize,
+    /// Whether the paths are listed or withheld by the repository's contract.
+    #[serde(default, skip_serializing_if = "PathsShown::is_listed")]
+    pub(crate) paths_shown: PathsShown,
     /// The clones the issue was taken over from, which publish it no more until they take it back.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) handed_over: BTreeSet<CheckoutId>,
@@ -120,6 +124,27 @@ impl ScopesFrom {
     )]
     fn is_command(&self) -> bool {
         *self == Self::Command
+    }
+}
+
+/// Whether a snapshot lists the paths its checkout changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PathsShown {
+    #[default]
+    Listed,
+    /// None are listed, as the repository's contract keeps them out of snapshots: what the
+    /// checkout changed is known only once it is pushed.
+    Withheld,
+}
+
+impl PathsShown {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes the field by reference"
+    )]
+    fn is_listed(&self) -> bool {
+        *self == Self::Listed
     }
 }
 
@@ -181,6 +206,7 @@ impl Snapshot {
             && self.scopes_from == other.scopes_from
             && self.paths == other.paths
             && self.paths_total == other.paths_total
+            && self.paths_shown == other.paths_shown
             && self.handed_over == other.handed_over
             && self.told == other.told
     }
@@ -247,6 +273,7 @@ mod tests {
             scopes_from: ScopesFrom::Command,
             paths_total: paths.len(),
             paths,
+            paths_shown: PathsShown::Listed,
             handed_over: BTreeSet::new(),
             told: BTreeMap::new(),
         }

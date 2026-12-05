@@ -42,8 +42,32 @@ pub struct RepoContract {
     pub requirements: Option<RequirementsCommand>,
     /// Names the scopes a checkout's work touches, which `steprail publish` puts in the issue's
     /// snapshot so that issues sharing a scope are told of each other. Without it, a snapshot names
-    /// the changed paths alone.
+    /// no scopes and says that no command names them.
     pub scopes: Option<ScopesCommand>,
+    /// What `steprail publish` puts in the issue's snapshot beside its scopes.
+    #[serde(default)]
+    pub snapshot: SnapshotContent,
+}
+
+/// What a snapshot holds beside its scopes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotContent {
+    /// Whether it lists the paths the checkout changed. Without it, it lists them.
+    #[serde(default)]
+    pub paths: SnapshotPaths,
+}
+
+/// Whether a snapshot lists the paths its checkout changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotPaths {
+    /// It lists them, as many as fit, so other issues' work meets them before they are pushed.
+    #[default]
+    Listed,
+    /// It counts them and lists none, for a repository whose path names are not for everyone who
+    /// can read its issues. Other issues meet its paths once they are pushed, and its scopes still.
+    Withheld,
 }
 
 /// Whose approval the work needs.

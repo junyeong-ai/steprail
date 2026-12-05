@@ -208,6 +208,32 @@
       ],
       "type": "object"
     },
+    "SnapshotContent": {
+      "additionalProperties": false,
+      "description": "What a snapshot holds beside its scopes.",
+      "properties": {
+        "paths": {
+          "$ref": "#/$defs/SnapshotPaths",
+          "description": "Whether it lists the paths the checkout changed. Without it, it lists them."
+        }
+      },
+      "type": "object"
+    },
+    "SnapshotPaths": {
+      "description": "Whether a snapshot lists the paths its checkout changed.",
+      "oneOf": [
+        {
+          "const": "listed",
+          "description": "It lists them, as many as fit, so other issues' work meets them before they are pushed.",
+          "type": "string"
+        },
+        {
+          "const": "withheld",
+          "description": "It counts them and lists none, for a repository whose path names are not for everyone who\ncan read its issues. Other issues meet its paths once they are pushed, and its scopes still.",
+          "type": "string"
+        }
+      ]
+    },
     "Timeout": {
       "default": "10m",
       "description": "A positive duration with units, such as `90s`, `10m` or `1h 30m`.",
@@ -292,7 +318,7 @@
           "type": "null"
         }
       ],
-      "description": "Names the scopes a checkout's work touches, which `steprail publish` puts in the issue's\nsnapshot so that issues sharing a scope are told of each other. Without it, a snapshot names\nthe changed paths alone."
+      "description": "Names the scopes a checkout's work touches, which `steprail publish` puts in the issue's\nsnapshot so that issues sharing a scope are told of each other. Without it, a snapshot names\nno scopes and says that no command names them."
     },
     "setup": {
       "description": "Commands that prepare a fresh checkout, such as installing dependencies. The wrapper runs them\nin order at the checkout's root, outside the sandbox, before the agent CLI starts.",
@@ -300,6 +326,10 @@
         "$ref": "#/$defs/SetupCommand"
       },
       "type": "array"
+    },
+    "snapshot": {
+      "$ref": "#/$defs/SnapshotContent",
+      "description": "What `steprail publish` puts in the issue's snapshot beside its scopes."
     },
     "version": {
       "const": 0,

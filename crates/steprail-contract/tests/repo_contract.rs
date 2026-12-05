@@ -1,6 +1,8 @@
 //! What a maintainer meets when `steprail.toml` is right, and when it is wrong.
 
-use steprail_contract::{Approver, ChangedSources, CheckWhen, ContractError, RepoContract};
+use steprail_contract::{
+    Approver, ChangedSources, CheckWhen, ContractError, RepoContract, SnapshotPaths,
+};
 
 const FULL: &str = r#"
 version = 0
@@ -37,6 +39,9 @@ on_change = "refuse"
 [scopes]
 run = "scripts/scopes"
 timeout = "30s"
+
+[snapshot]
+paths = "withheld"
 "#;
 
 #[test]
@@ -94,6 +99,7 @@ fn a_contract_reads_with_its_defaults() {
         ),
         ("scripts/scopes", 30)
     );
+    assert_eq!(contract.snapshot.paths, SnapshotPaths::Withheld);
 
     let bare = RepoContract::parse("version = 0").unwrap();
     assert!(bare.setup.is_empty() && bare.writable.is_empty() && bare.checks.is_empty());
@@ -101,6 +107,7 @@ fn a_contract_reads_with_its_defaults() {
         (bare.approval.plan, bare.requirements, bare.scopes),
         (None, None, None)
     );
+    assert_eq!(bare.snapshot.paths, SnapshotPaths::Listed);
     let reported = RepoContract::parse("version = 0\n[requirements]\nrun = \"true\"\n").unwrap();
     assert_eq!(
         reported.requirements.unwrap().on_change,
@@ -137,6 +144,10 @@ fn a_bad_value_is_refused_where_it_is() {
         (
             FULL.replace("another_member", "anyone"),
             "unknown variant `anyone`",
+        ),
+        (
+            FULL.replace("\"withheld\"", "\"hidden\""),
+            "unknown variant `hidden`",
         ),
         (
             FULL.replace(

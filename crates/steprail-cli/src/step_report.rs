@@ -409,6 +409,10 @@ fn overlaps(
             &unknown.not_pushed,
         ),
         (
+            "브랜치를 push하지 않았고 게시에서 경로를 빼는 이슈",
+            &unknown.withheld,
+        ),
+        (
             "게시가 만료되고 브랜치를 push하지 않은 이슈",
             &unknown.expired,
         ),
@@ -667,6 +671,7 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
         let unknown = Unknown {
             no_branch: keys.clone(),
             not_pushed: Vec::new(),
+            withheld: Vec::new(),
             expired: Vec::new(),
             unreadable: Vec::new(),
         };

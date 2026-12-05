@@ -19,7 +19,7 @@ use crate::git::{Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
 use crate::scope_notice::{self, SharedScope};
-use crate::snapshot::{Published, ScopesFrom, Snapshot};
+use crate::snapshot::{PathsShown, Published, ScopesFrom, Snapshot};
 
 pub(crate) mod doc;
 pub(crate) mod workspace;
@@ -88,6 +88,8 @@ impl Paths {
 pub(crate) struct Unknown {
     pub(crate) no_branch: Vec<IssueKey>,
     pub(crate) not_pushed: Vec<IssueKey>,
+    /// Those whose branch is not pushed and whose snapshot withholds its paths.
+    pub(crate) withheld: Vec<IssueKey>,
     /// Those whose branch is not pushed and whose snapshot expired.
     pub(crate) expired: Vec<IssueKey>,
     /// Those whose branch could not be read, or whose snapshot could not be read where no pushed
@@ -102,8 +104,13 @@ impl Unknown {
         for in_flight in gathered {
             let key = in_flight.issue.key.clone();
             match (&in_flight.paths, &in_flight.published) {
-                (Paths::Changed { .. } | Paths::OtherRepository { .. }, _)
-                | (_, Published::Current(_)) => {}
+                (Paths::Changed { .. } | Paths::OtherRepository { .. }, _) => {}
+                (_, Published::Current(snapshot))
+                    if snapshot.paths_shown == PathsShown::Withheld =>
+                {
+                    unknown.withheld.push(key);
+                }
+                (_, Published::Current(_)) => {}
                 (Paths::Unreadable { .. }, _) | (_, Published::Unreadable(_)) => {
                     unknown.unreadable.push(key);
                 }
@@ -118,6 +125,7 @@ impl Unknown {
     pub(crate) fn is_empty(&self) -> bool {
         self.no_branch.is_empty()
             && self.not_pushed.is_empty()
+            && self.withheld.is_empty()
             && self.expired.is_empty()
             && self.unreadable.is_empty()
     }
@@ -605,7 +613,12 @@ fn describe_published(published: &Published, text: &mut String) {
         "  Its checkout published, until {}, {} changed paths",
         snapshot.valid_until, snapshot.paths_total
     );
-    if snapshot.paths.len() < snapshot.paths_total {
+    if snapshot.paths_shown == PathsShown::Withheld {
+        let _ = write!(
+            text,
+            ", which its repository's contract keeps out of snapshots"
+        );
+    } else if snapshot.paths.len() < snapshot.paths_total {
         let _ = write!(
             text,
             ", of which the first {} fit in the snapshot",
