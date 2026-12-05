@@ -19,7 +19,7 @@ use super::workspace::{
 };
 use crate::approval::Unapproved;
 use crate::pull_request::Review;
-use crate::snapshot::Published;
+use crate::snapshot::{Published, ScopesFrom};
 use crate::{marker, sha256};
 
 /// How many of an issue's scopes its row names.
@@ -413,6 +413,9 @@ fn published_cell(tracked: &Tracked, at: Timestamp) -> String {
         Published::Stale(_) => return "만료".to_owned(),
         Published::Current(snapshot) => snapshot,
     };
+    if snapshot.scopes_from == ScopesFrom::NoCommand {
+        return "게시 중: 범위 명령 없음".to_owned();
+    }
     if snapshot.scopes.is_empty() {
         return "게시 중".to_owned();
     }

@@ -26,7 +26,7 @@ use crate::issue_branch::{self, BranchError};
 use crate::output;
 use crate::requirement_sources::Asked;
 use crate::scope_notice::{self, NoticeError, Notices};
-use crate::snapshot::{self, CheckoutId, Oversized, Published, Scope, Snapshot};
+use crate::snapshot::{self, CheckoutId, Oversized, Published, Scope, ScopesFrom, Snapshot};
 use crate::timeout::Failed;
 
 /// What a publish is asked to do.
@@ -429,6 +429,7 @@ fn clear(reads: &mut Reads<'_>, issue: &Issue, now: Timestamp) -> Result<Outcome
 struct Observed {
     paths: Vec<String>,
     scopes: BTreeSet<Scope>,
+    scopes_from: ScopesFrom,
     unlisted: usize,
 }
 
@@ -463,6 +464,7 @@ impl Observed {
                     (scope, since)
                 })
                 .collect(),
+            scopes_from: self.scopes_from,
             paths_total: self.paths.len(),
             paths: self.paths,
         }
@@ -477,27 +479,31 @@ fn observe(git: &Git, base: &Base, key: &IssueKey, branch: &str) -> Result<Obser
         .map(String::as_str)
         .filter(|path| !path.contains(['\n', '\r']))
         .collect();
-    let scopes = match base
+    let (scopes, scopes_from) = match base
         .contract
         .as_ref()
         .and_then(|contract| contract.scopes.as_ref())
     {
-        Some(command) => scopes_of(
-            git,
-            command,
-            &Asked {
-                issue_key: key.as_ref(),
-                issue_branch: branch,
-                base_branch: base.branch.name(),
-            },
-            &listed,
-        )?,
-        None => BTreeSet::new(),
+        Some(command) => (
+            scopes_of(
+                git,
+                command,
+                &Asked {
+                    issue_key: key.as_ref(),
+                    issue_branch: branch,
+                    base_branch: base.branch.name(),
+                },
+                &listed,
+            )?,
+            ScopesFrom::Command,
+        ),
+        None => (BTreeSet::new(), ScopesFrom::NoCommand),
     };
     Ok(Observed {
         unlisted: paths.len() - listed.len(),
         paths,
         scopes,
+        scopes_from,
     })
 }
 
@@ -706,10 +712,10 @@ impl fmt::Display for Outcome {
                 write!(
                     f,
                     "Published the snapshot of {key}: {paths}, {}; it holds until {}.{}{notices}",
-                    if scopes.is_empty() {
-                        "no scopes".to_owned()
-                    } else {
-                        format!("scopes {}", scopes.join(", "))
+                    match snapshot.scopes_from {
+                        ScopesFrom::NoCommand => "no scopes, since the contract at its base commit declares no scopes command".to_owned(),
+                        ScopesFrom::Command if scopes.is_empty() => "no scopes".to_owned(),
+                        ScopesFrom::Command => format!("scopes {}", scopes.join(", ")),
                     },
                     snapshot.valid_until,
                     Unlisted(*unlisted)
@@ -925,6 +931,44 @@ esac
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
         publish(&checkout, &multica, &work(false), at(15)).unwrap();
         assert_eq!(published(root.path()).scopes.get(&orders), Some(&at(15)));
+    }
+
+    #[test]
+    fn a_snapshot_tells_scopes_no_command_could_name_from_scopes_a_command_did_not_name() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, undeclared, multica) = checkout(root.path(), "version = 0\n");
+        fs::write(work_tree.join("form.txt"), "form").unwrap();
+
+        let outcome = publish(&undeclared, &multica, &work(false), at(0)).unwrap();
+        assert!(
+            outcome.to_string().contains(
+                "no scopes, since the contract at its base commit declares no scopes command"
+            ),
+            "{outcome}"
+        );
+        assert_eq!(published(root.path()).scopes_from, ScopesFrom::NoCommand);
+        assert!(
+            fs::read_to_string(root.path().join("meta-steprail.snapshot"))
+                .unwrap()
+                .contains(r#""scopes_from":"no_command""#)
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, declared, multica) =
+            checkout(root.path(), "version = 0\n[scopes]\nrun = \"true\"\n");
+        fs::write(work_tree.join("form.txt"), "form").unwrap();
+        publish(&declared, &multica, &work(false), at(0)).unwrap();
+        let snapshot = published(root.path());
+        assert_eq!(
+            (snapshot.scopes.len(), snapshot.scopes_from),
+            (0, ScopesFrom::Command)
+        );
+        assert!(
+            !fs::read_to_string(root.path().join("meta-steprail.snapshot"))
+                .unwrap()
+                .contains("scopes_from"),
+            "the common case adds nothing to the metadata"
+        );
     }
 
     #[test]

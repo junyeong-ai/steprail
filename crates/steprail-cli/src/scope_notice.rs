@@ -445,7 +445,7 @@ mod tests {
 
     use super::*;
     use crate::git::CommitSha;
-    use crate::snapshot::{CheckoutId, KEY};
+    use crate::snapshot::{CheckoutId, KEY, ScopesFrom};
 
     /// A `multica` that answers `issue timeline <id>` with `timeline-<id>.json`, or none, and
     /// posts or updates a comment by saving its content in `posted-<n>` or `updated-<id>`. Each
@@ -496,6 +496,7 @@ esac
                 .iter()
                 .map(|(name, minute)| (scope(name), at(*minute)))
                 .collect(),
+            scopes_from: ScopesFrom::Command,
             paths: Vec::new(),
             paths_total: 0,
             handed_over: BTreeSet::new(),

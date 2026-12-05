@@ -19,7 +19,7 @@ use crate::git::{Git, GitError};
 use crate::issue_branch;
 use crate::plan_revision::{self, PlanRevision};
 use crate::scope_notice::{self, SharedScope};
-use crate::snapshot::{Published, Snapshot};
+use crate::snapshot::{Published, ScopesFrom, Snapshot};
 
 pub(crate) mod doc;
 pub(crate) mod workspace;
@@ -625,6 +625,12 @@ fn describe_published(published: &Published, text: &mut String) {
         );
     }
     text.push('\n');
+    if snapshot.scopes_from == ScopesFrom::NoCommand {
+        let _ = writeln!(
+            text,
+            "  It names no scopes: the contract at its base commit declares no scopes command."
+        );
+    }
     if !snapshot.scopes.is_empty() {
         let scopes: Vec<String> = snapshot
             .scopes

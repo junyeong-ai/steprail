@@ -85,6 +85,10 @@ pub(crate) struct Snapshot {
     pub(crate) base: CommitSha,
     /// Each scope, with when this issue's snapshot first named it.
     pub(crate) scopes: BTreeMap<Scope, Timestamp>,
+    /// What named the scopes. A snapshot of a checkout whose base commit's contract declares no
+    /// scopes command names none, whatever its work holds.
+    #[serde(default, skip_serializing_if = "ScopesFrom::is_command")]
+    pub(crate) scopes_from: ScopesFrom,
     /// The paths the checkout changed since the base commit, in order, as many as fit.
     pub(crate) paths: Vec<String>,
     /// How many paths the checkout changed, those that did not fit included.
@@ -96,6 +100,27 @@ pub(crate) struct Snapshot {
     /// the other issue's id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) told: BTreeMap<String, Notice>,
+}
+
+/// What named a snapshot's scopes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ScopesFrom {
+    /// The scopes command of the contract at the base commit.
+    #[default]
+    Command,
+    /// Nothing: the contract at the base commit declares no scopes command, or there is none.
+    NoCommand,
+}
+
+impl ScopesFrom {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes the field by reference"
+    )]
+    fn is_command(&self) -> bool {
+        *self == Self::Command
+    }
 }
 
 /// A scope notice on another issue: its comment, and every scope it and its replies told that
@@ -153,6 +178,7 @@ impl Snapshot {
         self.checkout == other.checkout
             && self.base == other.base
             && self.scopes == other.scopes
+            && self.scopes_from == other.scopes_from
             && self.paths == other.paths
             && self.paths_total == other.paths_total
             && self.handed_over == other.handed_over
@@ -218,6 +244,7 @@ mod tests {
             valid_until: at("2026-12-04T10:20:00Z"),
             base: CommitSha::from_hex(&"a".repeat(40)),
             scopes: [(Scope("api:orders".to_owned()), at("2026-12-04T09:00:00Z"))].into(),
+            scopes_from: ScopesFrom::Command,
             paths_total: paths.len(),
             paths,
             handed_over: BTreeSet::new(),
