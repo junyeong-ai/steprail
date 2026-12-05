@@ -46,7 +46,9 @@ async fn main() -> anyhow::Result<()> {
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),
         Command::Publish(args) => print!("{}", steprail_cli::publish(&args)?),
         Command::Ask(args) => print!("{}", steprail_cli::ask(&args)?),
-        Command::NewComments(args) => print!("{}", steprail_cli::new_comments(&args)?),
+        Command::NewComments(args) => {
+            steprail_cli::new_comments(&args, &mut std::io::stdout().lock())?;
+        }
     }
     Ok(())
 }

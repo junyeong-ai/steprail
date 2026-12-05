@@ -36,6 +36,7 @@ mod wrapper;
 
 use std::error::Error;
 use std::ffi::OsString;
+use std::io::Write;
 use std::process::ExitCode;
 
 use jiff::SignedDuration;
@@ -289,24 +290,26 @@ pub struct NewCommentsArgs {
 #[error(transparent)]
 pub struct NewCommentsError(Box<dyn Error + Send + Sync>);
 
-/// The new comments of the issue this checkout's branch records, or with `--all` of each issue a
-/// worktree of its clone is on, oldest first, and the replies to the questions each asked, which
-/// are then marked read for the checkout. Prints nothing when there is nothing new, so a hook can
-/// put what it prints into a session as it is.
+/// Writes to `out` the new comments of the issue this checkout's branch records, or with `--all`
+/// of each issue a worktree of its clone is on, oldest first, and the replies to the questions
+/// each asked, and once they are written marks them read for the checkout, so comments that could
+/// not be written are read again next time. Writes nothing when there is nothing new, so a hook
+/// can put what it writes into a session as it is.
 ///
 /// # Errors
 ///
-/// Returns why it could not read them, or, with `--all`, what it read and which worktrees it could
-/// not read.
-pub fn new_comments(args: &NewCommentsArgs) -> Result<String, NewCommentsError> {
+/// Returns why it could not read them or write them, or, with `--all`, which worktrees it could
+/// not read or mark read after writing what it read of the others.
+pub fn new_comments(args: &NewCommentsArgs, out: &mut dyn Write) -> Result<(), NewCommentsError> {
     let dir = std::env::current_dir().map_err(|error| NewCommentsError(error.into()))?;
     let git = Git::discover(&dir).map_err(|error| NewCommentsError(error.into()))?;
     let read = new_comments::of_worktrees(&git, &Multica::from_env(), args.all)
         .map_err(|error| NewCommentsError(error.into()))?;
-    match read.failed() {
-        0 => Ok(read.to_string()),
-        _ => Err(NewCommentsError(read.to_string().into())),
-    }
+    write!(out, "{read}")
+        .and_then(|()| out.flush())
+        .map_err(|error| NewCommentsError(error.into()))?;
+    read.mark_read()
+        .map_err(|failed| NewCommentsError(failed.into()))
 }
 
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,

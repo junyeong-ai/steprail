@@ -667,7 +667,8 @@ impl StepTools {
                         &self.multica,
                         &issue,
                         &new_comments::Activity::default(),
-                    )?,
+                    )?
+                    .mark_read()?,
                 ))
             }) {
                 Ok(text) => text,
