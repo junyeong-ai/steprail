@@ -9,7 +9,7 @@
 
 - Multica 데몬이 도는 기계. 그 기계의 `multica` CLI와, 쓸 에이전트 CLI(`claude`나 `codex`)가 로그인되어 있어야 한다. Codex는
   0.172.0부터 받는다.
-- 실제로 확인한 것은 macOS다([premises.md](../premises.md)의 5절과 7절). Linux에서의 샌드박스는 확인하지 않았다.
+- 실제로 확인한 것은 macOS다(premises.md의 [확인 환경](../premises.md#확인-환경)). Linux에서의 샌드박스는 확인하지 않았다.
 
 ## 설치
 

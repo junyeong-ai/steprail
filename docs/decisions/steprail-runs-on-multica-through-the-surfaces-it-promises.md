@@ -47,7 +47,7 @@ created: 2026-11-29
 남았다. 에이전트가 사람의 승인을
 스스로 남길 수 있는지도 확인했고, 그 결과로 승인 방식을
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md)에서
-따로 정했다. 래퍼 위의 샌드박스, 샌드박스 밖의 커밋과 push, 이슈 게시는 구현하면서 실제 Multica에서 확인했다(premises.md의 6절과 7절).
+따로 정했다. 래퍼 위의 샌드박스, 샌드박스 밖의 커밋과 push, 이슈 게시는 구현하면서 실제 Multica에서 확인했다(premises.md의 [로컬 세션](../premises.md#로컬-세션)과 [맡긴 실행](../premises.md#맡긴-실행)).
 
 처음에는 사람이 보고 움직이는 모든 것을 Multica에 두어, 일이 Multica 이슈에서 시작해 Multica 실행으로 돌았다. 같은 날 메인테이너는 사람이
 일하는 자리를 저장소의 하네스가 실리는 로컬 세션으로 정했다

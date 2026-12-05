@@ -3,7 +3,7 @@
 상태: 구현, 2026-12-04. 17번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
 [guides/local-sessions.md](../guides/local-sessions.md)와 [guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
-Multica가 도는 실행에 댓글을 넣는 방식은 [premises.md](../premises.md)의 15절에 있다.
+Multica가 도는 실행에 댓글을 넣는 방식은 premises.md의 [도는 실행의 조종](../premises.md#도는-실행의-조종)에 있다.
 
 팀은 이슈에서 일을 지켜보다가 방향을 바꾸려면 댓글을 단다. 실행에는 Multica가 그 댓글을 전한다. Multica v0.14.0은 에이전트가 도는 동안
 단 댓글을 그 턴의 다음 도구 경계에 넣고, 웹의 댓글 입력창은 그렇게 보내는 것을 기본으로 한다. 로컬 세션에는 Multica가 댓글을 전할
@@ -36,7 +36,7 @@ Multica가 도는 실행에 댓글을 넣는 방식은 [premises.md](../premises
 - **새 댓글이 바라는 대로 일을 바꿀지는 세션의 사람이 정한다.** 로컬 세션의 단계 도구는 그 사람의 이름으로 커밋하고, push하고, 이슈에 쓴다.
   이슈를 볼 수 있는 사람은 누구나 댓글을 달 수 있다. 그래서 도구의 결과는 에이전트에게 새 댓글을 사람에게 알리라고 하고, 일을 바꾸는 요청은
   사람이 정할 때까지 기다리라고 한다. 이 지시는 새 댓글이 있을 때만 필요하므로 instructions에는 더하지 않는다.
-- **실행에는 새 댓글을 붙이지 않는다.** 실행의 방향은 Multica가 바꾸고, 누가 에이전트를 부를 수 있는지도 Multica가 정한다(premises 9절). 단계
+- **실행에는 새 댓글을 붙이지 않는다.** 실행의 방향은 Multica가 바꾸고, 누가 에이전트를 부를 수 있는지도 Multica가 정한다(premises.md의 [status와 타임라인](../premises.md#status와-타임라인)). 단계
   도구가 모든 댓글을 실행에 넘기면, 에이전트를 부를 수 없는 사람의 댓글도 에이전트를 움직인다. 또 Multica가 다음 실행에 넘기는 댓글을 지금
   실행이 먼저 처리해, 같은 일을 두 번 하게 된다.
 - **래퍼는 Multica가 도는 턴에 댓글을 넣는 길을 그대로 둔다.** `steprail-claude`는 Claude Code가 되므로, 데몬의 제어 요청과 훅 응답이 그대로
@@ -67,5 +67,5 @@ Multica가 도는 실행에 댓글을 넣는 방식은 [premises.md](../premises
 ## 확인한 것
 
 dev 배포의 시험 이슈에서 Claude Code 로컬 세션이 플랜을 올린 뒤 달린 댓글을, 다음 `finish_step`이 커밋과 단계 보고 뒤에 돌려주었다.
-에이전트는 그 댓글을 사람에게 알리고 지시를 기다렸다([premises.md](../premises.md)의 14절). 댓글은 세션과 같은 member가 달았고, Codex 세션은
-보지 않았다. 래퍼 `steprail-claude`를 거쳐 도는 턴의 조종은 dev 배포의 실행으로 확인했다(17절).
+에이전트는 그 댓글을 사람에게 알리고 지시를 기다렸다(premises.md의 [로컬 세션](../premises.md#로컬-세션)). 댓글은 세션과 같은 member가 달았고, Codex 세션은
+보지 않았다. 래퍼 `steprail-claude`를 거쳐 도는 턴의 조종은 dev 배포의 실행으로 확인했다([도는 실행의 조종](../premises.md#도는-실행의-조종)).

@@ -2,7 +2,7 @@
 
 상태: 구현, 2026-12-04. 11번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)이고,
-기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
+기대는 Multica의 동작은 premises.md의 [이슈의 구조와 목록](../premises.md#이슈의-구조와-목록)에 있다.
 
 플랜 리비전은 다른 프로젝트의 이슈에도 기대거나 충돌한다고 적을 수 있고, Multica는 프로젝트를 넘는 차단 관계도 지킨다. 그런데 에이전트가
 플랜을 세울 때 받는 진행 중인 작업은 같은 프로젝트에 그친다. 그래서 다른 저장소의 일이 이 이슈를 기다리거나 이 이슈가 그 일을 기다릴 때,
@@ -60,6 +60,6 @@
 
 ## 확인한 것
 
-원본 이슈 화면이 중복 표시로 닫힌 이슈를 보이는 것은 dev 배포의 웹에서 확인했다([premises.md](../premises.md)의 13절). 다른 비공개
+원본 이슈 화면이 중복 표시로 닫힌 이슈를 보이는 것은 dev 배포의 웹에서 확인했다(premises.md의 [이슈의 구조와 목록](../premises.md#이슈의-구조와-목록)). 다른 비공개
 프로젝트의 이슈가 기다리는 이슈의 실행에서, 실행 토큰으로 읽은 이슈 상세에 그 이슈가 `blocking`으로 왔고 `list_work_in_flight`가 그 이슈를
-보였다(17절).
+보였다(같은 곳).

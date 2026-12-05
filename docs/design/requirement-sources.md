@@ -81,4 +81,4 @@
 
 ## 확인할 것
 
-- 다른 clone에서 요구사항 파일을 고쳐 기준 브랜치에 push한 뒤, 손대지 않은 checkout의 다음 `finish_step`이 그것을 보는지.
+확인하지 않은 것은 premises.md의 [로컬 세션](../premises.md#로컬-세션)에 있다.

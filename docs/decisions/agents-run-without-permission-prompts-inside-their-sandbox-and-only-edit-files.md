@@ -38,7 +38,7 @@ Code 문서대로 우회 모드에서도 저장소의 거부 규칙과 훅은 �
 
 2026-11-29의 개념 증명에서는 Claude Code로 감독 경계를 확인했다. 샌드박스 설정의 `denyWrite: ["**/.git"]`와 거부 규칙
 `Edit(**/.git/**)`가 git 디렉터리 쓰기를 막았고, `--mcp-config`로 띄운 MCP 서버는 샌드박스 밖에서 돌았다. 두 날의 실행과 그 조건은
-[premises.md](../premises.md)의 5절에 있다.
+premises.md의 [Claude Code의 샌드박스](../premises.md#claude-code의-샌드박스)에 있다.
 
 ## Decision
 

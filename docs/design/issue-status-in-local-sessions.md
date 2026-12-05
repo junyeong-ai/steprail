@@ -1,7 +1,7 @@
 # 로컬 세션의 이슈 status
 
 상태: 구현, 2026-12-05. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
-[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는 [premises.md](../premises.md)의 19절과 20절이다.
+[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는 premises.md의 [status와 타임라인](../premises.md#status와-타임라인)과 [로컬 세션](../premises.md#로컬-세션)이다.
 
 Multica 실행의 에이전트는 Multica가 주는 안내대로 이슈의 status를 옮긴다. 이슈가 요구한 일을 시작하면 `in_progress`, 그 일을 넘기고 받아들여지기를
 기다리면 `in_review`이고, `done`은 사람의 몫이다. 이 규칙은 custom status가 아니라 built-in 키를 쓴다. 로컬 세션에는 그 안내가 가지 않는다.
@@ -54,4 +54,4 @@ Multica 실행의 에이전트는 Multica가 주는 안내대로 이슈의 statu
 
 ## 확인한 것
 
-[premises.md](../premises.md)의 20절에 있다.
+premises.md의 [로컬 세션](../premises.md#로컬-세션)에 있다.

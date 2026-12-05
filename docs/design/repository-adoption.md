@@ -1,7 +1,7 @@
 # 저장소 도입
 
 상태: 구현, 2026-12-04. 14번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
-[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는 [premises.md](../premises.md)의 14절이고, 계약의 스키마를 공개하는 일은
+[guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는 premises.md의 [MCP 서버와 안내](../premises.md#mcp-서버와-안내)이고, 계약의 스키마를 공개하는 일은
 [steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md](../decisions/steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md)가
 정한다.
 
@@ -26,7 +26,7 @@ Steprail checkout의 `contracts/`에만 있다. 그리고 단계 도구와 래�
   - 스키마의 목록은 `steprail-contract`가 한곳에 두고, `cargo xtask contracts`와 단계 도구가 그 목록을 함께 읽는다. 그래서 리소스는 그
     바이너리가 읽는 형식과 같고, `contracts/`의 파일과도 같다.
   - instructions는 계약과 사진 목록의 형식이 이 서버의 리소스라고 한 문장으로 알린다. 두 에이전트 CLI 모두 모델에게 리소스를 읽는
-    도구를 준다([premises.md](../premises.md)의 14절).
+    도구를 준다(premises.md의 [MCP 서버와 안내](../premises.md#mcp-서버와-안내)).
 - **단계 도구는 커밋하거나 리뷰에 넘길 계약을 읽어 본다.** 읽히지 않으면 커밋하거나 풀 리퀘스트를 열지 않고, 파서가 낸 위치와 형식
   리소스의 주소를 돌려준다.
   - `finish_step`은 작업 트리의 `steprail.toml`을 일반 파일일 때만 읽는다. git은 심볼릭 링크를 그것이 가리키는 경로로 커밋하므로,
@@ -73,4 +73,4 @@ Steprail checkout의 `contracts/`에만 있다. 그리고 단계 도구와 래�
 ## 확인한 것
 
 두 에이전트 CLI에 한 번씩, 리소스를 말하지 않고 `steprail.toml`을 쓰게 했다. 둘 다 리소스의 스키마를 읽고 저장소 계약의 파서를 지나는
-계약을 썼다([premises.md](../premises.md)의 14절). 도입을 이슈 안의 단계로 주는 흐름 전체는 실제 Multica에서 돌리지 않았다.
+계약을 썼다(premises.md의 [MCP 서버와 안내](../premises.md#mcp-서버와-안내)). 도입을 이슈 안의 단계로 주는 흐름 전체는 실제 Multica에서 돌리지 않았다.

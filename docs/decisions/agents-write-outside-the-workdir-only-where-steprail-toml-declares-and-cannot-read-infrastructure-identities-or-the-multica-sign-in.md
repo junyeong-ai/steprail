@@ -42,7 +42,7 @@ created: 2026-11-29
 
 세션은 이어서 이 기계(macOS, Claude Code 2.1.332, Codex 0.172.0)에서 실행해 확인했다. 두 에이전트 CLI의 샌드박스 모두 홈 디렉터리
 쓰기는 막았지만 키체인 항목 읽기는 막지 않았다. macOS의 `gh`와 git의 osxkeychain 도우미는 자격을 키체인에 두므로, 자격 파일을 가려도
-push와 병합은 막히지 않는다. 두 샌드박스 모두 정한 경로의 읽기와 정한 환경 변수는 가렸다([premises.md](../premises.md)의 5절). 그래서
+push와 병합은 막히지 않는다. 두 샌드박스 모두 정한 경로의 읽기와 정한 환경 변수는 가렸다(premises.md의 [Claude Code의 샌드박스](../premises.md#claude-code의-샌드박스)와 [Codex의 샌드박스](../premises.md#codex의-샌드박스)). 그래서
 세션은 다시 물었다.
 
 4. **어느 자격을 가리는가.** 처음 고른 목록에는 gh와 git의 자격 파일도 들어 있었다. 그런데 macOS에서는 두 에이전트의 샌드박스
@@ -53,7 +53,7 @@ push와 병합은 막히지 않는다. 두 샌드박스 모두 정한 경로의 
 
 가려야 할 소유자의 로그인 기록은 데몬 소유자의 Multica 로그인이다. 2026-11-29에 개념 증명의 프로필에서 확인한
 바로는 `~/.multica/profiles/<프로필>/config.json`에 소유자의 개인 토큰(`mul_`)이 있다. Multica의 코드(`resolveActor`)를 읽어 보면
-이 토큰으로 한 쓰기는 `member`로 기록된다([premises.md](../premises.md)의 2절). 그래서 이 토큰을 읽은 에이전트는 소유자의 이름으로 이슈의 status를 바꿔 사람의 승인을
+이 토큰으로 한 쓰기는 `member`로 기록된다(premises.md의 [쓰기의 행위자](../premises.md#쓰기의-행위자)). 그래서 이 토큰을 읽은 에이전트는 소유자의 이름으로 이슈의 status를 바꿔 사람의 승인을
 흉내 낼 수 있다.
 
 ## Decision

@@ -58,4 +58,4 @@
 
 마지막 문단의 `Signed-off-by`를 요구하는 commit-msg 훅을 둔 저장소에서, 요약에 쓴 줄은 훅이 거절하고 `trailers`로 넘긴 줄은 받는 것을
 시험으로 확인했다. 모양이 틀린 키, `Steprail-`로 시작하는 키, 여러 줄이거나 빈 값은 아무것도 돌기 전에 거절된다. dev 배포의 시험
-이슈에서 Claude Code가 저장소의 규칙을 읽고 `trailers`로 넘긴 것은 한 번 보았다([premises.md](../premises.md)의 14절).
+이슈에서 Claude Code가 저장소의 규칙을 읽고 `trailers`로 넘긴 것은 한 번 보았다(premises.md의 [로컬 세션](../premises.md#로컬-세션)).

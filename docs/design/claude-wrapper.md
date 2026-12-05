@@ -64,7 +64,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 
 - **래퍼는 자기 stdout에 쓰지 않는다.** stdout은 데몬과 Claude 사이의 stream-json이다. 래퍼의 말은 stderr로 간다.
 - **에이전트는 checkout의 루트에서 시작한다.** Multica처럼 작업 폴더에서 시작하면 저장소의 스킬과 훅이 실리지 않고, 지침과 규칙은
-  저장소 파일을 연 뒤에야 붙는다([premises.md](../premises.md)의 4절). 루트에서 시작하면 상위 폴더인 작업 폴더의 Multica 브리프는 조상
+  저장소 파일을 연 뒤에야 붙는다(premises.md의 [저장소의 하네스가 실리는 범위](../premises.md#저장소의-하네스가-실리는-범위)). 루트에서 시작하면 상위 폴더인 작업 폴더의 Multica 브리프는 조상
   `CLAUDE.md`로 실린다. Multica가 작업 폴더에 둔 스킬은 `--add-dir=<작업 폴더>`로 싣는다. `--add-dir`은 여러 값을 받으므로 `=`로 붙여
   넘긴다. 작업 폴더는 원래 에이전트가 쓰는 곳이라 쓰기 범위는 넓어지지 않는다.
 - **checkout의 git 디렉터리는 실제 경로로 막는다.** `multica repo checkout`이 만드는 worktree의 `.git`은 파일이고, git 디렉터리는 작업 폴더
@@ -96,7 +96,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
   시스템에 작용하지 못하게 한다는 결정을 따른 것이다. 에이전트에게 필요한 MCP 서버는 Multica의 에이전트 MCP 설정에 둔다. 데몬의
   `--mcp-config`는 위와 같이 단계 도구와 합쳐 넘긴다.
 - **`--setting-sources project --permission-prompts none`을 붙인다.** 소유자의 사용자 설정(허용 목록, 훅)이 실행에 섞이지 않는다.
-- **샌드박스 설정**은 실행으로 확인한 키를 쓴다([premises.md](../premises.md)의 5절).
+- **샌드박스 설정**은 실행으로 확인한 키를 쓴다(premises.md의 [Claude Code의 샌드박스](../premises.md#claude-code의-샌드박스)).
   - `sandbox`: `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite`(쓰기 경로),
     `filesystem.denyWrite`(`**/.git`, 가려 둔 경로, checkout 루트의 Claude 설정 파일), `network.allowLocalBinding`,
     `enableWeakerNetworkIsolation`, `credentials.files`와 `credentials.envVars`의 거부.
@@ -113,7 +113,7 @@ Multica 저장소의 커밋 `ad746a6`에서 읽었다.
 
 ## 확인한 것
 
-실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 7절에 있다. 확인하면서 고친 것이 둘 있다. git
+실제 Multica에서 확인한 것과 확인하지 않은 것은 premises.md의 [맡긴 실행](../premises.md#맡긴-실행)에 있다. 확인하면서 고친 것이 둘 있다. git
 디렉터리를 실제 경로로 막는 것, 그리고 준비 명령의 출력을 작업 폴더의 파일에 남기는 것이다.
 
 ## 계약에서 바뀌는 것

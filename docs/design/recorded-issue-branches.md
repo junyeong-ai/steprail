@@ -2,7 +2,7 @@
 
 상태: 구현, 2026-12-04. 19번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md](../decisions/an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md)이고,
-기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
+기대는 Multica의 동작은 premises.md의 [이슈 메타데이터](../premises.md#이슈-메타데이터)와 [저장소와 풀 리퀘스트](../premises.md#저장소와-풀-리퀘스트)에 있다.
 
 지금은 브랜치 이름 `steprail/<이슈 키>`가 세션과 이슈를 잇는다. 그래서 자기 작업 브랜치의 이름을 읽는 고유 도구가 있는 저장소는, 그
 도구와 Steprail을 나란히 돌리지 못한다. 이 마일스톤으로 이슈가 자기 브랜치를 기록하고, 모든 독자가 그 기록을 읽는다.
@@ -66,4 +66,4 @@
 
 ## 확인할 것
 
-- dev 배포에서, 저장소가 정한 브랜치로 이어진 이슈를 다른 checkout의 `open_issue`가 따르고, 실행이 그 브랜치를 잇는지.
+확인하지 않은 것은 premises.md의 [로컬 세션](../premises.md#로컬-세션)에 있다.

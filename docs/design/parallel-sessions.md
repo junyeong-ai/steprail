@@ -4,7 +4,7 @@
 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
 [steprail-collects-no-usage-and-leaves-it-to-multica-and-the-agent-clis.md](../decisions/steprail-collects-no-usage-and-leaves-it-to-multica-and-the-agent-clis.md)와
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
-에이전트 CLI가 단계 도구에 주는 것은 [premises.md](../premises.md)의 16절에 있다.
+에이전트 CLI가 단계 도구에 주는 것은 premises.md의 [MCP 서버와 안내](../premises.md#mcp-서버와-안내)에 있다.
 
 한 사람이 오케스트레이터 에이전트 하나로 로드맵을 조율하며, herdr 같은 터미널 도구로 Claude Code와 Codex 작업 세션 여럿을 나란히 돌린다.
 단계 도구는 자기가 시작된 폴더의 checkout 하나만 다루므로, 작업 세션마다 checkout과 CLI 프로세스를 따로 두면 지금도 돈다. 그러나 그 운영법이
@@ -67,6 +67,6 @@
 
 dev 배포의 시험 이슈 둘에서, 한 저장소의 worktree 둘에 Claude Code와 Codex 작업 세션을 안내서의 실행 플래그로 하나씩 띄웠다. 두 세션 모두
 detached HEAD에서 이슈 브랜치로 옮겨 단계를 마쳤고, 단계 보고가 각자의 에이전트 CLI를 적었다. Claude Code 단계의 표지에는 그 세션의 id가
-붙었고, Codex 단계에는 없었다. 나중에 마친 단계는 먼저 push된 이슈와 함께 바꾼 경로를 보고했다([premises.md](../premises.md)의 14절). 세션 id가
-텔레메트리의 `session_id`와 같은 것은 이 기계의 대화형 세션으로 확인했다(16절). herdr로 띄운 창과, 서브에이전트가 부모 세션의 단계 도구를
+붙었고, Codex 단계에는 없었다. 나중에 마친 단계는 먼저 push된 이슈와 함께 바꾼 경로를 보고했다(premises.md의 [로컬 세션](../premises.md#로컬-세션)). 세션 id가
+텔레메트리의 `session_id`와 같은 것은 이 기계의 대화형 세션으로 확인했다([MCP 서버와 안내](../premises.md#mcp-서버와-안내)). herdr로 띄운 창과, 서브에이전트가 부모 세션의 단계 도구를
 함께 쓰는지는 확인하지 않았다.

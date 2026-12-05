@@ -41,7 +41,7 @@ const PROFILE: &str = "steprail";
 const ROOT_MARKER: &str = "steprail-codex-root";
 
 /// The oldest Codex whose permission profiles and MCP server environment Steprail verified
-/// (`docs/premises.md`, section 5). An older one may ignore a key it does not know and run with
+/// (the sections on Codex's sandbox and MCP servers in `docs/premises.md`). An older one may ignore a key it does not know and run with
 /// less hidden than the wrapper set.
 const OLDEST: [u64; 3] = [0, 172, 0];
 

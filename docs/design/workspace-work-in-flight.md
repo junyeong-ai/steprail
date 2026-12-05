@@ -4,7 +4,7 @@
 [guides/work-in-flight.md](../guides/work-in-flight.md)가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)와
 [steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md)이고,
-이 설계는 둘을 넓힌다. 기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
+이 설계는 둘을 넓힌다. 기대는 Multica의 동작은 premises.md의 [이슈의 구조와 목록](../premises.md#이슈의-구조와-목록)과 [문서와 웹 화면](../premises.md#문서와-웹-화면)에 있다.
 
 진행 중인 작업은 지금 이슈 하나의 프로젝트에서, 에이전트가 플랜을 세울 때 모은다. 여러 저장소의 일이 한 워크스페이스에 모이면 사람은 이슈를
 하나씩 열어서는 무엇이 멈췄고 무엇이 승인을 기다리는지 알 수 없다. 이 마일스톤으로 같은 모델을 워크스페이스의 범위로도 모은다. 에이전트는
@@ -109,4 +109,4 @@
 ## 확인한 것
 
 API로 쓰고 읽은 문서는 한 글자도 바뀌지 않았다. 웹 편집기로 고치면 표가 편집기의 형식으로 다시 쓰였지만, 셀의 글, 이슈 링크, 끝의
-표지는 그대로 남았다([premises.md](../premises.md)의 13절).
+표지는 그대로 남았다(premises.md의 [문서와 웹 화면](../premises.md#문서와-웹-화면)).

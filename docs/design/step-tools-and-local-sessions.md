@@ -82,4 +82,4 @@
 
 ## 확인한 것
 
-실제 Multica와 Claude Code에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 6절에 있다.
+실제 Multica와 Claude Code에서 확인한 것과 확인하지 않은 것은 premises.md의 [로컬 세션](../premises.md#로컬-세션)에 있다.

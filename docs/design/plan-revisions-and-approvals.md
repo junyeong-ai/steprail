@@ -5,7 +5,7 @@
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](../decisions/a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md),
 [steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md),
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)다.
-기대는 Multica의 동작은 [premises.md](../premises.md)의 9절에 있다.
+기대는 Multica의 동작은 premises.md의 [status와 타임라인](../premises.md#status와-타임라인)과 [댓글](../premises.md#댓글)에 있다.
 
 이 마일스톤으로 에이전트는 플랜을 이슈에 리비전으로 올린다. 저장소 계약이 승인을 요구하면, 다른 member가 이슈를 backlog에서 옮긴 뒤에만
 그 플랜의 단계가 커밋된다. 그 한 번의 이동이 승인이면서, 이슈를 맡은 에이전트의 다음 실행도 깨운다. 실행은 이슈의 브랜치를 이어 간다. 팀이
@@ -49,7 +49,7 @@ plan = "another_member"
   - 지금 이슈가 backlog에 있지 않아야 한다.
 
   이 조건은 Multica가 맡은 에이전트의 실행을 시작하는 조건과 같다. 그래서 승인하는 사람은 한 번 옮기면 되고, 실행으로 맡긴 일은 그 이동으로
-  이어진다. Multica v0.14.0부터는 옮긴 사람이 그 에이전트를 호출할 수 있어야 실행이 시작된다([premises.md](../premises.md)의 9절). 승인
+  이어진다. Multica v0.14.0부터는 옮긴 사람이 그 에이전트를 호출할 수 있어야 실행이 시작된다(premises.md의 [status와 타임라인](../premises.md#status와-타임라인)). 승인
   판정은 호출 권한을 보지 않는다. 승인은 플랜을 검토한 member의 결정이고, 누가 에이전트를 부를 수 있는지는 Multica가 실행을 걸 때 따로
   지킨다. 호출할 수 없는 member가 승인하면 실행은 시작되지 않고, Multica가 이슈에 남긴 안내대로 호출할 수 있는 사람이 실행을 시작한다. 어느 status 변경을 승인으로 볼지는 저장소 계약이 정하지 않고 단계 도구가 정한다. 저장소마다 다르게 둘 까닭이 없고, 다르게 두면
   승인과 실행의 시작이 어긋난다. custom status의 범주는 `multica issue-status list`로 읽는다.
@@ -69,7 +69,7 @@ plan = "another_member"
 - **플랜 리비전은 댓글 하나다.** 제목 `### 플랜 리비전 <N>` 아래에 플랜 본문을 두고, 그 바로 뒤에 `steprail` 코드 블록 하나를 표지로 둔다. 블록 안의
   한 줄은 `plan-revision version=0 number=<N> requirements=<sha256>`이다. 저장소 계약이 승인을 요구하면 `approver=<승인 규칙>`이 붙는다.
   - 표지는 보이는 코드 블록이다. 사람이 웹 편집기로 댓글을 고쳐 저장하면 Multica는 HTML 주석을 지우고 코드 블록은 남긴다
-    ([premises.md](../premises.md)의 9절). 표지가 지워지면 고친 리비전은 리비전이 아니게 되고, 앞의 리비전이 최신이 되어 고친 리비전이 받은
+    (premises.md의 [문서와 웹 화면](../premises.md#문서와-웹-화면)). 표지가 지워지면 고친 리비전은 리비전이 아니게 되고, 앞의 리비전이 최신이 되어 고친 리비전이 받은
     승인을 넘겨받는다. 표지가 남으면 고친 리비전도 리비전으로 남고, 아래의 `updated_at` 규칙에 따라 승인이 무효가 된다.
   - 제목 위에는 모든 Steprail 댓글이 따르는 첫 줄과, 승인이 필요하면 승인하는 법을 적은 인용 블록이 온다
     ([readable-issue-reports.md](readable-issue-reports.md)). 본문은 표지의 번호로 만든 제목 줄 아래부터 표지 블록 위까지다. 그 제목 줄이
@@ -92,7 +92,7 @@ plan = "another_member"
   않는 id를 쓰는 까닭은 이슈 트레일러와 같다.
 - **`open_issue`는 최신 리비전과 그 승인 상태를 함께 돌려준다.** 승인으로 깨어난 실행의 에이전트가 승인된 플랜을 읽고 일을 잇는다.
 - **실행은 이슈의 브랜치를 잇는다.** Multica는 실행마다 기본 브랜치에서 `agent/<에이전트>/<작업 키>`를 새로 만든다. 그래서 다음
-  실행은 앞 실행의 단계 커밋을 보지 못한다([premises.md](../premises.md)의 7절). 승인을 기다리느라 이슈의 일이 여러 실행에 걸치면 이것이
+  실행은 앞 실행의 단계 커밋을 보지 못한다(premises.md의 [저장소와 풀 리퀘스트](../premises.md#저장소와-풀-리퀘스트)). 승인을 기다리느라 이슈의 일이 여러 실행에 걸치면 이것이
   결함이 된다. 그래서 래퍼는 checkout 뒤에 이슈의 브랜치 `steprail/<이슈 키>`로 옮긴다. 로컬 세션의 `open_issue`와 같은 함수를 쓴다.
   - 원격에 브랜치가 있으면 그것을 잇는다. 로컬 브랜치가 뒤처졌으면 fast-forward하고, 갈라졌으면 옮기지 않고 거절한다. 뒤처진 로컬
     브랜치에서 그대로 커밋하면 다른 PC가 push한 단계와 갈라져 push가 실패하기 때문이다.
@@ -148,6 +148,6 @@ plan = "another_member"
 
 ## 확인한 것
 
-실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 9절과 12절에 있다. 확인하면서 고친 것이 셋 있다. status
+실제 Multica에서 확인한 것과 확인하지 않은 것은 premises.md의 [status와 타임라인](../premises.md#status와-타임라인), [로컬 세션](../premises.md#로컬-세션), [맡긴 실행](../premises.md#맡긴-실행)에 있다. 확인하면서 고친 것이 셋 있다. status
 카탈로그의 범주를 응답의 모양대로 읽는 것, 플랜 리비전의 표지를 웹 편집기가 지우지 않는 코드 블록으로 둔 것, 고친 리비전의 승인이 무효일 때
 다시 승인받는 길을 알리는 것이다. 팀이 운영하는 배포에서는 스모크 시험이 서버 동작을 확인한다.

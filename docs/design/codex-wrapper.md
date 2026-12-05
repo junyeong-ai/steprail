@@ -1,7 +1,7 @@
 # Codex 래퍼
 
 상태: 구현, 2026-11-29. 7번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 설치와 등록은
-[guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 기대는 Codex와 Multica의 동작은 [premises.md](../premises.md)의 5절에 있다.
+[guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 기대는 Codex와 Multica의 동작은 premises.md의 [Codex의 샌드박스](../premises.md#codex의-샌드박스)와 [데몬이 에이전트 CLI를 돌리는 방식](../premises.md#데몬이-에이전트-cli를-돌리는-방식)에 있다.
 
 이 마일스톤으로, Codex를 쓰는 Multica 에이전트에게 맡긴 이슈도 Claude 래퍼의 실행과 같은 약속으로 돈다.
 
@@ -71,4 +71,4 @@
 
 ## 확인한 것
 
-실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 5절과 12절에 있다.
+실제 Multica에서 확인한 것과 확인하지 않은 것은 premises.md의 [맡긴 실행](../premises.md#맡긴-실행)에 있다.

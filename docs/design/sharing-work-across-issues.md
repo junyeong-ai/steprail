@@ -2,7 +2,7 @@
 
 상태: 구현, 2026-12-04. 21번(게시), 22번(범위 알림), 23번(문의와 새 댓글) 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](../decisions/checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)이고,
-기대는 Multica의 동작은 [premises.md](../premises.md)의 13절과 18절에 있다.
+기대는 Multica의 동작은 premises.md의 [이슈 메타데이터](../premises.md#이슈-메타데이터)와 [댓글](../premises.md#댓글)에 있다.
 
 들이려는 다른 저장소의 관제 세션은 Steprail의 `steprail mcp`를 모델 없이 직접 구동해 시험하고, 자기 저장소의 기록과 Steprail의 코드를
 따로 조사한 뒤, 일이 이슈 사이에서 늦게 보이는 자리를 알렸다.
@@ -278,15 +278,4 @@
 
 ## 확인할 것
 
-- 두 clone이 서로 다른 기기처럼 게시할 때, 한쪽이 범위를 나누기 시작하면 상대의 다음 게시 안에 양쪽 이슈에 알림이 하나씩 달리는지. 범위를
-  거두면 철회되는지. A가 먼저 낸 범위를 B가 내면, 양쪽 알림과 진행 중인 작업이 A를 먼저로 두 때와 함께 보이는지. A가 그 범위를 뺐다가 다시
-  내면 A의 때가 새것인지.
-- 같은 저장소를 기록한 두 이슈가 프로젝트가 달라도 알림을 하나씩 받고, 프로젝트도 저장소도 다른 두 이슈는 받지 않는지.
-- 같은 내용으로 다시 게시하면 메타데이터를 쓰지 않아, 이슈의 활동 시각이 그대로인지. 그래도 비교는 돌아, 상대가 새로 나눈 범위를 상대
-  이슈에 알리는지.
-- 짝이 나누는 범위가 늘면 살아 있는 알림의 스레드에 늘어난 범위만 답글로 달리고, 그 답글이 상대 세션의 새 댓글로 오는지.
-- 작업 트리 여럿을 둔 clone에서 바뀐 것이 없는 `publish --all`과 `new-comments --all`이 부르는 Multica 명령의 수.
-- `--take-over` 뒤에 넘겨준 checkout의 주기 게시가, 넘겨받은 쪽의 스냅숏이 만료되어도 다시 가져가지 않는지.
-- 다른 checkout이 쓴 유효한 스냅숏 앞에서 게시가 거절되고, `--clear` 뒤에는 이어지는지.
-- 사람이 에이전트가 맡은 이슈에 물으면 실행이 문의의 스레드에 답하고, 그 답글이 묻은 쪽의 새 댓글로 오는지.
-- 세션을 다시 연 뒤에도, 다른 세션이 보고를 올린 뒤에도 못 본 댓글이 한 번씩만 오는지.
+확인하지 않은 것은 premises.md의 [게시, 범위 알림, 문의](../premises.md#게시-범위-알림-문의)에 있다.

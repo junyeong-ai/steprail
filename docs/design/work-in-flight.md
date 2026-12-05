@@ -2,7 +2,7 @@
 
 상태: 구현, 2026-11-29. 8번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)다.
-기대는 Multica의 동작은 [premises.md](../premises.md)의 8절과 9절에 있다.
+기대는 Multica의 동작은 premises.md의 [이슈의 구조와 목록](../premises.md#이슈의-구조와-목록)과 [status와 타임라인](../premises.md#status와-타임라인)에 있다.
 
 이 마일스톤으로, 에이전트는 플랜을 쓰기 전에 같은 프로젝트에서 진행 중인 다른 이슈의 플랜과 바뀐 경로를 읽는다. 그리고 그 이슈들과 무엇이
 충돌하거나 무엇에 기대는지를 플랜 리비전에 적는다. 단계 도구는 기대는 이슈를 Multica의 차단 관계로 걸고, 충돌하는 이슈에는 댓글을 단다. 단계
@@ -67,6 +67,6 @@
 
 ## 확인한 것
 
-실제 Multica에서 확인한 것과 확인하지 않은 것은 [premises.md](../premises.md)의 12절에 있다. 쉼표로 나눈 `--status`, 실행 토큰으로 다른
+실제 Multica에서 확인한 것과 확인하지 않은 것은 premises.md의 [로컬 세션](../premises.md#로컬-세션)과 [맡긴 실행](../premises.md#맡긴-실행)에 있다. 쉼표로 나눈 `--status`, 실행 토큰으로 다른
 이슈에 다는 댓글과 차단 관계는 스모크 시험이 확인한다([smoke-test.md](../guides/smoke-test.md)). 확인하면서 status 카탈로그의 범주를 응답의
 모양대로 읽게 고쳤다. 그 전에는 모든 status가 모르는 범주가 되어 진행 중인 작업이 늘 비어 보였다.

@@ -11,7 +11,7 @@ created: 2026-11-29
 
 메인테이너가 2026-11-29에 정했다. 구현 계획의 9번 마일스톤인 예산은 "Multica의 실행별 비용과 Claude Code의 `--max-budget-usd`로 무엇이 되는지
 확인한 뒤, 누가 예산을 정할지(저장소 계약인지 데몬 소유자인지)를 정한다"였다. 세션은 Multica 저장소의 커밋 `ad746a6`과 이 기계의 Claude
-Code, codex-cli 0.172.0에서 다음을 확인했다([premises.md](../premises.md)의 11절).
+Code, codex-cli 0.172.0에서 다음을 확인했다(premises.md의 [사용량과 한도](../premises.md#사용량과-한도)와 [예산, 훅, 텔레메트리](../premises.md#예산-훅-텔레메트리)).
 
 - Multica는 실행마다 사용량을 기록하지만 한도를 강제하지 않는다. 비용은 제공자가 직접 알려 줄 때만 남는다. Claude와 Codex 실행은 토큰
   수만 남는다.

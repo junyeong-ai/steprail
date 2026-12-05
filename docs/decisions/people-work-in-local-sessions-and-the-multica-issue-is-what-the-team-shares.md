@@ -42,7 +42,7 @@ created: 2026-11-29
 >
 > 로컬에서 다루고 그걸 멀티카 이슈로 연동하는게 더 가치있고효과적이지 않아?
 
-세션은 이 전제를 실행으로 확인했다([premises.md](../premises.md)의 4절). Multica의 `github_repo` 실행처럼 저장소의 상위 폴더에서 시작한
+세션은 이 전제를 실행으로 확인했다(premises.md의 [저장소의 하네스가 실리는 범위](../premises.md#저장소의-하네스가-실리는-범위)). Multica의 `github_repo` 실행처럼 저장소의 상위 폴더에서 시작한
 Claude Code에는 저장소의 스킬과 훅이 실리지 않았다. 지침과 규칙은 에이전트가 저장소 파일을 연 뒤에야 붙었다. 저장소 루트에서 시작하면
 모두 실렸고, `--add-dir`로 상위 폴더의 Multica 브리프와 스킬도 함께 실렸다. 세션이 물은 질문과 메인테이너가 고른 답은 다음과 같다.
 
@@ -74,7 +74,7 @@ Claude Code에는 저장소의 스킬과 훅이 실리지 않았다. 지침과 �
 - 고른 답: "고친 제안대로 14 → 15 (권장)"
 
 세션은 Codex가 루트에서 저장소의 `AGENTS.md`를 싣고, 사람이 신뢰한 저장소의 `.codex/config.toml`에 둔 단계 도구를 그 저장소에만 붙이는
-것을 실행으로 확인했다([premises.md](../premises.md)의 5절과 14절). 어떻게 들이는지는
+것을 실행으로 확인했다(premises.md의 [저장소의 하네스가 실리는 범위](../premises.md#저장소의-하네스가-실리는-범위)). 어떻게 들이는지는
 [codex-local-sessions.md](../design/codex-local-sessions.md)가 정한다.
 
 ## Decision

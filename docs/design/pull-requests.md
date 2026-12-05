@@ -4,7 +4,7 @@
 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 범위는
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md)의
 Decision 2가 정한다. 단계 도구가 저장소 계약이 선언한 명령으로 PR을 만들고, 로컬 세션과 Multica 실행에서 똑같이 쓴다. 기대는 Multica의
-동작은 [premises.md](../premises.md)의 10절에 있다.
+동작은 premises.md의 [저장소와 풀 리퀘스트](../premises.md#저장소와-풀-리퀘스트)에 있다.
 
 이 마일스톤으로, 에이전트는 이슈의 일을 리뷰에 넘길 때 `open_pull_request`를 부른다. 단계 도구는 PR 전에 돌 검사를 돌린 뒤 브랜치를
 push한다. 그리고 저장소의 명령으로 PR을 열거나 고치고, PR 주소와 검토 요약을 이슈에 남긴다. Steprail은 PR을 병합하지 않고, 이슈의 status도 옮기지
@@ -79,6 +79,6 @@ Multica 프로젝트는 저장소의 ref를 고정할 수 있다. ref는 브랜�
 
 ## 확인한 것
 
-단계 도구 쪽은 로컬 Multica에서([premises.md](../premises.md)의 12절), GitHub 저장소에서의 PR은 팀이 운영하는 Multica에서(10절)
+단계 도구 쪽은 로컬 Multica에서(premises.md의 [로컬 세션](../premises.md#로컬-세션)), GitHub 저장소에서의 PR은 팀이 운영하는 Multica에서([맡긴 실행](../premises.md#맡긴-실행))
 확인했다. 안내서의 `gh` 예시는 PR을 열고 다시 부르면 같은 PR을 고쳤고, PR은 데몬 소유자의 `gh` 로그인으로 열렸다. 그 배포에는 GitHub
 연동이 없어서 Multica가 PR을 이슈에 잇지 않았고, 이슈의 PR 댓글이 유일한 연결이었다. 연동이 있을 때 잇는 것은 코드로만 읽었다.

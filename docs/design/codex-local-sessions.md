@@ -3,7 +3,7 @@
 상태: 구현, 2026-12-04. 15번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가
 가리키는 코드가, 쓰는 법은 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
-이 설계가 그 결정의 로컬 세션을 Codex로 넓힌다. 기대는 Codex의 동작은 [premises.md](../premises.md)의 5절과 14절에 있다.
+이 설계가 그 결정의 로컬 세션을 Codex로 넓힌다. 기대는 Codex의 동작은 premises.md의 [저장소의 하네스가 실리는 범위](../premises.md#저장소의-하네스가-실리는-범위)와 [MCP 서버와 안내](../premises.md#mcp-서버와-안내)에 있다.
 
 로컬 세션은 지금 Claude Code뿐이다. Codex는 실행에서만 쓴다. 그래서 Codex를 주로 쓰는 사람은 같은 이슈를 자기 checkout에서 이어 갈 수
 없다. 실행은 이미 두 에이전트 CLI가 한 이슈 브랜치를 이어 쓴다. 이 마일스톤으로 사람도 checkout의 루트에서 연 Codex 세션을 이슈에 잇는다.
@@ -21,7 +21,7 @@
 ## 정한 것
 
 - **로컬 세션은 checkout의 루트에서 연 Claude Code나 Codex의 세션이다.** 저장소의 하네스가 실린다는 결정의 근거는 Codex에도 맞는다.
-  Codex는 루트에서 시작하면 저장소의 `AGENTS.md`를 싣는다([premises.md](../premises.md)의 5절).
+  Codex는 루트에서 시작하면 저장소의 `AGENTS.md`를 싣는다(premises.md의 [저장소의 하네스가 실리는 범위](../premises.md#저장소의-하네스가-실리는-범위)).
 - **저장소가 `.codex/config.toml`에 단계 도구를 등록한다.** `.mcp.json`과 같은 자리이고, 둘 다 커밋한다.
 
   ```toml
@@ -77,5 +77,5 @@
 
 팀이 운영하는 dev 배포의 시험 이슈에서, 신뢰한 시험 저장소의 Codex 로컬 세션이 이슈를 읽고 플랜 리비전을 올린 뒤 단계를 마쳐 커밋하고
 push하고 단계 보고를 남겼다. 이슈를 말하지 않고 시작한 세션이 파일을 고치기 전에 단계 도구를 부른 것과, `env_vars`에 그 환경에 없는
-이름이 있어도 단계 도구가 뜬 것도 한 번씩 보았다([premises.md](../premises.md)의 14절). 대화형 세션이 도구 호출의 승인을 묻는 화면은
+이름이 있어도 단계 도구가 뜬 것도 한 번씩 보았다(premises.md의 [로컬 세션](../premises.md#로컬-세션)). 대화형 세션이 도구 호출의 승인을 묻는 화면은
 사람이 Codex를 열어야 보이므로 확인하지 않았다.
