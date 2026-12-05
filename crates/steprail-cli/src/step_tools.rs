@@ -12,8 +12,8 @@ use steprail_contract::{
     PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
-    Actor, COMMENT_MAX_CHARS, Comment, CommentId, Issue, IssueKey, Multica, MulticaError,
-    NewAssignee, NewIssue, RepositoryIdentity, RunContext, RunId, RunStart, StatusKey,
+    Actor, Assignee, COMMENT_MAX_CHARS, Comment, CommentId, Issue, IssueKey, Multica, MulticaError,
+    Named, NewAssignee, NewIssue, RepositoryIdentity, RunContext, RunId, RunStart, StatusKey,
     TimelineEntry,
 };
 use tempfile::TempDir;
@@ -180,10 +180,11 @@ pub(crate) enum StepError {
         run_issue: IssueKey,
         asked: IssueKey,
     },
-    #[error("{}", BarredFrom { key, barred, in_run: *in_run })]
+    #[error("{}", BarredFrom { key, barred, named: named.as_deref(), in_run: *in_run })]
     NotWriter {
         key: IssueKey,
         barred: Barred,
+        named: Option<String>,
         in_run: bool,
     },
     #[error("the step title is blank or spans lines; it becomes the commit subject")]
@@ -1896,6 +1897,7 @@ impl StepTools {
     fn ensure_writer(&self, issue: &Issue) -> Result<(), StepError> {
         self.writing(issue)?.map_err(|barred| StepError::NotWriter {
             key: issue.key.clone(),
+            named: self.name_of(&barred),
             barred,
             in_run: self.run.is_some(),
         })
@@ -1911,6 +1913,7 @@ impl StepTools {
                 BarredFrom {
                     key: &issue.key,
                     barred: &barred,
+                    named: self.name_of(&barred).as_deref(),
                     in_run: self.run.is_some(),
                 }
             ),
@@ -1918,6 +1921,20 @@ impl StepTools {
                 "\n\nWhether this session may write {}'s branch could not be read, so the step tools will ask again before they write: {error}",
                 issue.key
             ),
+        }
+    }
+
+    /// The name Multica gives the assignee `barred` names, or `None` when it names none or the
+    /// names could not be read, in which case the assignee is told by its id.
+    fn name_of(&self, barred: &Barred) -> Option<String> {
+        let Barred::AssignedElsewhere(assignee) = barred else {
+            return None;
+        };
+        match assignee {
+            Assignee::Member(user) => named(self.multica.members(), user),
+            Assignee::Agent(agent) => named(self.multica.agents(), agent),
+            Assignee::Squad(squad) => named(self.multica.squads(), squad),
+            Assignee::Other(_) => None,
         }
     }
 
@@ -1958,6 +1975,15 @@ impl StepTools {
             reply_to: None,
         })
     }
+}
+
+/// The name `listed` gives `id`, when it could be read and names it.
+fn named<Id: PartialEq>(listed: Result<Vec<Named<Id>>, MulticaError>, id: &Id) -> Option<String> {
+    listed
+        .ok()?
+        .into_iter()
+        .find(|named| named.id == *id)
+        .map(|named| named.name)
 }
 
 /// Whether `commit` is a step commit of `issue`.
@@ -3031,7 +3057,7 @@ esac
                 "todo",
                 "member",
                 "lee",
-                "APP-12 is assigned to the member lee",
+                "APP-12 is assigned to the member LEE",
             ),
             (
                 "todo",

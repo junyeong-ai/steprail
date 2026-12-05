@@ -90,16 +90,20 @@ impl Writer {
 
 /// What a session or a run is told when it may not write `key`'s branch, and what can change that:
 /// a local session's person assigns the issue to themselves, while a run says what it found in a
-/// comment.
+/// comment. The assignee goes by `named`, its name in Multica, or by its id when that could not be
+/// read.
 pub(crate) struct BarredFrom<'a> {
     pub(crate) key: &'a IssueKey,
     pub(crate) barred: &'a Barred,
+    pub(crate) named: Option<&'a str>,
     pub(crate) in_run: bool,
 }
 
 impl fmt::Display for BarredFrom<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let key = self.key;
+        let named =
+            |id: &dyn fmt::Display| self.named.map_or_else(|| id.to_string(), str::to_owned);
         match self.barred {
             Barred::Finished(status) => {
                 return write!(
@@ -110,13 +114,13 @@ impl fmt::Display for BarredFrom<'_> {
             }
             Barred::Unassigned => write!(f, "{key} is assigned to nobody")?,
             Barred::AssignedElsewhere(Assignee::Member(user)) => {
-                write!(f, "{key} is assigned to the member {user}")?;
+                write!(f, "{key} is assigned to the member {}", named(user))?;
             }
             Barred::AssignedElsewhere(Assignee::Agent(agent)) => {
-                write!(f, "{key} is assigned to the agent {agent}")?;
+                write!(f, "{key} is assigned to the agent {}", named(agent))?;
             }
             Barred::AssignedElsewhere(Assignee::Squad(squad)) => {
-                write!(f, "{key} is assigned to the squad {squad}, which ")?;
+                write!(f, "{key} is assigned to the squad {}, which ", named(squad))?;
                 f.write_str(if self.in_run {
                     "this run's agent is not a member of"
                 } else {
