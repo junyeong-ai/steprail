@@ -1,6 +1,6 @@
 # 단계 도구와 로컬 세션
 
-상태: 구현, 2026-11-29. 3번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
+상태: 구현, 2026-11-29. 3번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md),
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md),
 [steprail-leaves-the-network-to-the-organization.md](../decisions/steprail-leaves-the-network-to-the-organization.md)다.

@@ -1,6 +1,6 @@
 # 저장소 도입
 
-상태: 구현, 2026-12-04. 14번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+상태: 구현, 2026-12-04. 14번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는 [premises.md](../premises.md)의 14절이고, 계약의 스키마를 공개하는 일은
 [steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md](../decisions/steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md)가
 정한다.

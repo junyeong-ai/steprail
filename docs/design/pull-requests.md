@@ -1,7 +1,7 @@
 # 풀 리퀘스트
 
-상태: 구현, 2026-11-29. 6번 마일스톤이다. 만든 것은
-[architecture.md](../architecture.md)가 말한다. 범위는
+상태: 구현, 2026-11-29. 6번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은
+[architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 범위는
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md)의
 Decision 2가 정한다. 단계 도구가 저장소 계약이 선언한 명령으로 PR을 만들고, 로컬 세션과 Multica 실행에서 똑같이 쓴다. 기대는 Multica의
 동작은 [premises.md](../premises.md)의 10절에 있다.

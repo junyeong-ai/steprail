@@ -1,6 +1,7 @@
 # Codex 로컬 세션
 
-상태: 구현, 2026-12-04. 15번 마일스톤이다. 쓰는 법은 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
+상태: 구현, 2026-12-04. 15번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가
+가리키는 코드가, 쓰는 법은 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
 이 설계가 그 결정의 로컬 세션을 Codex로 넓힌다. 기대는 Codex의 동작은 [premises.md](../premises.md)의 5절과 14절에 있다.
 

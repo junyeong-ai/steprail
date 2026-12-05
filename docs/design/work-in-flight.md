@@ -1,6 +1,6 @@
 # 진행 중인 작업
 
-상태: 구현, 2026-11-29. 8번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
+상태: 구현, 2026-11-29. 8번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)다.
 기대는 Multica의 동작은 [premises.md](../premises.md)의 8절과 9절에 있다.
 

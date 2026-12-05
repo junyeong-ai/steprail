@@ -1,6 +1,6 @@
 # 저장소 트레일러
 
-상태: 구현, 2026-12-04. 16번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+상태: 구현, 2026-12-04. 16번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 트레일러의 형식은 [approval-in-git.md](approval-in-git.md)가 정한다.
 
 많은 저장소가 커밋 메시지의 트레일러를 규칙으로 요구한다. DCO의 `Signed-off-by`, 에이전트나 짝의 기여를 밝히는 `Co-authored-by`, 리뷰 도구의

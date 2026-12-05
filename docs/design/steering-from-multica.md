@@ -1,6 +1,6 @@
 # Multica에서 일의 방향 바꾸기
 
-상태: 구현, 2026-12-04. 17번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+상태: 구현, 2026-12-04. 17번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
 [guides/local-sessions.md](../guides/local-sessions.md)와 [guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 근거는
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
 Multica가 도는 실행에 댓글을 넣는 방식은 [premises.md](../premises.md)의 15절에 있다.

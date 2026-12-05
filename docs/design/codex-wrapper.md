@@ -1,6 +1,6 @@
 # Codex 래퍼
 
-상태: 구현, 2026-11-29. 7번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 설치와 등록은
+상태: 구현, 2026-11-29. 7번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 설치와 등록은
 [guides/multica-runs.md](../guides/multica-runs.md)가 말한다. 기대는 Codex와 Multica의 동작은 [premises.md](../premises.md)의 5절에 있다.
 
 이 마일스톤으로, Codex를 쓰는 Multica 에이전트에게 맡긴 이슈도 Claude 래퍼의 실행과 같은 약속으로 돈다.

@@ -1,6 +1,6 @@
 # 이슈가 기록하는 브랜치
 
-상태: 구현, 2026-12-04. 19번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
+상태: 구현, 2026-12-04. 19번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md](../decisions/an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md)이고,
 기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
 

@@ -1,6 +1,6 @@
 # 사진
 
-상태: 구현, 2026-11-29. 4번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 사진 명령을 선언하는 법은
+상태: 구현, 2026-11-29. 4번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 사진 명령을 선언하는 법은
 [guides/local-sessions.md](../guides/local-sessions.md)가 말한다. 근거는
 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](../decisions/agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md)와
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](../decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md)다.

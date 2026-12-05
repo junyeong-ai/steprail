@@ -1,6 +1,6 @@
 # 워크스페이스의 진행 중인 작업
 
-상태: 구현, 2026-12-04. 9번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 쓰는 법은
+상태: 구현, 2026-12-04. 9번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 쓰는 법은
 [guides/work-in-flight.md](../guides/work-in-flight.md)가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)와
 [steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md)이고,

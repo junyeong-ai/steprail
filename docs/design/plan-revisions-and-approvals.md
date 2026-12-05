@@ -1,6 +1,6 @@
 # 플랜 리비전과 승인
 
-상태: 구현, 2026-11-29. 5번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가, 승인과 스모크 시험을 쓰는 법은
+상태: 구현, 2026-11-29. 5번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가, 승인과 스모크 시험을 쓰는 법은
 [guides/](../guides/)가 말한다. 근거는
 [a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md](../decisions/a-person-approves-by-changing-the-issue-status-which-an-agent-cannot-forge.md),
 [steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md](../decisions/steprail-shows-its-work-in-issue-comments-and-builds-no-plugin.md),

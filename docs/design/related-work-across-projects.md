@@ -1,6 +1,6 @@
 # 저장소를 넘는 관계와 중복
 
-상태: 구현, 2026-12-04. 11번 마일스톤이다. 만든 것은 [architecture.md](../architecture.md)가 말한다. 근거는
+상태: 구현, 2026-12-04. 11번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가 가리키는 코드가 말한다. 근거는
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](../decisions/multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)이고,
 기대는 Multica의 동작은 [premises.md](../premises.md)의 13절에 있다.
 
