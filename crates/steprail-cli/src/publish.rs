@@ -1345,7 +1345,7 @@ esac
         publish(&checkout, &multica, &binding, at(1)).unwrap();
         assert_eq!(
             writes(root.path()),
-            "set steprail.branch\nset steprail.repository\nset steprail.snapshot\n"
+            "set steprail.repository\nset steprail.branch\nset steprail.snapshot\n"
         );
         assert_eq!(
             published(root.path())
@@ -1412,7 +1412,7 @@ esac
         publish(&checkout, &multica, &binding, at(0)).unwrap();
         assert_eq!(
             writes(root.path()),
-            "set steprail.branch\nset steprail.repository\nset steprail.snapshot\n"
+            "set steprail.repository\nset steprail.branch\nset steprail.snapshot\n"
         );
         assert_eq!(
             fs::read_to_string(root.path().join("meta-steprail.branch")).unwrap(),

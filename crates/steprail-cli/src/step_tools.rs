@@ -504,7 +504,11 @@ impl StepTools {
             branch
         };
         let followed = issue_branch::follow(&self.git, &branch).map_err(not_made)?;
-        self.record_branch(&issue, &branch, &repository)?;
+        self.record_branch(&issue, &branch, &repository)
+            .map_err(|error| match error {
+                StepError::Branch(refused) => not_made(refused),
+                other => other,
+            })?;
         Ok(format!(
             "Created {key} ({id}), assigned it to you and linked this session to it on the branch `{branch}`, {how}, which the issue now records. \
              Uncommitted changes came along. {base} End each step with finish_step.",
@@ -516,20 +520,24 @@ impl StepTools {
     }
 
     /// Records `branch` in `repository` as `issue`'s, once the checkout is on it, as far as the
-    /// issue does not record them yet.
+    /// issue does not record them yet. An issue that claimed the branch at the same moment as
+    /// another, with a lower number, is refused it.
     fn record_branch(
         &self,
         issue: &Issue,
         branch: &str,
         repository: &RepositoryIdentity,
     ) -> Result<(), StepError> {
-        issue_branch::record(&self.multica, issue, branch, repository).map_err(|source| {
-            StepError::BranchNotRecorded {
-                key: issue.key.clone(),
-                branch: branch.to_owned(),
-                source,
-            }
-        })
+        issue_branch::record(&self.multica, issue, branch, repository).map_err(
+            |error| match error {
+                BranchError::Multica(source) => StepError::BranchNotRecorded {
+                    key: issue.key.clone(),
+                    branch: branch.to_owned(),
+                    source,
+                },
+                refused => StepError::Branch(refused),
+            },
+        )
     }
 
     /// The branch `issue` works on in `repository`: the one it records, or else `asked` or the
@@ -4733,8 +4741,8 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         assert_eq!(
             fs::read_to_string(&written).unwrap(),
             format!(
-                "issue\nmetadata\nset\nissue-13\n--key\nsteprail.branch\n--value\nworktree-reset\n--type\nstring\n--output\njson\n\
-                 issue\nmetadata\nset\nissue-13\n--key\nsteprail.repository\n--value\n{remote}\n--type\nstring\n--output\njson\n"
+                "issue\nmetadata\nset\nissue-13\n--key\nsteprail.repository\n--value\n{remote}\n--type\nstring\n--output\njson\n\
+                 issue\nmetadata\nset\nissue-13\n--key\nsteprail.branch\n--value\nworktree-reset\n--type\nstring\n--output\njson\n"
             )
         );
 

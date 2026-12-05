@@ -210,11 +210,12 @@ pub(crate) fn prepare(
         branch
     };
     let start = issue_branch::follow_in_run(&git, &branch)?;
-    issue_branch::record(multica, &issue, &branch, &identity).map_err(|source| {
-        Refusal::BranchNotRecorded {
+    issue_branch::record(multica, &issue, &branch, &identity).map_err(|error| match error {
+        BranchError::Multica(source) => Refusal::BranchNotRecorded {
             branch: branch.clone(),
             source,
-        }
+        },
+        refused => Refusal::Branch(refused),
     })?;
     eprintln!(
         "steprail: the run works on `{branch}`, {}. {}",

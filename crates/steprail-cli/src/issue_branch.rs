@@ -81,18 +81,49 @@ pub(crate) fn in_repository(
 }
 
 /// Records on `issue` what it lacks of `branch` and `repository`: both when it records no branch
-/// yet, and the repository alone when it was linked before repositories were recorded.
+/// yet, and the repository alone when it was linked before repositories were recorded. The
+/// repository goes first, so an issue seen recording a branch records its repository too.
+///
+/// A branch recorded now is read again among the unfinished issues that record it in `repository`,
+/// since two checkouts that claimed it at once both recorded it: Multica writes metadata without
+/// conditions. The issue with the lowest number holds the branch. Of two such calls, the one that
+/// reads last sees both records, so whichever it is removes the record that lost, its own or the
+/// other's, and one record remains in either order. When `issue` lost, its record is removed and it
+/// is refused as [`BranchError::Taken`]. A losing record without a repository is left, since its
+/// branch may be another repository's.
 pub(crate) fn record(
     multica: &Multica,
     issue: &Issue,
     branch: &str,
     repository: &RepositoryIdentity,
-) -> Result<(), MulticaError> {
-    if !issue.metadata.contains_key(BRANCH_KEY) {
-        multica.set_metadata(&issue.id, BRANCH_KEY, branch)?;
-    }
+) -> Result<(), BranchError> {
     if !issue.metadata.contains_key(REPOSITORY_KEY) {
         multica.set_metadata(&issue.id, REPOSITORY_KEY, repository.as_str())?;
+    }
+    if issue.metadata.contains_key(BRANCH_KEY) {
+        return Ok(());
+    }
+    multica.set_metadata(&issue.id, BRANCH_KEY, branch)?;
+    let others: Vec<Issue> = multica
+        .issues_with_metadata(BRANCH_KEY, branch, &multica.status_catalog()?.unfinished())?
+        .into_iter()
+        .filter(|other| other.id != issue.id && may_be_in(other, repository))
+        .collect();
+    if let Some(holder) = others
+        .iter()
+        .filter(|other| other.number < issue.number)
+        .min_by_key(|other| other.number)
+    {
+        multica.delete_metadata(&issue.id, BRANCH_KEY)?;
+        return Err(BranchError::Taken {
+            branch: branch.to_owned(),
+            holder: holder.key.clone(),
+        });
+    }
+    for lost in others.iter().filter(
+        |other| matches!(recorded_repository(other), Ok(Some(recorded)) if recorded == *repository),
+    ) {
+        multica.delete_metadata(&lost.id, BRANCH_KEY)?;
     }
     Ok(())
 }
@@ -435,6 +466,101 @@ mod tests {
     }
 
     const BRANCH: &str = "steprail/APP-12";
+
+    /// A `multica` that lists `listed.json` beside it as the issues recording a branch and appends
+    /// each metadata write to `writes` as its verb, issue and key.
+    const FAKE_MULTICA: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+case "$1 $2" in
+  "issue list") printf '{"issues": %s, "has_more": false}' "$(cat "$dir/listed.json")" ;;
+  "issue-status list") printf '%s' '[{"key": "todo", "category": "todo"}, {"key": "done", "category": "done"}]' ;;
+  "issue metadata") echo "$3 $4 $6" >> "$dir/writes" ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"#;
+
+    const REPOSITORY: &str = "example.com/acme/app";
+
+    /// APP-`number`, which records `metadata`, as Multica lists it.
+    fn listed(number: u32, metadata: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"id": format!("issue-{number}"), "identifier": format!("APP-{number}"),
+            "number": number, "title": "", "status": "todo", "metadata": metadata})
+    }
+
+    /// Records `steprail/shared` for APP-`number`, which records nothing yet, while `others` record
+    /// it too, and returns what that did and the metadata it wrote.
+    fn record_racing(
+        number: u32,
+        others: &[serde_json::Value],
+    ) -> (Result<(), BranchError>, String) {
+        let root = tempfile::tempdir().unwrap();
+        let multica = root.path().join("multica");
+        std::fs::write(&multica, FAKE_MULTICA).unwrap();
+        std::fs::set_permissions(
+            &multica,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let recorded = serde_json::json!({"steprail.branch": "steprail/shared", "steprail.repository": REPOSITORY});
+        let mut all = vec![listed(number, &recorded)];
+        all.extend_from_slice(others);
+        std::fs::write(
+            root.path().join("listed.json"),
+            serde_json::Value::from(all).to_string(),
+        )
+        .unwrap();
+        let issue = Multica::new(multica.clone())
+            .issues_with_metadata(BRANCH_KEY, "steprail/shared", &[StatusKey::todo()])
+            .unwrap()
+            .into_iter()
+            .map(|mut issue| {
+                issue.metadata.clear();
+                issue
+            })
+            .next()
+            .unwrap();
+        let recorded = record(
+            &Multica::new(multica),
+            &issue,
+            "steprail/shared",
+            &RepositoryIdentity::recorded(REPOSITORY),
+        );
+        let writes = std::fs::read_to_string(root.path().join("writes")).unwrap_or_default();
+        (recorded, writes)
+    }
+
+    #[test]
+    fn of_two_issues_recording_one_branch_at_once_the_lower_number_holds_it_whichever_reads_last() {
+        let here = serde_json::json!({"steprail.branch": "steprail/shared", "steprail.repository": REPOSITORY});
+        let (lost, writes) = record_racing(13, &[listed(12, &here)]);
+        let Err(BranchError::Taken { holder, .. }) = lost else {
+            panic!("the later issue kept the branch: {lost:?}");
+        };
+        assert_eq!(holder.as_ref(), "APP-12");
+        assert_eq!(
+            writes,
+            "set issue-13 steprail.repository\nset issue-13 steprail.branch\ndelete issue-13 steprail.branch\n"
+        );
+
+        let elsewhere = serde_json::json!({"steprail.branch": "steprail/shared", "steprail.repository": "example.com/acme/other"});
+        let unknown = serde_json::json!({"steprail.branch": "steprail/shared"});
+        let (held, writes) = record_racing(
+            12,
+            &[
+                listed(13, &here),
+                listed(14, &elsewhere),
+                listed(15, &unknown),
+            ],
+        );
+        held.unwrap();
+        assert_eq!(
+            writes,
+            "set issue-12 steprail.repository\nset issue-12 steprail.branch\ndelete issue-13 steprail.branch\n"
+        );
+
+        let (lost, _) = record_racing(13, &[listed(12, &unknown)]);
+        assert!(matches!(lost, Err(BranchError::Taken { .. })));
+    }
 
     fn follow(git: &Git) -> Result<Followed, BranchError> {
         super::follow(git, BRANCH)

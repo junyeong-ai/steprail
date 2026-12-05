@@ -587,8 +587,8 @@ esac
         assert_eq!(
             fs::read_to_string(root.path().join("metadata-args")).unwrap(),
             format!(
-                "issue\nmetadata\nset\nissue-9\n--key\nsteprail.branch\n--value\nsteprail/APP-12\n--type\nstring\n--output\njson\n\
-                 issue\nmetadata\nset\nissue-9\n--key\nsteprail.repository\n--value\n{}\n--type\nstring\n--output\njson\n",
+                "issue\nmetadata\nset\nissue-9\n--key\nsteprail.repository\n--value\n{}\n--type\nstring\n--output\njson\n\
+                 issue\nmetadata\nset\nissue-9\n--key\nsteprail.branch\n--value\nsteprail/APP-12\n--type\nstring\n--output\njson\n",
                 remote.display()
             )
         );
