@@ -88,8 +88,7 @@ env_vars = ["SSH_AUTH_SOCK", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_pro
 push하는 `post_plan`, `finish_step`, `open_pull_request`는 목록에 없고 이름으로 불러도 돌지 않는다. 에이전트가 처음 받는 안내도, 커밋과
 풀 리퀘스트는 저장소의 도구를 따르라고 바뀐다.
 
-이 세션에는 단계 경계가 없다. 팀원의 댓글은 `open_issue`가 최근 댓글과 함께 보이고, 문의의 답글은 `steprail new-comments`가 출력한다.
-그 명령을 에이전트 CLI의 훅에 두면 둘 다 턴마다 세션에 닿는다(§ 지켜보고 방향 바꾸기).
+이 세션에서 이슈와 보드를 어떻게 다루는지는 § 저장소의 도구가 커밋하는 흐름에 있다.
 
 ### 기준 브랜치
 
@@ -419,6 +418,36 @@ timeout = "30s"
   옮긴다.
 - 프로젝트가 자기 workflow를 두었으면 옮기지 않고 그렇다고 알린다. 그 workflow대로 사람이 옮긴다.
 - 옮겨도 실행을 시작하지 않는다. 에이전트에게 배정된 이슈를 로컬에서 이어 가도 그 에이전트가 깨지 않는다.
+
+## 저장소의 도구가 커밋하는 흐름
+
+커밋, push, 풀 리퀘스트를 자기 도구로 만드는 저장소는 단계 도구를 `--without-steps`로 등록한다(§ 커밋을 저장소의 도구가 만들 때).
+이슈와 보드는 Multica의 명령으로 다루고, push 전의 작업은 `steprail publish`로 나눈다. 그 커밋에는 Steprail의 트레일러가 없고, 이슈에는
+단계 보고와 검토 요약이 달리지 않는다.
+
+| 하려는 일 | 쓰는 것 |
+| --- | --- |
+| 이미 있는 브랜치의 일을 이슈로 올린다 | `multica issue create --title <제목> --project <프로젝트 id> --assignee <이름>`으로 이슈를 만들고, 그 브랜치의 작업 트리에서 `steprail publish --issue <키> --valid-for 20m`을 부른다. 브랜치가 그 이슈에 기록되고, checkout은 옮기지 않는다. 그 브랜치에서 연 세션은 그 이슈에 이어진 채 시작한다 |
+| 단계를 보드에 보인다 | 저장소의 도구가 `multica issue status <키> <status>`로 옮긴다. status는 `in_progress`, `in_review`, `done` 같은 키이고, 프로젝트가 자기 workflow를 두었으면 그 workflow의 것이다 |
+| 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 잇지 못하므로, 주소를 이슈 댓글로 남기고 status는 저장소의 도구가 옮긴다 |
+| 사람의 결정을 기다린다고 알린다 | 기다리는 사람에게 이슈를 배정하거나, `multica issue status <키> blocked`로 옮기고 그 사람을 멘션한 댓글을 단다. 보드에 보이고, 배정과 멘션은 그 사람의 받은편지함에 온다. 그 사람이 이 명령을 부른 사람 자신이면 오지 않는다 |
+| 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다(§ 지켜보고 방향 바꾸기) |
+| 게시의 결과를 도구가 읽는다 | `steprail publish --format json`(§ push 전의 작업 게시하기) |
+
+`steprail publish --all`은 작업 트리 수만큼 Multica를 부르지 않는다. 하지만 작업 트리마다 git으로 바뀐 경로를 읽고, 계약의 `[scopes]`
+명령을 바뀐 것이 없어도 한 번 돌린다. 범위를 비교하는 일이 게시마다 돌기 때문이다. 작업 트리는 차례로 게시하므로, 한 번의 게시에 걸리는
+시간은 작업 트리마다 경로를 읽는 시간과 범위 명령이 뜨고 도는 시간을 더한 것이다. 범위 명령은 빨리 뜨는 것으로 쓰고, 게시 주기는 그
+시간보다 길게 둔다.
+
+Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사실은 여기에 없으므로, 지워도 잃는 것은 아래의 효과뿐이다.
+
+| 무엇 | 어디 | 지우면 |
+| --- | --- | --- |
+| clone의 id | git 설정 `steprail.checkout` | 다음 게시가 새 id를 만든다. 그 clone은 다른 clone으로 다뤄지므로, 아직 유효한 자기 스냅숏이 있는 이슈는 `--take-over`로 다시 가져온다 |
+| 게시의 잠금 | 작업 트리의 git 디렉터리의 `steprail-publish.lock` | 게시가 끝나면 빈 파일로 남는다. 지워도 된다 |
+| 단계 도구의 잠금 | 작업 트리의 git 디렉터리의 `steprail.lock` | 쓰는 도구가 도는 동안만 잡는다. 지워도 된다 |
+| 읽은 자리 | git 공통 디렉터리의 `steprail/new-comments/` | 이슈마다 마지막 플랜 리비전, 단계 보고, 검토 요약 뒤부터 다시 읽는다 |
+| 기준 커밋의 사진 | git 공통 디렉터리의 `steprail/pictures` | 다음 단계 보고가 기준 커밋의 사진을 다시 찍는다 |
 
 ## 다른 이슈에 묻기
 
