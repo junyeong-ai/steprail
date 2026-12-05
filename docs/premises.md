@@ -143,10 +143,15 @@ Steprail이 기대는 Multica, 에이전트 CLI, git의 동작을 확인한 기�
 | 같은 에이전트의 실행 | 2026-12-05 소스 v0.14.1 | 코드 | 데몬은 같은 이슈와 같은 에이전트의 실행이 꺼내졌거나 돌고 있으면 그 에이전트의 다음 실행을 꺼내지 않는다. 에이전트는 자기 런타임에서만 실행되고, 런타임이 online일 때만 꺼낸다(`server/pkg/db/queries/agent.sql`의 `ClaimAgentTask`). 다른 에이전트의 실행은 같은 이슈에서 나란히 돈다 |
 | 담당을 바꾼 뒤의 실행 | 2026-12-05 소스 v0.14.1 | 코드 | 담당을 바꿔도 이전 담당의 실행은 취소되지 않고, 새 담당의 실행이 나란히 돈다(`server/internal/handler/issue.go`의 `UpdateIssue`, MUL-4113). 여러 이슈를 한 번에 고치는 `BatchUpdateIssues`도 같다. 이전 담당의 실행을 멈추는 `stop_previous_assignee_runs`는 status를 옮겨 프로젝트 workflow의 단계로 넘길 때만 쓰이고, 웹의 넘김 창에서 고른다 |
 | squad 이슈의 실행 | 2026-12-05 소스 v0.14.1 | 코드 | squad에 맡긴 이슈는 squad의 리더가 실행된다(`server/internal/service/issue_trigger.go`). 리더가 같은 이슈에서 구성원을 멘션하면 구성원도 그 이슈에서 실행된다. 리더는 `multica squad get <id>`의 `leader_id`, 구성원은 `multica squad member list <id>`가 준다 |
+| 스쿼드 리더의 역할 | 2026-12-05 소스 v0.14.1 | 코드 | 서버가 리더의 실행마다 붙이는 스쿼드 운영 프로토콜은 리더를 조정자로 둔다. 같은 이슈에 구성원을 @멘션하는 댓글 하나로 일을 넘기고, 넘긴 뒤에는 코드를 쓰지도 파일을 열지도 말라고 지시한다(`server/internal/handler/squad_briefing.go`). 데몬은 리더의 실행을 사용자의 저장소 작업 트리에 묶지 않는다(`server/internal/daemon/local_directory.go`) |
+| 스쿼드의 구성원 | 2026-12-05 소스 v0.14.1 | 코드 | `multica squad member list <스쿼드> --output json`은 구성원마다 `member_type`(`agent`, `member`), `member_id`, `role`을 준다. 리더는 `multica squad get <스쿼드>`의 `leader_id`다 |
+| 이슈를 취소했을 때 도는 실행 | 2026-12-05 소스 v0.14.1 | 코드 | status를 cancelled로 바꿔도 도는 실행과 기다리는 실행은 취소되지 않는다(MUL-4465, `UpdateIssue`와 `BatchUpdateIssues`). 이슈를 지우면 취소된다 |
+| 실패한 실행의 재시도 | 2026-12-05 소스 v0.14.1 | 코드 | 실패 사유가 재시도할 수 있는 것이면, 서버는 실패를 기록하는 트랜잭션 안에서 그 실행의 재시도를 만든다(`server/internal/service/task.go`, MUL-4351) |
 
 확인하지 않은 것:
 
 - 한 이슈에서 두 에이전트의 실행이 나란히 도는 장면. 소스로만 읽었다.
+- 실행 토큰으로 `multica squad get`과 `multica squad member list`를 읽을 수 있는지.
 
 ### 도는 실행의 조종
 
