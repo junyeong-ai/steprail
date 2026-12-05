@@ -27,7 +27,8 @@ const STEPS: &str = "\
 2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project \
 and the work a blocker ties to this issue. \
 Post the plan with post_plan before the first step, and again whenever it changes, naming the issues \
-it depends on, conflicts with or duplicates. When the work needs an answer only another issue's \
+it depends on, conflicts with or duplicates, and in scopes the scopes it will change when the \
+repository names scopes, so that other work sees them before they change. When the work needs an answer only another issue's \
 people or work can give, ask that issue with ask_issue rather than guessing. When the \
 repository requires approval of its plans, no step commits until a member approves the latest \
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
@@ -215,6 +216,11 @@ struct PostPlan {
     /// `list_work_in_flight` and your reading of their plans show them. Leave it empty when none.
     #[serde(default)]
     related: Vec<Relating>,
+    /// The scopes this work plans to change, as the repository names scopes, so that other issues
+    /// see them before they are changed. They replace those the issue declared before. Leave it
+    /// out to keep those; give none to remove them.
+    #[serde(default)]
+    scopes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -331,11 +337,17 @@ impl Server {
     /// commits nothing. The same plan posted again posts no revision: it finishes the relations
     /// and the move to backlog that posting the latest revision left, and is refused when nothing
     /// was left. In a local session, a plan that needs no approval moves the issue to
-    /// `in_progress`, as Multica tells a run's agent to when its work starts.
+    /// `in_progress`, as Multica tells a run's agent to when its work starts. `scopes` become the
+    /// issue's planned scopes, which other issues' work in flight and scope notices show apart
+    /// from the scopes work changed; they are not part of the revision or its approval, and the
+    /// same plan posted again with other scopes declares those alone. The answer names the other
+    /// unfinished issues that name the same scopes.
     #[tool]
     async fn post_plan(&self, Parameters(input): Parameters<PostPlan>) -> Result<String, String> {
-        self.call_at_step_boundary(move |tools| tools.post_plan(&input.plan, &input.related))
-            .await
+        self.call_at_step_boundary(move |tools| {
+            tools.post_plan(&input.plan, &input.related, input.scopes.as_deref())
+        })
+        .await
     }
 
     /// Ends a step. Runs the checks the repository declares in `steprail.toml` at the base commit;

@@ -274,7 +274,7 @@ pub(crate) enum Plans {
 
 /// The unfinished issues of `issue`'s project, it included, and of any project that record
 /// `repository`, each once.
-fn beside(
+pub(crate) fn beside(
     multica: &Multica,
     issue: &Issue,
     repository: &RepositoryIdentity,

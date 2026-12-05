@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -32,11 +32,14 @@ use crate::pictures::{self, PictureComparison, Side, Unpictured};
 use crate::plan_revision::{
     self, Draft, NeededApproval, PlanError, PlanRevision, Related, Relation, Requirements, Sources,
 };
+use crate::planned_scopes::{self, DeclareError};
 use crate::pull_request::{
     self, Held, PicturesAt, PlanState, PullRequestReport, Request, Reviewed, Unopened,
 };
 use crate::question::{self, AskError, Question};
 use crate::requirement_sources::{self, Asked, Drift, Unread};
+use crate::scope_notice::{self, Naming};
+use crate::snapshot::{self, Published, Scope as SnapshotScope};
 use crate::stacking::{self, Commits, Refused, Unstacked};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
@@ -302,6 +305,8 @@ pub(crate) enum StepError {
         "the plan, the issues it relates to, the description it answers and the requirement sources, if the repository declares them, are those of plan revision {number}; post a plan revision when one of them changes"
     )]
     PlanUnchanged { number: u32 },
+    #[error(transparent)]
+    PlannedScopes(#[from] DeclareError),
     #[error("{key} cannot commit a step yet: {reason}.{}", if *in_run { RUN_WAITS } else { "" })]
     NotApproved {
         key: IssueKey,
@@ -809,14 +814,30 @@ impl StepTools {
 
     /// Posts `plan` as the issue's next plan revision, with what changed from the latest one and
     /// the issues it relates to, records the relations that are new in Multica, and moves the
-    /// issue to backlog when the repository's contract wants plan revisions approved.
-    pub(crate) fn post_plan(&self, plan: &str, relating: &[Relating]) -> Result<String, StepError> {
+    /// issue to backlog when the repository's contract wants plan revisions approved. `scopes`,
+    /// when given, become the issue's planned scopes, held to the rules a printed scope is held to
+    /// before anything is written; the plan posted again with other scopes declares them alone.
+    pub(crate) fn post_plan(
+        &self,
+        plan: &str,
+        relating: &[Relating],
+        scopes: Option<&[String]>,
+    ) -> Result<String, StepError> {
         let plan = plan_revision::plan_text(plan)?;
         let _held = self.hold_checkout()?;
         let linked = self.linked()?;
         self.ensure_writer(&linked.issue)?;
         let related = self.resolve(&linked.issue, relating)?;
         let base = self.base(&linked.issue)?;
+        let planned = scopes
+            .map(|names| {
+                let command = base
+                    .contract
+                    .as_ref()
+                    .and_then(|contract| contract.scopes.as_ref());
+                planned_scopes::scopes_of(names, command)
+            })
+            .transpose()?;
         let approved_by = base
             .contract
             .as_ref()
@@ -831,7 +852,7 @@ impl StepTools {
             previous.repeated_by(&requirements, sources.as_ref(), plan, &related)
         }) {
             let before = revisions.iter().rev().nth(1);
-            return self.resume_plan(
+            let resumed = self.resume_plan(
                 &linked.issue,
                 &timeline,
                 previous,
@@ -839,6 +860,22 @@ impl StepTools {
                 &related,
                 approved_by.is_some(),
             );
+            let Some(planned) = planned else {
+                return resumed;
+            };
+            return match resumed {
+                Ok(told) => Ok(told + &self.declare_planned(&linked.issue, planned)?.1),
+                Err(StepError::PlanUnchanged { number }) => {
+                    match self.declare_planned(&linked.issue, planned)? {
+                        (true, declared) => Ok(format!(
+                            "Plan revision {number} on {} already holds this plan.{declared}",
+                            linked.issue.key
+                        )),
+                        (false, _) => Err(StepError::PlanUnchanged { number }),
+                    }
+                }
+                Err(error) => Err(error),
+            };
         }
         let number = plan_revision::next_number(&revisions);
         let approval = approved_by.map(|approver| NeededApproval {
@@ -875,7 +912,73 @@ impl StepTools {
             }
             Some(_) => told.push_str(&self.park(&linked.issue)),
         }
+        if let Some(planned) = planned {
+            told.push_str(&self.declare_planned(&linked.issue, planned)?.1);
+        }
         Ok(told)
+    }
+
+    /// Declares `scopes` as `issue`'s planned scopes: whether that changed them, and what it did
+    /// as sentences after a plan's, with the other unfinished issues that name the same scopes.
+    fn declare_planned(
+        &self,
+        issue: &Issue,
+        scopes: BTreeSet<SnapshotScope>,
+    ) -> Result<(bool, String), StepError> {
+        let now = jiff::Timestamp::now();
+        let declared = planned_scopes::declare(&self.multica, issue, scopes, now)?;
+        let mut told = match (declared.changed, declared.scopes.is_empty()) {
+            (true, false) => format!(
+                " Declared the planned scopes {}.",
+                snapshot::quoted(declared.scopes.keys().map(SnapshotScope::as_str))
+            ),
+            (true, true) => " Removed the planned scopes.".to_owned(),
+            (false, _) => " The planned scopes are unchanged.".to_owned(),
+        };
+        if declared.scopes.is_empty() {
+            return Ok((declared.changed, told));
+        }
+        let current = match Published::of(issue, now) {
+            Published::Current(snapshot) => Some(snapshot),
+            Published::None | Published::Stale(_) | Published::Unreadable(_) => None,
+        };
+        let ours = scope_notice::named(current.as_ref(), Some(&declared.scopes));
+        let sharing: Vec<String> =
+            work_in_flight::beside(&self.multica, issue, &self.git.repository()?)?
+                .iter()
+                .filter(|other| other.id != issue.id)
+                .filter_map(|other| {
+                    let theirs = match Published::of(other, now) {
+                        Published::Current(snapshot) => Some(snapshot),
+                        Published::None | Published::Stale(_) | Published::Unreadable(_) => None,
+                    };
+                    let theirs = scope_notice::named(
+                        theirs.as_ref(),
+                        planned_scopes::Planned::of(other).scopes(),
+                    );
+                    let shared = scope_notice::shared(&ours, &theirs);
+                    (!shared.is_empty()).then(|| {
+                        let scopes: Vec<String> = shared
+                            .iter()
+                            .map(|shared| match shared.there.how {
+                                Naming::Changed => format!("`{}`", shared.scope),
+                                Naming::Planned => {
+                                    format!("`{}` (planned there)", shared.scope)
+                                }
+                            })
+                            .collect();
+                        format!("{}: {}", other.key, scopes.join(", "))
+                    })
+                })
+                .collect();
+        if !sharing.is_empty() {
+            let _ = write!(
+                told,
+                " Other unfinished issues name the same scopes: {}. Read their plans with list_work_in_flight, and name a relation in the plan when the work must be ordered.",
+                sharing.join("; ")
+            );
+        }
+        Ok((declared.changed, told))
     }
 
     /// The issues `relating` names, read from Multica, refused when one is the issue itself or
@@ -2622,7 +2725,7 @@ esac
             root.path(),
             "version = 0\n[approval]\nplan = \"another_member\"\n",
         );
-        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
+        let told = tools.post_plan("1. Add the form.", &[], None).unwrap();
         assert!(
             told.starts_with("Posted plan revision 1 on APP-12. The issue is in backlog"),
             "{told}"
@@ -2651,9 +2754,97 @@ esac
         )
         .unwrap();
         assert!(matches!(
-            tools.post_plan(" 1. Add the form. \n", &[]),
+            tools.post_plan(" 1. Add the form. \n", &[], None),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
+    }
+
+    #[test]
+    fn a_plan_declares_its_planned_scopes_and_the_same_plan_with_other_scopes_declares_them_alone()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (_, tools) = checkout(
+            root.path(),
+            "version = 0\n[scopes]\nrun = \"true\"\nprefixes = [\"unit:\"]\n",
+        );
+        let planned = |scopes: &[&str]| {
+            let scopes: serde_json::Map<String, serde_json::Value> = scopes
+                .iter()
+                .map(|scope| {
+                    (
+                        (*scope).to_owned(),
+                        serde_json::json!("2026-12-05T09:00:00Z"),
+                    )
+                })
+                .collect();
+            serde_json::json!({ "scopes": scopes }).to_string()
+        };
+        fs::write(
+            root.path().join("issues.json"),
+            serde_json::json!({"issues": [{"id": "issue-20", "identifier": "APP-20", "number": 20, "title": "Refunds",
+                "status": "todo", "project_id": "project-3", "metadata": {"steprail.planned_scopes": planned(&["unit:refunds"])}}],
+                "has_more": false})
+            .to_string(),
+        )
+        .unwrap();
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let metadata = || fs::read_to_string(root.path().join("metadata-args")).unwrap_or_default();
+
+        assert!(matches!(
+            tools.post_plan("1. Add the form.", &[], Some(&names(&["api:orders"]))),
+            Err(StepError::PlannedScopes(DeclareError::Outside { .. }))
+        ));
+        assert!(!root.path().join("comment.md").exists() && metadata().is_empty());
+
+        let told = tools
+            .post_plan(
+                "1. Add the form.",
+                &[],
+                Some(&names(&["unit:refunds", "unit:ledger"])),
+            )
+            .unwrap();
+        assert!(
+            told.contains(" Declared the planned scopes `unit:ledger`, `unit:refunds`. Other unfinished issues name the same scopes: APP-20: `unit:refunds` (planned there)."),
+            "{told}"
+        );
+        assert!(metadata().contains("steprail.planned_scopes"));
+
+        let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
+        let timeline = serde_json::json!([{
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1", "author_type": "member", "author_id": "u1",
+            "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z", "content": posted,
+        }]);
+        fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
+        fs::write(
+            root.path().join("get-APP-12.json"),
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in",
+                "assignee_type": "member", "assignee_id": "kim", "status": "in_progress", "project_id": "project-3",
+                "metadata": {"steprail.branch": "steprail/APP-12", "steprail.planned_scopes": planned(&["unit:ledger", "unit:refunds"])}})
+            .to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            tools.post_plan(
+                "1. Add the form.",
+                &[],
+                Some(&names(&["unit:refunds", "unit:ledger"]))
+            ),
+            Err(StepError::PlanUnchanged { number: 1 })
+        ));
+        let narrowed = tools
+            .post_plan("1. Add the form.", &[], Some(&names(&["unit:ledger"])))
+            .unwrap();
+        assert!(
+            narrowed.starts_with(
+                "Plan revision 1 on APP-12 already holds this plan. Declared the planned scopes `unit:ledger`."
+            ),
+            "{narrowed}"
+        );
     }
 
     #[test]
@@ -2663,7 +2854,7 @@ esac
             root.path(),
             "version = 0\n[approval]\nplan = \"another_member\"\n",
         );
-        tools.post_plan("1. Add the form.", &[]).unwrap();
+        tools.post_plan("1. Add the form.", &[], None).unwrap();
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         let timeline = serde_json::json!([{
             "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1", "author_type": "member", "author_id": "u1",
@@ -2677,7 +2868,7 @@ esac
         )
         .unwrap();
 
-        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
+        let told = tools.post_plan("1. Add the form.", &[], None).unwrap();
         assert!(
             told.starts_with("Posted plan revision 2 on APP-12."),
             "{told}"
@@ -2698,7 +2889,7 @@ esac
             root.path(),
             "version = 0\n[approval]\nplan = \"another_member\"\n",
         );
-        tools.post_plan("1. Add the form.", &[]).unwrap();
+        tools.post_plan("1. Add the form.", &[], None).unwrap();
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         let entry = |kind: &str, id: &str, by: &str, minute: u32| {
             let mut entry = serde_json::json!({
@@ -3627,7 +3818,7 @@ esac
     fn a_plan_without_approval_moves_a_local_session_s_issue_to_in_progress_and_a_run_s_nowhere() {
         let root = tempfile::tempdir().unwrap();
         let (work, tools) = checkout(root.path(), "version = 0\n");
-        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
+        let told = tools.post_plan("1. Add the form.", &[], None).unwrap();
         assert!(
             told.contains("needs no approval") && told.ends_with(" Moved APP-12 to `in_progress`."),
             "{told}"
@@ -3656,7 +3847,7 @@ esac
             }),
         );
         let told = run
-            .post_plan("1. Add the form and its label.", &[])
+            .post_plan("1. Add the form and its label.", &[], None)
             .unwrap();
         assert!(!told.contains("Moved"), "{told}");
         assert!(
@@ -3685,6 +3876,7 @@ esac
                     Relation::Duplicates,
                     "Both add the sign-in form.",
                 )],
+                None,
             )
             .unwrap();
         assert!(
@@ -3723,7 +3915,7 @@ esac
                 "Both change\nthe sign-in page.",
             ),
         ];
-        let told = tools.post_plan("1. Add the form.", &related).unwrap();
+        let told = tools.post_plan("1. Add the form.", &related, None).unwrap();
         assert!(
             told.contains("Made APP-12 wait on APP-7") && told.contains("Told APP-8"),
             "{told}"
@@ -3755,12 +3947,14 @@ esac
         )
         .unwrap();
         assert!(matches!(
-            tools.post_plan("1. Add the form.", &related),
+            tools.post_plan("1. Add the form.", &related, None),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
         fs::remove_file(root.path().join("update-args")).unwrap();
         fs::remove_file(root.path().join("comment-issue-8.md")).unwrap();
-        let told = tools.post_plan("1. Add the form.", &related[1..]).unwrap();
+        let told = tools
+            .post_plan("1. Add the form.", &related[1..], None)
+            .unwrap();
         assert!(
             told.contains("no longer depends on APP-7")
                 && told.contains("`multica issue update APP-12 --remove-blocked-by APP-7`")
@@ -3791,7 +3985,7 @@ esac
             relating("APP-7", Relation::DependsOn, "Needs the form's schema."),
             relating("APP-8", Relation::ConflictsWith, "Both change the page."),
         ];
-        tools.post_plan("1. Add the form.", &related).unwrap();
+        tools.post_plan("1. Add the form.", &related, None).unwrap();
         let file = |name: &str| root.path().join(name);
         let posted = fs::read_to_string(file("comment.md")).unwrap();
         let told_other = fs::read_to_string(file("comment-issue-8.md")).unwrap();
@@ -3801,7 +3995,7 @@ esac
         }
 
         fs::write(file("timeline.json"), timeline_of(&[&posted])).unwrap();
-        let told = tools.post_plan("1. Add the form.", &related).unwrap();
+        let told = tools.post_plan("1. Add the form.", &related, None).unwrap();
         assert!(
             told.starts_with("Plan revision 1 on APP-12 already holds this plan; finished what posting it left. Made APP-12 wait on APP-7")
                 && told.contains(" Told APP-8 on its issue")
@@ -3831,7 +4025,7 @@ esac
         )
         .unwrap();
         assert!(matches!(
-            tools.post_plan("1. Add the form.", &related),
+            tools.post_plan("1. Add the form.", &related, None),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
 
@@ -3850,7 +4044,7 @@ esac
         )
         .unwrap();
         assert!(matches!(
-            tools.post_plan("1. Add the form.", &related),
+            tools.post_plan("1. Add the form.", &related, None),
             Err(StepError::PlanUnchanged { number: 1 })
         ));
         assert!(effects.iter().all(|name| !file(name).exists()));
@@ -3863,7 +4057,8 @@ esac
         assert!(matches!(
             tools.post_plan(
                 "1. Add the form.",
-                &[relating("APP-12", Relation::DependsOn, "Itself.")]
+                &[relating("APP-12", Relation::DependsOn, "Itself.")],
+                None
             ),
             Err(StepError::RelatedToItself { .. })
         ));
@@ -3873,7 +4068,8 @@ esac
                 &[
                     relating("APP-7", Relation::DependsOn, "Needs the schema."),
                     relating(" APP-7 ", Relation::ConflictsWith, "Changes the schema."),
-                ]
+                ],
+                None
             ),
             Err(StepError::RelatedTwice { .. })
         ));
@@ -3883,6 +4079,7 @@ esac
             .post_plan(
                 "1. Add the form.",
                 &[relating("APP-8", Relation::DependsOn, "Needs the page.")],
+                None,
             )
             .unwrap();
         assert!(
@@ -4160,7 +4357,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             Err(StepError::CheckoutBusy)
         ));
         assert!(matches!(
-            tools.post_plan("1. Add the form.", &[]),
+            tools.post_plan("1. Add the form.", &[], None),
             Err(StepError::CheckoutBusy)
         ));
         drop(other);
@@ -4216,7 +4413,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             root.path(),
             "version = 0\n[[checks]]\nname = \"edit\"\nrun = \"cp ../edited.json ../timeline.json\"\n",
         );
-        tools.post_plan("1. Add the form.", &[]).unwrap();
+        tools.post_plan("1. Add the form.", &[], None).unwrap();
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         let timeline = |updated_at: &str| {
             serde_json::json!([{
@@ -4408,7 +4605,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         )
         .unwrap();
         assert!(matches!(
-            tools.post_plan("1. Add the form.", &[]),
+            tools.post_plan("1. Add the form.", &[], None),
             Err(StepError::NewCommentsFirst {
                 tool: "post_plan",
                 ..
@@ -4649,7 +4846,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             root.path(),
             "version = 0\n[[checks]]\nname = \"tidy\"\nrun = \"true\"\n",
         );
-        tools.post_plan("1. Add the form.", &[]).unwrap();
+        tools.post_plan("1. Add the form.", &[], None).unwrap();
         let plan = fs::read_to_string(root.path().join("comment.md")).unwrap();
         fs::write(root.path().join("timeline.json"), timeline_of(&[&plan])).unwrap();
         fs::write(root.path().join("refuse-comments"), "").unwrap();
@@ -5024,7 +5221,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     {
         let root = tempfile::tempdir().unwrap();
         let (work, tools, change) = sourced(root.path(), "refuse");
-        tools.post_plan("1. Add the form.", &[]).unwrap();
+        tools.post_plan("1. Add the form.", &[], None).unwrap();
         let first = fs::read_to_string(root.path().join("comment.md")).unwrap();
         assert!(first.contains(" sources="), "{first}");
         fs::write(root.path().join("timeline.json"), timeline_of(&[&first])).unwrap();
@@ -5058,7 +5255,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             "1\n"
         );
 
-        let told = tools.post_plan("1. Add the form.", &[]).unwrap();
+        let told = tools.post_plan("1. Add the form.", &[], None).unwrap();
         assert!(
             told.starts_with("Posted plan revision 2 on APP-12."),
             "{told}"
@@ -5081,7 +5278,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     fn changed_requirement_sources_are_reported_on_a_step_that_goes_on() {
         let root = tempfile::tempdir().unwrap();
         let (work, tools, change) = sourced(root.path(), "report");
-        tools.post_plan("1. Add the form.", &[]).unwrap();
+        tools.post_plan("1. Add the form.", &[], None).unwrap();
         let first = fs::read_to_string(root.path().join("comment.md")).unwrap();
         fs::write(root.path().join("timeline.json"), timeline_of(&[&first])).unwrap();
         change("Sign in with Google or GitHub.\n");
