@@ -31,3 +31,5 @@ fact in its home and point to it from anywhere else.
 - A meaning in `docs/glossary.md` is a definition of at most 300 characters, and a table cell of
   `docs/architecture.md` a line of at most 300. The map names every module of `steprail-cli`.
   `cargo xtask check` refuses a longer one and an unmapped module.
+- A relative link names a file that exists and, after `#`, one of its headings, so renaming a heading
+  means updating what links to it. `cargo xtask check` refuses a broken one.
