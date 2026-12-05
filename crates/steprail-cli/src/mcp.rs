@@ -33,7 +33,10 @@ repository requires approval of its plans, no step commits until a member approv
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
 run.
 3. Work in steps. End each step with finish_step: it runs the repository's checks, and when they \
-pass it commits every change, pushes the branch and posts a step report on the issue.
+pass it commits every change, pushes the branch and posts a step report on the issue. In a local \
+session, post_plan, finish_step and open_pull_request write nothing while the issue has comments \
+this checkout has not read, and return them instead: tell the person what they change, and call \
+again once the work still stands.
 4. When the plan's last step is finished, hand the work over for review with open_pull_request.
 5. Do not commit, push or open a pull request yourself. A commit made outside finish_step carries no \
 trailers, and the next step report lists it as made outside the step tools.";

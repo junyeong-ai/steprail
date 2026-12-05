@@ -69,6 +69,18 @@ pub(crate) struct StepTools {
     asked: RefCell<Vec<Question>>,
     /// The replies to those questions the run was shown.
     heard: RefCell<HashSet<String>>,
+    /// What a step's checks passed on when new comments held the step back, for the call that
+    /// commits it next.
+    checked: RefCell<Option<CheckedFiles>>,
+}
+
+/// The files a step's checks passed on, as the tree a commit of them would record, from the base
+/// commit whose contract declared the checks, with the checks that passed.
+#[derive(Debug)]
+struct CheckedFiles {
+    tree: String,
+    base: CommitSha,
+    passed: Vec<checks::Passed>,
 }
 
 /// Why the `steprail.toml` a step would commit or hand over for review cannot be read. Once on the
@@ -208,6 +220,14 @@ pub(crate) enum StepError {
     ChangedDuringChecks { what: &'static str },
     #[error("Nothing was committed: {0}")]
     CheckFailed(Box<Failure>),
+    #[error(
+        "{key} has new comments this checkout has not read, so {tool} wrote nothing: they follow. Read them, tell the person what they change, and call {tool} again when its work still stands{}", if *checks_kept { "; while the files stay as they are, the checks that passed do not run again" } else { "" }
+    )]
+    NewCommentsFirst {
+        key: IssueKey,
+        tool: &'static str,
+        checks_kept: bool,
+    },
     #[error("Nothing was committed: {0}")]
     SourcesChanged(Drift),
     #[error("No pull request was opened or updated: {0}")]
@@ -429,6 +449,7 @@ impl StepTools {
             run,
             asked: RefCell::default(),
             heard: RefCell::default(),
+            checked: RefCell::default(),
         }
     }
 
@@ -815,6 +836,7 @@ impl StepTools {
         let previous = revisions.last();
         let requirements = Requirements::of(&linked.issue.description);
         let sources = self.sources(&base, &linked.issue)?;
+        self.ensure_comments_read(&linked.issue, "post_plan")?;
         if let Some(previous) = previous.filter(|previous| {
             previous.repeated_by(&requirements, sources.as_ref(), plan, &related)
         }) {
@@ -1257,29 +1279,26 @@ impl StepTools {
     ) -> Result<String, StepError> {
         let issue = linked.issue.id.as_ref();
         let key = &linked.issue.key;
-        let step_of = |commit: &LoggedCommit| commit.issues.iter().any(|value| value == issue);
         let mut commits = self.git.commits_since(&base.commit)?;
-        if !commits.iter().any(step_of) {
+        if !commits.iter().any(|commit| step_of(commit, issue)) {
             return Err(StepError::NothingChanged);
         }
+        let timeline = self.multica.timeline(&linked.issue.id)?;
         let unpushed = !self.git.is_pushed(branch)?;
+        if !unpushed && unreported(&commits, issue, &timeline).is_empty() {
+            return Err(StepError::NothingChanged);
+        }
+        self.ensure_comments_read(&linked.issue, "finish_step")?;
         let mut told = String::new();
         let pushed = !unpushed || self.push_lacking(&linked.issue, base, branch, &mut told)?;
         if unpushed {
             // A push that stacked on the remote's commits rewrote this checkout's.
             commits = self.git.commits_since(&base.commit)?;
         }
-        let timeline = self.multica.timeline(&linked.issue.id)?;
-        let unreported = commits
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, commit)| step_of(commit) && !step_report::reported(&timeline, &commit.sha))
+        let unreported = unreported(&commits, issue, &timeline)
+            .into_iter()
             .map(|(at, commit)| Ok((at, commit, self.git.step_message(&commit.sha)?)))
             .collect::<Result<Vec<_>, GitError>>()?;
-        if unreported.is_empty() && !unpushed {
-            return Err(StepError::NothingChanged);
-        }
 
         let mut left = !pushed;
         let in_flight = (!unreported.is_empty()).then(|| {
@@ -1464,6 +1483,7 @@ impl StepTools {
                 return Err(StepError::PullRequestCheckFailed(Box::new(failure)));
             }
         };
+        self.ensure_comments_read(&linked.issue, "open_pull_request")?;
         self.ensure_writer_still(&linked.issue)?;
         self.push_for_review(&branch)?;
         let base_branch = base.branch.name();
@@ -1768,12 +1788,19 @@ impl StepTools {
             .contract
             .as_ref()
             .map_or(&[][..], |contract| &contract.checks);
-        let checked = self.git.tree_of_changes()?;
-        let passed = match checks::run(self.git.root(), declared, CheckWhen::Step)
-            .map_err(StepError::Checks)?
-        {
-            Checked::AllPassed(passed) => passed,
-            Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
+        let tree = self.git.tree_of_changes()?;
+        let kept = self
+            .checked
+            .take()
+            .filter(|kept| kept.tree == tree && kept.base == base.commit);
+        let passed = match kept {
+            Some(kept) => kept.passed,
+            None => match checks::run(self.git.root(), declared, CheckWhen::Step)
+                .map_err(StepError::Checks)?
+            {
+                Checked::AllPassed(passed) => passed,
+                Checked::Failed(failure) => return Err(StepError::CheckFailed(Box::new(failure))),
+            },
         };
         let issue_now = self.multica.issue(issue.id.as_ref())?;
         let timeline_now = self.multica.timeline(&issue.id)?;
@@ -1788,14 +1815,57 @@ impl StepTools {
                 what: "the issue's latest plan revision or its approval",
             });
         }
+        let unread = self.has_unread_comments(issue)?;
         // Compared last, so a file changed while Multica was read is caught too, and only the
         // moment before the commit is left uncompared.
-        if self.git.tree_of_changes()? != checked {
+        if self.git.tree_of_changes()? != tree {
             return Err(StepError::ChangedDuringChecks {
                 what: "the files to commit",
             });
         }
+        if unread {
+            let checks_kept = !passed.is_empty();
+            *self.checked.borrow_mut() = Some(CheckedFiles {
+                tree,
+                base: base.commit.clone(),
+                passed,
+            });
+            return Err(StepError::NewCommentsFirst {
+                key: issue.key.clone(),
+                tool: "finish_step",
+                checks_kept,
+            });
+        }
         Ok(passed)
+    }
+
+    /// Refuses `tool` while the issue has comments the checkout has not read, as
+    /// [`Self::has_unread_comments`] tells.
+    fn ensure_comments_read(&self, issue: &Issue, tool: &'static str) -> Result<(), StepError> {
+        if self.has_unread_comments(issue)? {
+            return Err(StepError::NewCommentsFirst {
+                key: issue.key.clone(),
+                tool,
+                checks_kept: false,
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether a local session's issue has comments the checkout has not read, which hold back what
+    /// the step tools would write until the step boundary has shown them and marked them read. A
+    /// run's comments are Multica's to deliver.
+    fn has_unread_comments(&self, issue: &Issue) -> Result<bool, StepError> {
+        if self.run.is_some() {
+            return Ok(false);
+        }
+        let unread = new_comments::read_new(
+            &self.git,
+            &self.multica,
+            issue,
+            &new_comments::Activity::default(),
+        )?;
+        Ok(!unread.heard().is_empty())
     }
 
     /// Holds this checkout for one writing call, so another session's step tools in it are
@@ -1889,6 +1959,28 @@ impl StepTools {
             reply_to: None,
         })
     }
+}
+
+/// Whether `commit` is a step commit of `issue`.
+fn step_of(commit: &LoggedCommit, issue: &str) -> bool {
+    commit.issues.iter().any(|value| value == issue)
+}
+
+/// The step commits of `issue` among `commits`, oldest first, that no step report in `timeline`
+/// names, each with where it sits in `commits`.
+fn unreported<'c>(
+    commits: &'c [LoggedCommit],
+    issue: &str,
+    timeline: &[TimelineEntry],
+) -> Vec<(usize, &'c LoggedCommit)> {
+    commits
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, commit)| {
+            step_of(commit, issue) && !step_report::reported(timeline, &commit.sha)
+        })
+        .collect()
 }
 
 /// The commits of `commits`, newest first, before the first step commit of `issue` among them,
@@ -2356,7 +2448,8 @@ mod tests {
     /// one, reading `issue-9` as APP-12, else with APP-7 or APP-8 when asked for one, refuses
     /// `issue-41`, and answers anything else with APP-12, which records the branch
     /// `steprail/APP-12` and is assigned to the signed-in member, kim, or to the run's agent,
-    /// agent-1, while `assigned-to-agent` is beside it. It lists the comments since a time as `timeline.json` holds them, a
+    /// agent-1, while `assigned-to-agent` is beside it. It lists the comments since a time as `comments-since.json` holds them when there is
+    /// one, else as `timeline.json` does, which holds no activity then, a
     /// comment's thread as `thread-<comment>.json` does or else as not found, and other comment
     /// listings as `comments.json` does. A listing filtered by a repository is `same-repository.json` when there is
     /// one, else empty; one filtered by a branch is `recorded.json` when there is one, else APP-12
@@ -2392,7 +2485,7 @@ case "$1 $2" in
     [ "$5" = APP-7 ] || { echo "a blocker would make a cycle" >&2; exit 1; } ;;
   "issue comment")
     case "$3 $*" in
-      "list "*--since*) cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]'; exit 0 ;;
+      "list "*--since*) cat "$(dirname "$0")/comments-since.json" 2>/dev/null || cat "$(dirname "$0")/timeline.json" 2>/dev/null || printf '[]'; exit 0 ;;
       "list "*--thread*)
         [ -f "$(dirname "$0")/thread-$6.json" ] || { echo "thread anchor not found in this issue" >&2; exit 4; }
         cat "$(dirname "$0")/thread-$6.json"; exit 0 ;;
@@ -2513,7 +2606,7 @@ esac
         );
 
         let timeline = serde_json::json!([{
-            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1",
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1", "author_type": "member", "author_id": "u1",
             "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
             "content": posted,
         }]);
@@ -2539,7 +2632,7 @@ esac
         tools.post_plan("1. Add the form.", &[]).unwrap();
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         let timeline = serde_json::json!([{
-            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1",
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1", "author_type": "member", "author_id": "u1",
             "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
             "content": posted,
         }]);
@@ -2581,6 +2674,8 @@ esac
             if kind == "comment" {
                 entry["content"] = posted.clone().into();
                 entry["updated_at"] = entry["created_at"].clone();
+                entry["author_type"] = "member".into();
+                entry["author_id"] = by.into();
             }
             entry
         };
@@ -2591,6 +2686,15 @@ esac
             entry
         };
         let write_timeline = |entries: Vec<serde_json::Value>| {
+            let comments: Vec<&serde_json::Value> = entries
+                .iter()
+                .filter(|entry| entry["type"] == "comment")
+                .collect();
+            fs::write(
+                root.path().join("comments-since.json"),
+                serde_json::to_string(&comments).unwrap(),
+            )
+            .unwrap();
             fs::write(
                 root.path().join("timeline.json"),
                 serde_json::Value::from(entries).to_string(),
@@ -2646,7 +2750,7 @@ esac
         let comment = |id: &str, minute: u32, content: &str| {
             let at = format!("2026-12-04T10:{minute:02}:00Z");
             serde_json::json!({
-                "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee",
+                "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee", "author_type": "member", "author_id": "lee",
                 "actor_name": "LEE", "author_type": "member", "author_id": "lee",
                 "created_at": at, "updated_at": at, "content": content,
             })
@@ -2797,7 +2901,7 @@ esac
     ) -> serde_json::Value {
         let at = format!("2026-12-04T10:{minute:02}:00Z");
         serde_json::json!({
-            "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee", "actor_name": "LEE",
+            "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee", "author_type": "member", "author_id": "lee", "actor_name": "LEE",
             "author_type": "member", "author_id": "lee", "parent_id": parent,
             "created_at": at, "updated_at": at, "content": content,
         })
@@ -3699,6 +3803,7 @@ esac
 
         let mut timeline: serde_json::Value =
             serde_json::from_str(&timeline_of(&[&posted])).unwrap();
+        fs::write(file("comments-since.json"), timeline.to_string()).unwrap();
         timeline.as_array_mut().unwrap().push(serde_json::json!({
             "type": "activity", "id": "move-5", "actor_type": "member", "actor_id": "lee",
             "actor_name": "Lee", "created_at": "2026-11-29T10:05:00Z",
@@ -3793,7 +3898,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             None,
         );
         let timeline = serde_json::json!([{
-            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "kim",
+            "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "kim", "author_type": "member", "author_id": "kim",
             "created_at": "2026-11-29T10:00:00Z", "updated_at": "2026-11-29T10:00:00Z",
             "content": revision,
         }]);
@@ -4081,7 +4186,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
         let posted = fs::read_to_string(root.path().join("comment.md")).unwrap();
         let timeline = |updated_at: &str| {
             serde_json::json!([{
-                "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1",
+                "type": "comment", "id": "comment-1", "actor_type": "member", "actor_id": "u1", "author_type": "member", "author_id": "u1",
                 "created_at": "2026-11-29T10:00:00Z", "updated_at": updated_at,
                 "content": posted,
             }])
@@ -4195,6 +4300,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
                 serde_json::json!({
                     "type": "comment", "id": format!("comment-{}", at + 1),
                     "actor_type": "member", "actor_id": "u1",
+                    "author_type": "member", "author_id": "u1",
                     "created_at": format!("2026-11-29T10:0{at}:00Z"),
                     "updated_at": format!("2026-11-29T10:0{at}:00Z"),
                     "content": content,
@@ -4237,6 +4343,98 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             tools.finish_step("Add sign-in", "", &[], None),
             Err(StepError::NothingChanged)
         ));
+    }
+
+    fn comment_by_lee(id: &str, content: &str) -> String {
+        serde_json::json!([{
+            "type": "comment", "id": id, "actor_type": "member", "actor_id": "lee",
+            "author_type": "member", "author_id": "lee",
+            "created_at": "2026-12-05T10:00:00Z", "updated_at": "2026-12-05T10:00:00Z",
+            "content": content,
+        }])
+        .to_string()
+    }
+
+    #[test]
+    fn a_local_session_writes_only_once_it_was_shown_the_comments_that_came_in_and_a_run_regardless()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(
+            root.path(),
+            "version = 0\n[[checks]]\nname = \"counted\"\nrun = \"echo run >> ../checks-run; cp ../during.json ../comments-since.json 2>/dev/null; true\"\n",
+        );
+        fs::write(
+            root.path().join("during.json"),
+            comment_by_lee("comment-7", "Hold the push: the endpoint is changing."),
+        )
+        .unwrap();
+        fs::copy(
+            root.path().join("during.json"),
+            root.path().join("comments-since.json"),
+        )
+        .unwrap();
+        assert!(matches!(
+            tools.post_plan("1. Add the form.", &[]),
+            Err(StepError::NewCommentsFirst {
+                tool: "post_plan",
+                ..
+            })
+        ));
+        assert!(!root.path().join("comment.md").exists());
+        fs::write(work.join("form.txt"), "form").unwrap();
+        let refused = tools
+            .at_step_boundary(|tools| tools.finish_step("Add the form", "", &[], None))
+            .unwrap_err();
+        assert!(
+            refused.contains(
+                "APP-12 has new comments this checkout has not read, so finish_step wrote nothing"
+            ) && refused.contains("the checks that passed do not run again")
+                && refused.contains("Hold the push: the endpoint is changing."),
+            "{refused}"
+        );
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n"
+        );
+
+        tools
+            .at_step_boundary(|tools| tools.finish_step("Add the form", "", &[], None))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join("checks-run")).unwrap(),
+            "run\n"
+        );
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "1\n"
+        );
+
+        fs::remove_file(root.path().join("during.json")).unwrap();
+        fs::write(
+            root.path().join("comments-since.json"),
+            comment_by_lee("comment-8", "Keep the label too."),
+        )
+        .unwrap();
+        fs::write(root.path().join("assigned-to-agent"), "").unwrap();
+        fs::write(
+            root.path().join("tasks.json"),
+            r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
+        )
+        .unwrap();
+        let run = StepTools::new(
+            Git::discover(&work).unwrap(),
+            Multica::new(root.path().join("multica")),
+            Some(RunContext {
+                run: RunId::from("run-1"),
+                agent: steprail_multica::AgentId::from("agent-1"),
+            }),
+        );
+        fs::write(work.join("label.txt"), "label").unwrap();
+        run.finish_step("Add the label", "", &[], None).unwrap();
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "2\n"
+        );
     }
 
     /// A second clone of the remote `checkout` made, as another writer's, on the issue branch
