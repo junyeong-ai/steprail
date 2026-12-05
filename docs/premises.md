@@ -386,10 +386,46 @@ Claude Code 문서(`code.claude.com/docs/en/`의 `permission-modes`, `permission
 | 셸의 환경 변수 | 2026-11-29 Codex 0.172.0 | 실행 | `-c shell_environment_policy.exclude=["AWS_ACCESS_KEY_ID"]`에서 그 변수는 명령 안에서 비었다 |
 | 데몬의 설정보다 앞서는 것 | 2026-11-29 Codex 0.172.0 | 실행 | 위의 `-c`를 모두 준 `exec`는 데몬 모양의 `config.toml` 위에서도 `danger-full-access`가 아니라 그 프로필로 돌았다 |
 | 인증서와 임시 폴더 | 2026-12-03 Codex 0.173.0 | 실행 | `codex sandbox`에서 래퍼와 같은 권한 프로필(네트워크 켬)로 `multica` CLI v0.14.0을 돌렸다. CLI는 HTTPS Multica 서버의 인증서를 검증하고 이슈를 읽었다. Claude Code의 샌드박스와 달리 인증서 신뢰 서비스를 따로 열 필요가 없었다. 같은 프로필에서 경로를 주지 않은 `mktemp -d`도 됐지만, 이때 `TMPDIR`은 사용자 임시 폴더 자체였다 |
+| 래퍼의 git 보호 | 2026-12-05 Codex 0.174.0 | 실행 | `codex sandbox`에서 래퍼와 같은 `filesystem`(작업 폴더는 write, checkout의 gitfile, 두 git 디렉터리, 에이전트 CLI 설정은 read)으로 돌렸다. 비공개 git 디렉터리와 공통 git 디렉터리에 쓰기, gitfile 덮어쓰기, checkout의 이름 바꾸기, `.claude/settings.json` 쓰기가 거부됐다. checkout 안에 `.git` 디렉터리를 새로 만드는 것은 됐다. Codex의 `filesystem`은 glob을 `deny`로만 받으므로, Claude 래퍼의 `**/.git`처럼 읽기는 두고 쓰기만 막는 규칙을 둘 수 없다 |
 
 확인하지 않은 것:
 
 - Codex 실행에서 경로 없는 `mktemp`가 되는지. 데몬은 실행마다 사용자 임시 폴더 아래에 따로 만든 폴더를 `TMPDIR`로 준다.
+
+### 샌드박스 안의 브라우저, 중첩 에이전트 CLI, 텔레메트리 쓰기
+
+2026-12-05, 래퍼가 맡긴 실행에 주는 샌드박스를 두 에이전트 CLI로 재현해 같은 스크립트를 돌렸다. Claude Code 2.1.337은 래퍼의 플래그와
+래퍼가 만드는 설정 그대로 checkout의 루트에서 `-p --permission-mode bypassPermissions --model claude-haiku-5-5`로 띄웠다. 에이전트에게 Bash
+도구로 스크립트를 한 번 돌리게 했고, 판정은 모델의 답이 아니라 도구 결과의 원문으로 했다. Codex 0.174.0은 래퍼의 `-c`와 같은 권한
+프로필로 `codex sandbox`에서 돌렸다. 두 쪽 모두 작업 폴더 밖의 폴더 하나를 계약의 쓰기 경로로 두었다. 항목마다 한 번이다. 브라우저는
+Playwright가 내려받은 `chrome-headless-shell`이다.
+
+| 명령 | Claude Code 2.1.337 | Codex 0.174.0 |
+| --- | --- | --- |
+| 헤드리스 Chrome(`--dump-dom`, 프로필은 `TMPDIR`) | 죽었다 | 죽었다 |
+| 같은 Chrome에 `--no-sandbox` | 죽었다 | 죽었다 |
+| 같은 Chrome에 `--single-process` | DOM을 냈다 | DOM을 냈다 |
+| 중첩 `codex exec` | 시작하지 못했다 | 시작하지 못했다 |
+| 중첩 `claude -p` | 답했다 | 답했다 |
+| sqlite, 홈(쓰기 경로 밖) | 열지 못했다 | 열지 못했다 |
+| sqlite, `TMPDIR` | 됐다 | 됐다 |
+| sqlite, 계약의 쓰기 경로 | 됐다 | 됐다 |
+
+- Chrome은 `bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.<pid>: Permission denied (1100)`에서 FATAL로 끝났다.
+  자식 프로세스에 넘길 mach 서비스를 등록하지 못한 것이고, 파일 경로의 문제가 아니므로 쓰기 경로로는 열리지 않는다. 자식 프로세스를
+  띄우지 않는 `--single-process`로는 떴다.
+- 중첩 `codex exec`는 `failed to initialize in-process app-server client: Operation not permitted`로 끝났다. Codex 샌드박스에서 `~/.codex`를
+  쓸 수 있게 열자 시작은 했고, 가려 둔 `~/.codex/auth.json` 때문에 401로 끝났다. 이 기계의 Codex는 로그인을 그 파일에 둔다.
+- 중첩 `claude -p`는 로그인 파일 `~/.claude/.credentials.json`과 Claude Code의 키 변수가 가려진 채 답했다. 이 기계의 키체인에는 Claude
+  Code의 로그인 항목이 있고, 두 샌드박스 모두 키체인을 가리지 않는다(위의 두 절). 그래서 키체인의 로그인을 쓴 것으로 보인다.
+- 홈의 sqlite 파일은 만들어지지 않았고, 쓰기 경로의 파일은 만들어졌다.
+
+확인하지 않은 것:
+
+- Linux. mach 서비스는 macOS의 것이므로 Chrome의 결과는 다를 수 있다. Linux의 Claude Code가 로그인을 어디에 두는지, 그래서 중첩
+  `claude -p`가 답하는지도 확인하지 않았다.
+- 브라우저 시험 도구가 띄우는 Chrome. 이 측정은 Chrome을 직접 띄웠다.
+- Multica의 맡긴 실행에서 같은 명령. 이 측정은 래퍼의 설정을 재현했다.
 
 ### MCP 서버와 안내
 
