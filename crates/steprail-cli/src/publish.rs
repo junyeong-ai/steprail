@@ -937,7 +937,7 @@ meta() {
   printf '}'
 }
 issue() {
-  printf '{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "%s", "project_id": null, "metadata": %s}' "$(cat "$dir/status" 2>/dev/null || echo todo)" "$(meta)"
+  printf '{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "description": null, "status": "%s", "project_id": null, "metadata": %s}' "$(cat "$dir/status" 2>/dev/null || echo todo)" "$(meta)"
 }
 case "$1 $2" in
   "issue list")
@@ -1599,7 +1599,7 @@ esac
                     serde_json::json!({"steprail.snapshot": snapshot.to_string()})
                 },
             );
-            let issue = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "title": "Orders",
+            let issue = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "number": 20, "title": "Orders",
                 "description": null, "status": "todo", "project_id": null, "metadata": metadata});
             fs::write(root.path().join("others"), format!(", {issue}")).unwrap();
         };

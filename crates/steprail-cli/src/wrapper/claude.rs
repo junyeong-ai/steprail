@@ -541,7 +541,7 @@ mod tests {
         let script = format!(
             r#"#!/bin/sh
 case "$1 $2" in
-  "issue get") cat "$(dirname "$0")/issue.json" 2>/dev/null || printf '%s' '{{"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3"}}' ;;
+  "issue get") cat "$(dirname "$0")/issue.json" 2>/dev/null || printf '%s' '{{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "t", "description": null, "status": "todo", "project_id": "project-3"}}' ;;
   "issue-status list") printf '%s' '[{{"key": "todo", "category": "todo"}}]' ;;
   "issue list") printf '%s' '{{"issues": [], "has_more": false}}' ;;
   "issue metadata") printf '%s\n' "$@" >> "$(dirname "$0")/metadata-args" ;;
@@ -667,7 +667,7 @@ esac
             if let Some(repository) = repository {
                 metadata["steprail.repository"] = json!(repository);
             }
-            let issue = json!({"id": "issue-9", "identifier": "APP-12", "title": "t", "description": null, "status": "todo", "project_id": "project-3", "metadata": metadata});
+            let issue = json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "t", "description": null, "status": "todo", "project_id": "project-3", "metadata": metadata});
             fs::write(root.path().join("issue.json"), issue.to_string()).unwrap();
         };
         recording(None);

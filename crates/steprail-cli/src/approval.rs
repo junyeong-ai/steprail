@@ -302,6 +302,7 @@ mod tests {
         Issue {
             id: IssueId::from("issue-9"),
             key: IssueKey::from("APP-12"),
+            number: steprail_multica::IssueNumber::from(12),
             title: "Sign-in".to_owned(),
             description: description.to_owned(),
             status: StatusKey::from(status),

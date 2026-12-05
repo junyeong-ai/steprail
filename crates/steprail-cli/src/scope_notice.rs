@@ -637,6 +637,7 @@ esac
         Issue {
             id: IssueId::from(format!("issue-{number}").as_str()),
             key: IssueKey::from(format!("APP-{number}").as_str()),
+            number: steprail_multica::IssueNumber::from(number),
             title: String::new(),
             description: String::new(),
             status: StatusKey::from("todo"),

@@ -207,6 +207,9 @@ mod tests {
         Issue {
             id: IssueId::from(id),
             key: IssueKey::from(key),
+            number: steprail_multica::IssueNumber::from(
+                key.rsplit_once('-').unwrap().1.parse::<u32>().unwrap(),
+            ),
             title: String::new(),
             description: String::new(),
             status: StatusKey::todo(),

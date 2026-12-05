@@ -703,7 +703,7 @@ esac
     /// issues recording the repository.
     fn list_recording(root: &Path, first: &str, second: &str) {
         let issue = |number: u32, active: &str| {
-            serde_json::json!({"id": format!("issue-{number}"), "identifier": format!("APP-{number}"), "title": "", "description": null,
+            serde_json::json!({"id": format!("issue-{number}"), "identifier": format!("APP-{number}"), "number": number, "title": "", "description": null,
                 "status": "todo", "project_id": null, "last_activity_at": active,
                 "metadata": {"steprail.branch": format!("steprail/APP-{number}")}})
         };
@@ -800,6 +800,7 @@ esac
         Issue {
             id: IssueId::from("issue-1"),
             key: IssueKey::from("APP-1"),
+            number: steprail_multica::IssueNumber::from(1),
             title: String::new(),
             description: String::new(),
             status: steprail_multica::StatusKey::todo(),

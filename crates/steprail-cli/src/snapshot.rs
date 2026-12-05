@@ -317,6 +317,7 @@ mod tests {
         let issue = |value: Option<MetadataValue>| Issue {
             id: IssueId::from("issue-9"),
             key: IssueKey::from("APP-12"),
+            number: steprail_multica::IssueNumber::from(12),
             title: "Sign-in".to_owned(),
             description: String::new(),
             status: StatusKey::from("todo"),

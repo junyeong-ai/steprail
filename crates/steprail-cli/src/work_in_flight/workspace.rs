@@ -728,7 +728,7 @@ esac
         minute: u32,
     ) -> Value {
         json!({
-            "id": format!("issue-{number}"), "identifier": format!("APP-{number}"),
+            "id": format!("issue-{number}"), "identifier": format!("APP-{number}"), "number": number,
             "title": format!("Work {number}"), "description": null, "status": status,
             "project_id": project, "last_activity_at": format!("2026-12-03T10:{minute:02}:00Z"),
         })

@@ -2465,6 +2465,11 @@ mod tests {
     use super::*;
     use crate::marker;
 
+    /// The number the issue key `key`, such as `APP-12`, ends with.
+    fn number_of(key: &str) -> u32 {
+        key.rsplit_once('-').unwrap().1.parse().unwrap()
+    }
+
     /// A `multica` that answers `issue get` with `get-<reference>.json` beside it when there is
     /// one, reading `issue-9` as APP-12, else with APP-7 or APP-8 when asked for one, refuses
     /// `issue-41`, and answers anything else with APP-12, which records the branch
@@ -2485,20 +2490,20 @@ mod tests {
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 ASSIGNEE='"assignee_type": "member", "assignee_id": "kim"'
 [ -f "$(dirname "$0")/assigned-to-agent" ] && ASSIGNEE='"assignee_type": "agent", "assignee_id": "agent-1"'
-APP_12='{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", '"$ASSIGNEE"', "metadata": {"steprail.branch": "steprail/APP-12"}}'
+APP_12='{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "description": null, "status": "todo", "project_id": "project-3", '"$ASSIGNEE"', "metadata": {"steprail.branch": "steprail/APP-12"}}'
 case "$1 $2" in
   "issue get")
     ref="$3"; [ "$ref" = issue-9 ] && ref=APP-12
     [ -f "$(dirname "$0")/get-$ref.json" ] && { cat "$(dirname "$0")/get-$ref.json"; exit 0; }
     case "$ref" in
       issue-41) echo "issue not found" >&2; exit 1 ;;
-      APP-7|APP-8) printf '{"id": "issue-%s", "identifier": "%s", "title": "Form", "description": null, "status": "todo", "project_id": "project-3"}' "${ref#APP-}" "$ref" ;;
+      APP-7|APP-8) printf '{"id": "issue-%s", "identifier": "%s", "number": %s, "title": "Form", "description": null, "status": "todo", "project_id": "project-3"}' "${ref#APP-}" "$ref" "${ref#APP-}" ;;
       *) printf '%s' "$APP_12" ;;
     esac ;;
   "issue create")
     printf '%s\n' "$@" > "$(dirname "$0")/create-args"
     cat > "$(dirname "$0")/created"
-    printf '%s' '{"id": "issue-13", "identifier": "APP-13", "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}' ;;
+    printf '%s' '{"id": "issue-13", "identifier": "APP-13", "number": 13, "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}' ;;
   "issue metadata") printf '%s\n' "$@" >> "$(dirname "$0")/metadata-args" ;;
   "project list") printf '%s' '[{"id": "project-3", "title": "App", "visibility": "workspace"}]' ;;
   "issue update")
@@ -2634,7 +2639,7 @@ esac
         fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
         fs::write(
             root.path().join("get-APP-12.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "backlog", "project_id": "project-3"}"#,
+            r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "backlog", "project_id": "project-3"}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -2660,7 +2665,7 @@ esac
         fs::write(root.path().join("timeline.json"), timeline.to_string()).unwrap();
         fs::write(
             root.path().join("get-APP-12.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": "Show why the sign-in failed.", "status": "todo", "project_id": "project-3"}"#,
+            r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": "Show why the sign-in failed.", "status": "todo", "project_id": "project-3"}"#,
         )
         .unwrap();
 
@@ -3027,7 +3032,7 @@ esac
             ),
         );
         let issue = |status: &str, kind: &str, id: &str| {
-            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null,
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "description": null,
                 "status": status, "project_id": "project-3", "assignee_type": kind, "assignee_id": id,
                 "metadata": {"steprail.branch": "steprail/APP-12"}})
             .to_string()
@@ -3197,7 +3202,7 @@ esac
             &["push", "--quiet", "origin", "worktree-form:steprail/APP-9"],
         );
         let issue = |id: &str, key: &str, status: &str, priority: &str, branch: Option<&str>| {
-            let mut issue = serde_json::json!({"id": id, "identifier": key, "title": key, "status": status, "priority": priority, "project_id": "project-3"});
+            let mut issue = serde_json::json!({"id": id, "identifier": key, "number": number_of(key), "title": key, "status": status, "priority": priority, "project_id": "project-3"});
             if let Some(branch) = branch {
                 issue["metadata"] = serde_json::json!({"steprail.branch": branch});
             }
@@ -3208,7 +3213,7 @@ esac
             issue("issue-9", "APP-12", "in_progress", "none", Some("steprail/APP-12")),
             issue("issue-7", "APP-7", "in_progress", "low", Some("worktree-form")),
             issue("issue-10", "APP-10", "todo", "none", Some("steprail/APP-10")),
-            serde_json::json!({"id": "issue-11", "identifier": "APP-11", "title": "APP-11", "status": "todo", "priority": "none", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-form", "steprail.repository": "example.com/acme/other",
+            serde_json::json!({"id": "issue-11", "identifier": "APP-11", "number": 11, "title": "APP-11", "status": "todo", "priority": "none", "project_id": "project-3", "metadata": {"steprail.branch": "worktree-form", "steprail.repository": "example.com/acme/other",
                 "steprail.snapshot": serde_json::json!({"checkout": "c1", "published_at": "2026-12-04T10:00:00Z", "valid_until": "2999-01-01T00:00:00Z",
                     "base": "a".repeat(40), "scopes": {}, "paths": ["form.txt"], "paths_total": 1}).to_string()}}),
         ], "has_more": false});
@@ -3300,9 +3305,9 @@ esac
         git(&theirs, &["push", "--quiet", "origin", "--all"]);
         let mut listed: Vec<serde_json::Value> = keys
             .iter()
-            .map(|key| serde_json::json!({"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": format!("steprail/{key}")}}))
+            .map(|key| serde_json::json!({"id": format!("id-{key}"), "identifier": key, "number": number_of(key), "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": format!("steprail/{key}")}}))
             .collect();
-        listed.push(serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "in_progress", "project_id": "project-3"}));
+        listed.push(serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "in_progress", "project_id": "project-3"}));
         fs::write(
             root.path().join("issues.json"),
             serde_json::json!({"issues": listed, "has_more": false}).to_string(),
@@ -3348,29 +3353,29 @@ esac
             fs::write(root.path().join(name), value.to_string()).unwrap();
         };
         let tie = |id: &str, key: &str, title: &str, closed: bool| serde_json::json!({"id": id, "identifier": key, "title": title, "status": "todo", "via": "manual", "closed": closed});
-        let listed = |id: &str, key: &str| serde_json::json!({"id": id, "identifier": key, "title": key, "status": "todo", "project_id": "project-3"});
+        let listed = |id: &str, key: &str| serde_json::json!({"id": id, "identifier": key, "number": number_of(key), "title": key, "status": "todo", "project_id": "project-3"});
         write(
             "issues.json",
             &serde_json::json!({"issues": [listed("issue-7", "APP-7"), listed("issue-9", "APP-12")], "has_more": false}),
         );
         write(
             "get-APP-12.json",
-            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": "project-3",
+            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": "project-3",
                 "blocked_by": [tie("issue-7", "APP-7", "Form", false), tie("issue-30", "API-2", "Accounts API", false), tie("issue-31", "API-1", "Old API", true), tie("issue-50", "APP-30", "Moved in", false)],
                 "blocking": [tie("issue-40", "WEB-3", "Login page", false), tie("issue-41", "WEB-9", "Gone", false), tie("issue-42", "WEB-1", "Old page", true)]}),
         );
         write(
             "get-issue-30.json",
-            &serde_json::json!({"id": "issue-30", "identifier": "API-2", "title": "Accounts API", "status": "in_progress", "priority": "high",
+            &serde_json::json!({"id": "issue-30", "identifier": "API-2", "number": 2, "title": "Accounts API", "status": "in_progress", "priority": "high",
                 "assignee_type": "agent", "assignee_id": "agent-1", "project_id": "project-5"}),
         );
         write(
             "get-issue-50.json",
-            &serde_json::json!({"id": "issue-50", "identifier": "APP-30", "title": "Moved in", "status": "todo", "project_id": "project-3"}),
+            &serde_json::json!({"id": "issue-50", "identifier": "APP-30", "number": 30, "title": "Moved in", "status": "todo", "project_id": "project-3"}),
         );
         write(
             "get-issue-40.json",
-            &serde_json::json!({"id": "issue-40", "identifier": "WEB-3", "title": "Login page", "status": "todo", "project_id": null}),
+            &serde_json::json!({"id": "issue-40", "identifier": "WEB-3", "number": 3, "title": "Login page", "status": "todo", "project_id": null}),
         );
 
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
@@ -3393,7 +3398,7 @@ esac
 
         write(
             "get-APP-12.json",
-            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": null,
+            &serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": null,
                 "blocked_by": [tie("issue-40", "WEB-3", "Login page", false)], "blocking": []}),
         );
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
@@ -3415,7 +3420,7 @@ esac
                 "base": "a".repeat(40), "scopes": {"api:orders": "2026-12-04T09:00:00Z"},
                 "paths": ["form.txt", "x.txt"], "paths_total": 2,
             });
-            serde_json::json!({"id": id, "identifier": key, "title": key, "status": "in_progress", "priority": "none", "project_id": "project-3",
+            serde_json::json!({"id": id, "identifier": key, "number": number_of(key), "title": key, "status": "in_progress", "priority": "none", "project_id": "project-3",
                 "metadata": {"steprail.branch": format!("steprail/{key}"), "steprail.snapshot": snapshot.to_string()}})
         };
         fs::write(
@@ -3423,9 +3428,9 @@ esac
             serde_json::json!({"issues": [
                 publishing("issue-20", "APP-20", "2999-01-01T00:00:00Z"),
                 publishing("issue-21", "APP-21", "2000-01-01T00:00:00Z"),
-                serde_json::json!({"id": "issue-22", "identifier": "APP-22", "title": "APP-22", "status": "todo", "priority": "none", "project_id": "project-3",
+                serde_json::json!({"id": "issue-22", "identifier": "APP-22", "number": 22, "title": "APP-22", "status": "todo", "priority": "none", "project_id": "project-3",
                     "metadata": {"steprail.branch": "steprail/APP-22", "steprail.snapshot": "{}"}}),
-                serde_json::json!({"id": "issue-23", "identifier": "APP-23", "title": "APP-23", "status": "todo", "priority": "none", "project_id": "project-3",
+                serde_json::json!({"id": "issue-23", "identifier": "APP-23", "number": 23, "title": "APP-23", "status": "todo", "priority": "none", "project_id": "project-3",
                     "metadata": {"steprail.branch": "steprail/APP-23", "steprail.snapshot": serde_json::json!({
                         "checkout": "c3", "published_at": "2026-12-04T10:00:00Z", "valid_until": "2999-01-01T00:00:00Z",
                         "base": "a".repeat(40), "scopes": {}, "paths": [], "paths_total": 3, "paths_shown": "withheld",
@@ -3442,7 +3447,7 @@ esac
         });
         fs::write(
             root.path().join("get-APP-12.json"),
-            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3",
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3",
                 "metadata": {"steprail.branch": "steprail/APP-12", "steprail.snapshot": ours.to_string()}})
             .to_string(),
         )
@@ -3479,7 +3484,7 @@ esac
         let (_work, tools) = checkout(root.path(), "version = 0\n");
         let remote = root.path().join("remote.git");
         let recording = |id: &str, key: &str, project: Option<&str>| {
-            serde_json::json!({"id": id, "identifier": key, "title": key, "status": "todo", "priority": "none", "project_id": project,
+            serde_json::json!({"id": id, "identifier": key, "number": number_of(key), "title": key, "status": "todo", "priority": "none", "project_id": project,
                 "metadata": {"steprail.branch": format!("steprail/{key}"), "steprail.repository": remote.to_str().unwrap()}})
         };
         fs::write(
@@ -3503,7 +3508,7 @@ esac
 
         fs::write(
             root.path().join("get-APP-12.json"),
-            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": null}).to_string(),
+            serde_json::json!({"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "status": "todo", "project_id": null}).to_string(),
         )
         .unwrap();
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
@@ -3761,7 +3766,7 @@ esac
     /// APP-12 in `status`, assigned to kim and waiting on APP-7, as `multica issue get` reads it.
     fn waiting_on_app_7(status: &str) -> serde_json::Value {
         serde_json::json!({
-            "id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": status,
+            "id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "status": status,
             "project_id": "project-3", "assignee_type": "member", "assignee_id": "kim",
             "blocked_by": [{"id": "issue-7", "identifier": "APP-7", "title": "Form", "status": "todo", "via": "manual", "closed": false}],
         })
@@ -4698,13 +4703,13 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     }
 
     /// APP-13, recording no branch, as `multica issue get` reads it.
-    const UNRECORDED: &str = r#"{"id": "issue-13", "identifier": "APP-13", "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}"#;
+    const UNRECORDED: &str = r#"{"id": "issue-13", "identifier": "APP-13", "number": 13, "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}"#;
 
     /// A listing of `issues`, each `(id, key, status)` recording the same branch.
     fn recording(issues: &[(&str, &str, &str)]) -> String {
         let listed: Vec<serde_json::Value> = issues
             .iter()
-            .map(|(id, key, status)| serde_json::json!({"id": id, "identifier": key, "title": key, "status": status, "project_id": "project-3"}))
+            .map(|(id, key, status)| serde_json::json!({"id": id, "identifier": key, "number": number_of(key), "title": key, "status": status, "project_id": "project-3"}))
             .collect();
         serde_json::json!({"issues": listed, "has_more": false}).to_string()
     }
@@ -4777,14 +4782,14 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     }
 
     /// APP-12 recording its branch `steprail/APP-12` in the repository `REMOTE`.
-    const APP_12_RECORDED: &str = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12", "steprail.repository": "REMOTE"}}"#;
+    const APP_12_RECORDED: &str = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-12", "steprail.repository": "REMOTE"}}"#;
 
     #[test]
     fn a_branch_recorded_in_another_repository_is_neither_taken_nor_linked_to() {
         let root = tempfile::tempdir().unwrap();
         let (work, tools) = checkout(root.path(), "version = 0\n");
         let elsewhere = |key: &str, branch: &str| {
-            serde_json::json!({"issues": [{"id": format!("id-{key}"), "identifier": key, "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": branch, "steprail.repository": "example.com/acme/other"}}], "has_more": false}).to_string()
+            serde_json::json!({"issues": [{"id": format!("id-{key}"), "identifier": key, "number": number_of(key), "title": key, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": branch, "steprail.repository": "example.com/acme/other"}}], "has_more": false}).to_string()
         };
         fs::write(
             root.path().join("recorded.json"),
@@ -4806,7 +4811,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
 
         fs::write(
             root.path().join("get-APP-8.json"),
-            r#"{"id": "issue-8", "identifier": "APP-8", "title": "Form", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-8", "steprail.repository": "example.com/acme/other"}}"#,
+            r#"{"id": "issue-8", "identifier": "APP-8", "number": 8, "title": "Form", "description": null, "status": "todo", "project_id": "project-3", "metadata": {"steprail.branch": "steprail/APP-8", "steprail.repository": "example.com/acme/other"}}"#,
         )
         .unwrap();
         let Err(StepError::Branch(BranchError::OtherRepository { recorded, .. })) =
@@ -4952,7 +4957,7 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
 
         fs::write(
             root.path().join("get-APP-12.json"),
-            r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3"}"#,
+            r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3"}"#,
         )
         .unwrap();
         assert!(matches!(

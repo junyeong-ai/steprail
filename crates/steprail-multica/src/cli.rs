@@ -8,8 +8,8 @@ use serde::Deserialize;
 use steprail_process::{Captured, output_within};
 
 use crate::ids::{
-    ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, ProjectId, RunId, SquadId, StatusKey,
-    UserId, WorkflowId,
+    ActivityId, AgentId, CommentId, DocId, IssueId, IssueKey, IssueNumber, ProjectId, RunId,
+    SquadId, StatusKey, UserId, WorkflowId,
 };
 use crate::repository::RepositoryIdentity;
 use crate::run::RunContext;
@@ -96,6 +96,8 @@ pub struct Issue {
     pub id: IssueId,
     /// Its key.
     pub key: IssueKey,
+    /// Its number, which its key ends with.
+    pub number: IssueNumber,
     /// Its title.
     pub title: String,
     /// Its description, in Markdown. Empty when it has none.
@@ -1589,6 +1591,7 @@ fn parse_run_issue(text: &str, run: &RunId) -> Result<Option<RunIssue>, RunIssue
 struct ListedIssue {
     id: String,
     identifier: String,
+    number: u32,
     title: String,
     description: Option<String>,
     status: String,
@@ -1714,6 +1717,7 @@ fn issue_from(issue: ListedIssue) -> Result<Issue, ParseError> {
         metadata,
         id: IssueId(id),
         key: IssueKey(key),
+        number: IssueNumber(issue.number),
         title: issue.title,
         description: issue.description.unwrap_or_default(),
         status: StatusKey(issue.status),
@@ -2141,6 +2145,7 @@ mod tests {
             Ok(Issue {
                 id: IssueId("issue-9".to_owned()),
                 key: IssueKey("APP-12".to_owned()),
+                number: IssueNumber(12),
                 title: "Sign-in".to_owned(),
                 description: "Steps".to_owned(),
                 status: StatusKey::todo(),
@@ -2155,12 +2160,12 @@ mod tests {
                 metadata: BTreeMap::new(),
             })
         );
-        let bare = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "description": null, "status": "todo", "project_id": null}"#;
+        let bare = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "description": null, "status": "todo", "project_id": null}"#;
         let parsed = parse_issue(bare).unwrap();
         assert_eq!((parsed.description.as_str(), parsed.project), ("", None));
         for blank in [
-            r#"{"id": " ", "identifier": "APP-12", "title": "x", "status": "todo"}"#,
-            r#"{"id": "issue-9", "identifier": "", "title": "x", "status": "todo"}"#,
+            r#"{"id": " ", "identifier": "APP-12", "number": 12, "title": "x", "status": "todo"}"#,
+            r#"{"id": "issue-9", "identifier": "", "number": 12, "title": "x", "status": "todo"}"#,
         ] {
             assert_eq!(
                 parse_issue(blank),
@@ -2173,7 +2178,7 @@ mod tests {
 
     #[test]
     fn an_issue_read_by_itself_names_the_issues_waiting_on_it_and_a_listed_one_does_not() {
-        let detail = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo",
+        let detail = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "status": "todo",
             "blocked_by": [], "blocking": [{"id": "issue-20", "identifier": "WEB-3", "title": "Login page", "status": "todo", "via": "manual", "closed": false},
                                            {"id": "issue-21", "identifier": "WEB-4", "title": "Old page", "status": "done", "via": "manual", "closed": true}]}"#;
         let read = parse_issue(detail).unwrap().dependents.unwrap();
@@ -2191,7 +2196,7 @@ mod tests {
             dependents,
             [("issue-20", "WEB-3", false), ("issue-21", "WEB-4", true)]
         );
-        let unread = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "blocked_by": []}"#;
+        let unread = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "status": "todo", "blocked_by": []}"#;
         assert_eq!(parse_issue(unread).unwrap().dependents, None);
     }
 
@@ -2209,12 +2214,12 @@ mod tests {
     #[test]
     fn a_page_of_issues_keeps_their_place_in_the_plan_of_work() {
         let page = r#"{"issues": [
-            {"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "in_progress", "status_category": "in_progress",
+            {"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "status": "in_progress", "status_category": "in_progress",
              "priority": "high", "assignee_type": "agent", "assignee_id": "agent-1", "parent_issue_id": "issue-1", "stage": 2,
              "blocked_by": [{"id": "issue-7", "identifier": "APP-10", "title": "Accounts", "status": "done", "via": "stage", "closed": true},
                             {"id": "issue-8", "identifier": "APP-11", "title": "Tokens", "status": "todo", "via": "manual", "closed": false}],
              "last_activity_at": "2026-11-29T10:00:00Z"},
-            {"id": "issue-10", "identifier": "APP-13", "title": "Docs", "status": "todo", "priority": "someday",
+            {"id": "issue-10", "identifier": "APP-13", "number": 13, "title": "Docs", "status": "todo", "priority": "someday",
              "assignee_type": "squad", "assignee_id": "squad-1", "blocked_by": []}
         ], "total": 120, "has_more": true}"#;
         let (issues, more) = parse_issue_page(page).unwrap();
@@ -2462,7 +2467,7 @@ mod tests {
 
     #[test]
     fn an_issue_s_metadata_keeps_each_value_s_kind_and_refuses_another_shape() {
-        let issue = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo",
+        let issue = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "status": "todo",
             "metadata": {"steprail.branch": "12", "pr_number": 12, "ready": true}}"#;
         let metadata = parse_issue(issue).unwrap().metadata;
         assert_eq!(
@@ -2476,7 +2481,7 @@ mod tests {
                 ),
             ]
         );
-        let listed = r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "status": "todo", "metadata": {"steps": [1]}}"#;
+        let listed = r#"{"id": "issue-9", "identifier": "APP-12", "number": 12, "title": "Sign-in", "status": "todo", "metadata": {"steps": [1]}}"#;
         assert_eq!(
             parse_issue(listed),
             Err(ParseError(

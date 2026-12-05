@@ -26,6 +26,24 @@ macro_rules! id {
     };
 }
 
+/// An issue's number, which its key ends with. Multica counts a workspace's issues up as they are
+/// created and gives each the next number, so no two issues of a workspace share one, and of two
+/// issues the one with the lower number was created first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IssueNumber(pub(crate) u32);
+
+impl From<u32> for IssueNumber {
+    fn from(number: u32) -> Self {
+        Self(number)
+    }
+}
+
+impl fmt::Display for IssueNumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 id!(
     /// A run's id: what Multica calls the task id.
     RunId

@@ -597,6 +597,7 @@ mod tests {
         let issue = Issue {
             id: IssueId::from("issue-9"),
             key: IssueKey::from("SMK-1"),
+            number: steprail_multica::IssueNumber::from(1),
             title: TITLE.to_owned(),
             description: DESCRIPTION.to_owned(),
             status: StatusKey::todo(),
@@ -634,6 +635,9 @@ mod tests {
         Issue {
             id: IssueId::from(id),
             key: IssueKey::from(key),
+            number: steprail_multica::IssueNumber::from(
+                key.rsplit_once('-').unwrap().1.parse::<u32>().unwrap(),
+            ),
             title: TITLE.to_owned(),
             description: DESCRIPTION.to_owned(),
             status: StatusKey::todo(),
