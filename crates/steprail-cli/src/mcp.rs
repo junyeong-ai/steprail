@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     ErrorData, Implementation, ListResourcesResult, PaginatedRequestParams,
@@ -15,13 +16,14 @@ use steprail_contract::schemas;
 use crate::agent_cli::AgentCli;
 use crate::step_tools::{InFlightScope, Relating, RepositoryTrailer, StepError, StepTools};
 
-/// What the agent CLI reads first: the order the step tools expect.
-const INSTRUCTIONS: &str = "\
-Steprail's step tools record this session's work on a Multica issue: link the session to its issue \
-before you change files, and end each step with finish_step instead of committing yourself.
+/// What every session is told first: linking it to its issue.
+const LINK: &str = "\
 1. Link the session to an issue before you change files: open_issue with the issue's key, or \
 create_issue once the requirements are clear. A session on the branch an issue records, or in a \
-Multica run, is already linked; open_issue without a key reads its issue.
+Multica run, is already linked; open_issue without a key reads its issue.";
+
+/// What a session that ends its steps with the step tools is told of them.
+const STEPS: &str = "\
 2. Before writing the plan, read list_work_in_flight for the other unfinished work of the project \
 and the work a blocker ties to this issue. \
 Post the plan with post_plan before the first step, and again whenever it changes, naming the issues \
@@ -34,14 +36,58 @@ run.
 pass it commits every change, pushes the branch and posts a step report on the issue.
 4. When the plan's last step is finished, hand the work over for review with open_pull_request.
 5. Do not commit, push or open a pull request yourself. A commit made outside finish_step carries no \
-trailers, and the next step report lists it as made outside the step tools.
-6. The formats of `steprail.toml` and of the picture manifest a pictures command writes are this \
+trailers, and the next step report lists it as made outside the step tools.";
+
+/// What a session is told of the work around its issue when the repository's own tooling makes its
+/// commits and pull requests.
+const WITHOUT_STEPS: &str = "\
+2. Before you plan, read list_work_in_flight for the other unfinished work of the project and the \
+work a blocker ties to this issue. When the work needs an answer only another issue's people or \
+work can give, ask that issue with ask_issue rather than guessing; the answers come back as this \
+issue's new comments, which `steprail new-comments` prints.
+3. This repository's own tooling makes its commits and pull requests: follow its instructions for \
+them.";
+
+/// What every session is told last: the contracts' formats and what Multica holds for the person.
+const AROUND: &str = "\
+- The formats of `steprail.toml` and of the picture manifest a pictures command writes are this \
 server's resources: read them before writing either.
-7. In a local session, read what Multica holds for the person beyond this issue with the `multica` \
+- In a local session, read what Multica holds for the person beyond this issue with the `multica` \
 CLI, which is signed in as them: `multica issue list --assignee-id` with the id `multica user \
 profile get` gives for the issues assigned to them, `multica inbox list` for their notifications, \
 mentions included; `--help` gives the other filters. Mark notifications read or archive them only \
 when the person asks: that changes the inbox the app shows them.";
+
+/// The tools that commit, push, open a pull request or post a plan, which a session is offered
+/// only when the step tools make the repository's commits.
+const STEP_TOOLS: [&str; 3] = ["post_plan", "finish_step", "open_pull_request"];
+
+/// Which of the step tools a session is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Offered {
+    /// Every one: the step tools commit, push and open the pull request.
+    All,
+    /// Those that commit nothing, for a repository whose own tooling makes its commits and pull
+    /// requests: linking the session to an issue, the work in flight, and asking other issues.
+    WithoutSteps,
+}
+
+impl Offered {
+    /// What the agent is told first when the session starts.
+    fn instructions(self) -> String {
+        let (opening, middle) = match self {
+            Self::All => (
+                "Steprail's step tools record this session's work on a Multica issue: link the session to its issue before you change files, and end each step with finish_step instead of committing yourself.",
+                STEPS,
+            ),
+            Self::WithoutSteps => (
+                "Steprail's step tools link this session to a Multica issue and show the work around it.",
+                WITHOUT_STEPS,
+            ),
+        };
+        format!("{opening}\n{LINK}\n{middle}\n{AROUND}")
+    }
+}
 
 /// Where the step tools serve the public contracts' schemas, one resource per schema file.
 const CONTRACTS: &str = "steprail://contracts/";
@@ -98,6 +144,8 @@ fn read(uri: &str) -> Result<ReadResourceResult, ErrorData> {
 #[derive(Clone)]
 pub(crate) struct Server {
     tools: Arc<Mutex<StepTools>>,
+    offered: Offered,
+    router: ToolRouter<Self>,
     /// The session Claude Code gave this process, if it gave one.
     claude_code_session: Option<String>,
 }
@@ -221,9 +269,10 @@ impl Server {
     /// Asks another issue a question on that issue, for an answer this work needs from that work or
     /// its people. The question asks for answers in its thread, where a person answers as they
     /// always do; a question from a person starts the agent that issue is assigned to. It is
-    /// recorded on the linked issue, and its answers come back as new comments with the next
-    /// `post_plan`, `finish_step` or `open_pull_request`, which in a Multica run add the replies to
-    /// the questions the run asked. Asking again with the same words asks nothing twice. Do not wait for
+    /// recorded on the linked issue, and its answers come back as the issue's new comments: with the
+    /// next `post_plan`, `finish_step` or `open_pull_request` when the session is offered them,
+    /// which in a Multica run add the replies to the questions the run asked, and from `steprail
+    /// new-comments` in a local session. Asking again with the same words asks nothing twice. Do not wait for
     /// the answer: go on with what does not need it, and tell the person what you asked.
     #[tool]
     async fn ask_issue(&self, Parameters(input): Parameters<AskIssue>) -> Result<String, String> {
@@ -337,11 +386,23 @@ impl Server {
 }
 
 impl Server {
-    /// The step tools for `tools`, with `claude_code_session`, what this process was given in
-    /// `CLAUDE_CODE_SESSION_ID`.
-    pub(crate) fn new(tools: StepTools, claude_code_session: Option<String>) -> Self {
+    /// The step tools for `tools`, those `offered`, with `claude_code_session`, what this process
+    /// was given in `CLAUDE_CODE_SESSION_ID`.
+    pub(crate) fn new(
+        tools: StepTools,
+        offered: Offered,
+        claude_code_session: Option<String>,
+    ) -> Self {
+        let mut router = Self::tool_router();
+        if offered == Offered::WithoutSteps {
+            for name in STEP_TOOLS {
+                router.remove_route(name);
+            }
+        }
         Self {
             tools: Arc::new(Mutex::new(tools)),
+            offered,
+            router,
             claude_code_session,
         }
     }
@@ -378,7 +439,7 @@ impl Server {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = self.router)]
 #[expect(
     clippy::unused_async_trait_impl,
     reason = "rmcp's tool_handler writes the trait's async methods"
@@ -392,7 +453,7 @@ impl ServerHandler for Server {
                 .build(),
         )
         .with_server_info(Implementation::new("steprail", env!("CARGO_PKG_VERSION")))
-        .with_instructions(INSTRUCTIONS)
+        .with_instructions(self.offered.instructions())
     }
 
     async fn list_resources(
@@ -415,8 +476,69 @@ impl ServerHandler for Server {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::process::Command;
+
+    use steprail_multica::Multica;
 
     use super::*;
+    use crate::git::Git;
+
+    fn offered(offered: Offered) -> (Vec<String>, String) {
+        let root = tempfile::tempdir().unwrap();
+        let initialized = Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .unwrap();
+        assert!(initialized.success());
+        let tools = StepTools::new(
+            Git::discover(root.path()).unwrap(),
+            Multica::new("/nonexistent/multica"),
+            None,
+        );
+        let server = Server::new(tools, offered, None);
+        let mut names: Vec<String> = server
+            .router
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        names.sort();
+        (names, offered.instructions())
+    }
+
+    #[test]
+    fn a_session_without_steps_is_offered_and_told_only_the_tools_that_commit_nothing() {
+        let (all, told) = offered(Offered::All);
+        assert_eq!(
+            all,
+            [
+                "ask_issue",
+                "create_issue",
+                "finish_step",
+                "list_work_in_flight",
+                "open_issue",
+                "open_pull_request",
+                "post_plan"
+            ]
+        );
+        assert!(told.contains("end each step with finish_step"));
+
+        let (without, told) = offered(Offered::WithoutSteps);
+        assert_eq!(
+            without,
+            [
+                "ask_issue",
+                "create_issue",
+                "list_work_in_flight",
+                "open_issue"
+            ]
+        );
+        for step_tool in STEP_TOOLS {
+            assert!(!told.contains(step_tool), "{step_tool}: {told}");
+        }
+        assert!(told.contains("This repository's own tooling makes its commits and pull requests"));
+    }
 
     #[test]
     fn each_contract_schema_is_a_resource_that_reads_as_its_file_under_contracts() {

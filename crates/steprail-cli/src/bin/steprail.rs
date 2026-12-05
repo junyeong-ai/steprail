@@ -19,7 +19,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the step tools over stdio, as the MCP server an agent CLI starts in a checkout.
-    Mcp,
+    Mcp(steprail_cli::McpArgs),
     /// Show the unfinished work of the Multica workspace you are signed in to: the plans waiting
     /// on an approval, the runs that stopped, the issues waiting on others, and the unfinished
     /// issues by project. Prints Markdown, or writes it to a Multica doc.
@@ -42,7 +42,7 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Mcp => steprail_cli::serve_step_tools().await?,
+        Command::Mcp(args) => steprail_cli::serve_step_tools(&args).await?,
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),
         Command::Publish(args) => print!("{}", steprail_cli::publish(&args)?),
         Command::Ask(args) => print!("{}", steprail_cli::ask(&args)?),

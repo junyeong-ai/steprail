@@ -81,6 +81,16 @@ env_vars = ["SSH_AUTH_SOCK", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_pro
 - Multica 실행은 이 파일을 읽지 않고, 래퍼가 단계 도구를 따로 넘긴다. 데몬이 도는 기계에서 실행의 checkout을 신뢰하지 않는다. 신뢰하면
   이 파일의 단계 도구 설정이 래퍼의 것과 섞인다.
 
+### 커밋을 저장소의 도구가 만들 때
+
+커밋과 풀 리퀘스트를 만드는 도구가 저장소에 따로 있으면, 위의 등록에서 `args`를 `["mcp", "--without-steps"]`로 적는다. 그러면 세션에는
+이슈를 잇는 `open_issue`, `create_issue`와 둘레의 작업을 보는 `list_work_in_flight`, `ask_issue`만 보인다. 플랜을 올리고 커밋하고
+push하는 `post_plan`, `finish_step`, `open_pull_request`는 목록에 없고 이름으로 불러도 돌지 않는다. 에이전트가 처음 받는 안내도, 커밋과
+풀 리퀘스트는 저장소의 도구를 따르라고 바뀐다.
+
+이 세션에는 단계 경계가 없다. 팀원의 댓글은 `open_issue`가 최근 댓글과 함께 보이고, 문의의 답글은 `steprail new-comments`가 출력한다.
+그 명령을 에이전트 CLI의 훅에 두면 둘 다 턴마다 세션에 닿는다(§ 지켜보고 방향 바꾸기).
+
 ### 기준 브랜치
 
 단계 도구는 기준 커밋을 HEAD와 기준 브랜치의 merge-base로 정한다. 기준 브랜치는 이슈의 Multica 프로젝트가 저장소 자원에 고정한

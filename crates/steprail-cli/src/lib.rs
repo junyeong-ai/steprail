@@ -69,18 +69,33 @@ pub enum ServeError {
     Session(#[source] tokio::task::JoinError),
 }
 
-/// Serves the step tools over stdio to the agent CLI that started this process, for the git
-/// repository of the current directory, until the agent CLI closes the session.
+/// What `steprail mcp` is asked to serve.
+#[derive(Debug, Default, clap::Args)]
+pub struct McpArgs {
+    /// Serve only the tools that commit nothing: linking the session to an issue, reading the work
+    /// in flight and asking other issues, for a repository whose own tooling makes its commits and
+    /// pull requests.
+    #[arg(long)]
+    without_steps: bool,
+}
+
+/// Serves the step tools `args` asks for over stdio to the agent CLI that started this process, for
+/// the git repository of the current directory, until the agent CLI closes the session.
 ///
 /// # Errors
 ///
 /// Returns why the tools could not start, or why the session ended abnormally.
-pub async fn serve_step_tools() -> Result<(), ServeError> {
+pub async fn serve_step_tools(args: &McpArgs) -> Result<(), ServeError> {
     let dir = std::env::current_dir().map_err(ServeError::Directory)?;
     let git = Git::discover(&dir).map_err(|error| ServeError::Repository(error.into()))?;
     let tools = StepTools::new(git, Multica::from_env(), RunContext::from_env()?);
     let claude_code_session = std::env::var(agent_cli::CLAUDE_CODE_SESSION).ok();
-    let session = mcp::Server::new(tools, claude_code_session)
+    let offered = if args.without_steps {
+        mcp::Offered::WithoutSteps
+    } else {
+        mcp::Offered::All
+    };
+    let session = mcp::Server::new(tools, offered, claude_code_session)
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|error| ServeError::Start(error.into()))?;
