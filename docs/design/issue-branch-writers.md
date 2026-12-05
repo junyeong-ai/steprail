@@ -1,8 +1,11 @@
 # 이슈 브랜치의 작성자
 
-상태: 설계, 2026-12-05. 25번 마일스톤이다. 결정은
+상태: 구현, 2026-12-05. 25번 마일스톤이다. 착지한 뒤로 고치지 않는 기록이다. 지금 동작은 [architecture.md](../architecture.md)의 지도가
+가리키는 코드가, 쓰는 법은 [guides/local-sessions.md](../guides/local-sessions.md)와 [guides/multica-runs.md](../guides/multica-runs.md)가
+말한다. 결정은
 [only-the-issues-assignee-writes-its-branch-and-the-step-tools-show-unread-comments-before-they-write.md](../decisions/only-the-issues-assignee-writes-its-branch-and-the-step-tools-show-unread-comments-before-they-write.md)이고,
 기대는 Multica의 동작은 premises.md의 [실행의 목록과 동시 실행](../premises.md#실행의-목록과-동시-실행)과 [댓글](../premises.md#댓글)에 있다.
+남은 확인은 [맡긴 실행](../premises.md#맡긴-실행)과 [실행의 목록과 동시 실행](../premises.md#실행의-목록과-동시-실행)의 확인하지 않은 것에 있다.
 
 이슈 브랜치는 로컬 세션과 맡긴 실행이 이어 쓰는 하나의 브랜치다. Multica는 담당을 바꾸거나 이슈를 취소해도 도는 실행을 멈추지 않고, 멘션으로
 부른 다른 에이전트와 스쿼드의 구성원은 같은 이슈에서 나란히 돈다. 그래서 누가 그 브랜치에 쓰는지를 Steprail이 쓰기마다 확인해야 하고, 쓸 수
@@ -78,11 +81,3 @@
 - 용어집에 작성자(writer)를 더한다.
 - 로컬 세션은 담당이 에이전트나 스쿼드인 이슈를 경고만 하고 이어 가지 않는다. 넘겨받아야 쓴다.
 - 공개 계약은 바뀌지 않는다. 트레일러, 단계 보고의 표지, 게시 결과의 모양은 그대로다.
-
-## 확인할 것
-
-- dev 배포에서, 실행 중 담당을 바꾼 뒤 이전 실행의 다음 쓰기가 거절되는지.
-- 스쿼드에 배정한 이슈에서 리더가 구성원 둘을 멘션했을 때, 뒤의 구성원이 원격 커밋 위로 쌓아 push하는지. 같은 줄을 바꾸면 아무것도
-  push하지 않고 알리는지, 그 작업 폴더를 다음 실행이 이어받는지.
-- 실행의 샌드박스 안에서 에이전트가 떼어 낸 커밋을 `git show`로 읽을 수 있는지.
-- 실행 토큰으로 `multica squad get`과 `multica squad member list`를 읽을 수 있는지.
