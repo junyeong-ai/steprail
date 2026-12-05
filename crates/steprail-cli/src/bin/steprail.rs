@@ -3,6 +3,7 @@
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
 //! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
 //! a question for it, and `steprail new-comments` prints what was said since the checkout last read.
+//! `steprail schema` prints the schemas of the public contracts this installation knows.
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -38,6 +39,10 @@ enum Command {
     /// questions the issue asked, oldest first, and mark them read. Prints nothing when there is
     /// nothing new, so a hook can put what it prints into a session.
     NewComments(steprail_cli::NewCommentsArgs),
+    /// Print the JSON Schema of a public contract, such as `steprail-publish.v0.schema.json` for
+    /// what `steprail publish --format json` prints, as this installation reads or writes it.
+    /// Without a name, list the schemas it knows.
+    Schema(steprail_cli::SchemaArgs),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -52,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
         Command::NewComments(args) => {
             steprail_cli::new_comments(&args, &mut std::io::stdout().lock())?;
         }
+        Command::Schema(args) => print!("{}", steprail_cli::schema(&args)?),
     }
     Ok(())
 }

@@ -397,6 +397,50 @@ pub fn new_comments(args: &NewCommentsArgs, out: &mut dyn Write) -> Result<(), N
         .map_err(|failed| NewCommentsError(failed.into()))
 }
 
+/// What `steprail schema` is asked to print.
+#[derive(Debug, clap::Args)]
+pub struct SchemaArgs {
+    /// The schema to print, by its file name, such as `steprail-publish.v0.schema.json`. Without
+    /// it, the file names of every schema this installation knows, one to a line.
+    #[arg(value_name = "FILE")]
+    file: Option<String>,
+}
+
+/// Why `steprail schema` printed no schema.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct SchemaError(Box<dyn Error + Send + Sync>);
+
+/// The schema of the public contract `args` names, as the file of that name under `contracts/`
+/// holds it for this version, or the file names of every one this installation knows.
+///
+/// # Errors
+///
+/// Returns why it printed none, such as a name this installation does not know.
+pub fn schema(args: &SchemaArgs) -> Result<String, SchemaError> {
+    let schemas = steprail_contract::schemas();
+    let Some(file) = &args.file else {
+        return Ok(schemas
+            .iter()
+            .flat_map(|contract| [contract.file.as_str(), "\n"])
+            .collect());
+    };
+    let Some(contract) = schemas.iter().find(|contract| &contract.file == file) else {
+        let known: Vec<&str> = schemas
+            .iter()
+            .map(|contract| contract.file.as_str())
+            .collect();
+        return Err(SchemaError(
+            format!(
+                "this installation knows no schema `{file}`; it knows {}",
+                known.join(", ")
+            )
+            .into(),
+        ));
+    };
+    contract.text().map_err(|error| SchemaError(error.into()))
+}
+
 /// Runs `steprail-claude` with the arguments after its name: Claude Code unchanged outside a run,
 /// and in a run Claude Code at the checkout's root, in its sandbox, with the step tools. It returns
 /// only when it does not become Claude Code.
@@ -417,4 +461,46 @@ pub fn codex_wrapper(args: Vec<OsString>) -> ExitCode {
 /// the probe the daemon starts for the check's issue.
 pub fn smoke(args: Vec<OsString>) -> ExitCode {
     smoke::main(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn schema_lists_and_prints_the_files_under_contracts_and_refuses_a_name_it_does_not_know() {
+        let contracts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts");
+        let files: BTreeSet<String> = std::fs::read_dir(&contracts)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        let listed = schema(&SchemaArgs { file: None }).unwrap();
+        assert_eq!(
+            listed.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+            files
+        );
+        for file in &files {
+            let printed = schema(&SchemaArgs {
+                file: Some(file.clone()),
+            })
+            .unwrap();
+            assert_eq!(
+                printed,
+                std::fs::read_to_string(contracts.join(file)).unwrap()
+            );
+        }
+        let refused = schema(&SchemaArgs {
+            file: Some("steprail-publish.v9.schema.json".to_owned()),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("knows no schema `steprail-publish.v9.schema.json`")
+                && refused.contains("steprail-publish.v0.schema.json"),
+            "{refused}"
+        );
+    }
 }

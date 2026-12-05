@@ -173,7 +173,7 @@ steprail publish --valid-for 20m
   `--clear`, `--planned`, `--branch`는 작업 트리 하나에만 쓴다.
 - 저장소의 도구가 결과를 읽으려면 `--format json`을 준다. 작업 트리마다 게시함(`published`), 바뀌지 않음(`unchanged`), 지움(`cleared`),
   예정 범위의 선언(`planned`), 건너뜀(`skipped`)과 그 사유, 실패(`failed`)와 그 사유, 범위 알림에 한 일을 JSON 한 줄로 출력한다. 형식은 공개 계약이고, 스키마는
-  `contracts/steprail-publish.v0.schema.json`이다. 실패한 작업 트리가 있으면 결과를 출력한 뒤 0이 아닌 종료 상태로 끝난다. git 저장소
+  `contracts/steprail-publish.v0.schema.json`이며 설치한 버전의 것은 `steprail schema steprail-publish.v0.schema.json`이 출력한다. 실패한 작업 트리가 있으면 결과를 출력한 뒤 0이 아닌 종료 상태로 끝난다. git 저장소
   밖처럼 작업 트리를 하나도 시도하지 못하면 아무것도 출력하지 않고, 표준 오류에 이유를 쓴다.
 
 범위는 저장소가 정한다. 범위를 내는 명령과 스냅숏에서 경로를 빼는 설정은
