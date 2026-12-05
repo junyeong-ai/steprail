@@ -10,6 +10,7 @@ mod base_commit;
 mod checks;
 mod git;
 mod hidden;
+mod host_command;
 mod in_zone;
 mod issue_branch;
 mod issue_comment;

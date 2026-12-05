@@ -34,7 +34,9 @@ repository requires approval of its plans, no step commits until a member approv
 revision; in a Multica run, end the run once the plan is posted, since the approval starts the next \
 run.
 3. Work in steps. End each step with finish_step: it runs the repository's checks, and when they \
-pass it commits every change, pushes the branch and posts a step report on the issue. In a local \
+pass it commits every change, pushes the branch and posts a step report on the issue. When the \
+sandbox does not let you run work the repository declares as a host command, such as browser tests \
+or a reviewer, run it with run_host_command. In a local \
 session, post_plan, finish_step and open_pull_request write nothing while the issue has comments \
 this checkout has not read, and return them instead: tell the person what they change, and call \
 again once the work still stands.
@@ -171,6 +173,13 @@ struct CreateIssue {
     /// key>`. The issue records it the first time a session links to it and keeps it after that,
     /// so give it only when the person or the repository's instructions name one.
     branch: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RunHostCommand {
+    /// The host command's name, as the repository's `steprail.toml` declares it under
+    /// `[[host_commands]]`.
+    name: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -405,6 +414,20 @@ impl Server {
         self.call_at_step_boundary(move |tools| tools.open_pull_request(&input.title, &input.body))
             .await
     }
+
+    /// Runs one of the host commands the repository declares in `steprail.toml` at the base
+    /// commit, by name, at the checkout's root outside any sandbox, and returns how it ended with
+    /// the end of its output. Use it for work the sandbox does not let you do, such as browser
+    /// tests or a reviewer that is itself an agent CLI. It runs the checkout as it stands, takes no
+    /// arguments and commits nothing; an undeclared name is refused with the names declared.
+    #[tool]
+    async fn run_host_command(
+        &self,
+        Parameters(input): Parameters<RunHostCommand>,
+    ) -> Result<String, String> {
+        self.call(move |tools| tools.run_host_command(&input.name))
+            .await
+    }
 }
 
 impl Server {
@@ -541,7 +564,8 @@ mod tests {
                 "list_work_in_flight",
                 "open_issue",
                 "open_pull_request",
-                "post_plan"
+                "post_plan",
+                "run_host_command"
             ]
         );
         assert!(told.contains("end each step with finish_step"));
@@ -553,7 +577,8 @@ mod tests {
                 "ask_issue",
                 "create_issue",
                 "list_work_in_flight",
-                "open_issue"
+                "open_issue",
+                "run_host_command"
             ]
         );
         for step_tool in STEP_TOOLS {

@@ -103,6 +103,29 @@
       },
       "type": "object"
     },
+    "HostCommand": {
+      "additionalProperties": false,
+      "description": "A host command. The step tools run it at the checkout's root, outside any sandbox and with\nwhat the daemon owner's or the person's machine holds, as they run a check: it runs the work in\nthe checkout as it stands. It takes no arguments, so it does only what the contract at the base\ncommit says.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "The name the agent asks for it by."
+        },
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "name",
+        "run"
+      ],
+      "type": "object"
+    },
     "Name": {
       "description": "Lowercase letters and digits joined by single hyphens.",
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
@@ -305,6 +328,13 @@
     "evidence": {
       "$ref": "#/$defs/Evidence",
       "description": "Commands that record what a commit looks like for people to see."
+    },
+    "host_commands": {
+      "description": "Commands the agent may ask the step tools to run, by name, outside any sandbox: work the\nagent CLI's sandbox does not let it do, such as browser tests or a reviewer that is itself an\nagent CLI. Each has a name no other host command has.",
+      "items": {
+        "$ref": "#/$defs/HostCommand"
+      },
+      "type": "array"
     },
     "pull_request": {
       "anyOf": [

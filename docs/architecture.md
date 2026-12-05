@@ -29,7 +29,7 @@ behaves.
 | `step_tools.rs`, `mcp.rs` | The step tools' calls, and the MCP server that offers them with the instructions an agent reads first |
 | `approval.rs`, `plan_revision.rs` | Plan revisions with the relations they name, and whether the latest is approved |
 | `writer.rs`, `stacking.rs` | Who may write an issue's branch now, and stacking a checkout's unpushed commits on what another writer pushed first |
-| `checks.rs`, `timeout.rs`, `output.rs` | Running the contract's checks within their limits, and the tail of an output an agent reads |
+| `checks.rs`, `host_command.rs`, `timeout.rs`, `output.rs` | Running the contract's checks and the host commands the agent asks for within their limits, and the tail of an output an agent reads |
 | `step_report.rs`, `pull_request.rs`, `pictures.rs` | The step report, the pull request with its review summary, and the pictures they compare |
 | `issue_branch.rs`, `base_branch.rs`, `base_commit.rs` | The branch an issue records, the branch it starts on and the commit it started from |
 | `issue_status.rs`, `issue_comment.rs`, `marker.rs` | The status a local session's issue moves to, the layout of every comment Steprail posts, and the markers it reads back |

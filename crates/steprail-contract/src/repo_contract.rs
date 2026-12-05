@@ -27,6 +27,11 @@ pub struct RepoContract {
     /// Each has a name no other check has.
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Commands the agent may ask the step tools to run, by name, outside any sandbox: work the
+    /// agent CLI's sandbox does not let it do, such as browser tests or a reviewer that is itself an
+    /// agent CLI. Each has a name no other host command has.
+    #[serde(default)]
+    pub host_commands: Vec<HostCommand>,
     /// Commands that record what a commit looks like for people to see.
     #[serde(default)]
     pub evidence: Evidence,
@@ -128,6 +133,22 @@ pub struct Check {
     /// When it runs.
     #[serde(default)]
     pub when: CheckWhen,
+}
+
+/// A host command. The step tools run it at the checkout's root, outside any sandbox and with
+/// what the daemon owner's or the person's machine holds, as they run a check: it runs the work in
+/// the checkout as it stands. It takes no arguments, so it does only what the contract at the base
+/// commit says.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostCommand {
+    /// The name the agent asks for it by.
+    pub name: Name,
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
 }
 
 /// When a check runs.
@@ -365,6 +386,12 @@ impl RepoContract {
         problems.extend(duplicates(
             "checks",
             self.checks.iter().map(|check| check.name.as_ref()),
+        ));
+        problems.extend(duplicates(
+            "host_commands",
+            self.host_commands
+                .iter()
+                .map(|command| command.name.as_ref()),
         ));
         if let Some(prefixes) = self
             .scopes

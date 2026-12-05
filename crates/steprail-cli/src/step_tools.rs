@@ -24,6 +24,7 @@ use crate::base_branch::{BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
+use crate::host_command::{self, HostCommandError};
 use crate::issue_branch::{self, BranchError, Followed};
 use crate::issue_comment;
 use crate::issue_status::{self, Keep};
@@ -307,6 +308,8 @@ pub(crate) enum StepError {
     PlanUnchanged { number: u32 },
     #[error(transparent)]
     PlannedScopes(#[from] DeclareError),
+    #[error(transparent)]
+    HostCommand(#[from] HostCommandError),
     #[error("{key} cannot commit a step yet: {reason}.{}", if *in_run { RUN_WAITS } else { "" })]
     NotApproved {
         key: IssueKey,
@@ -1224,6 +1227,18 @@ impl StepTools {
 
     /// Ends a step: runs the checks, commits with the step tools' trailers and the repository's,
     /// pushes and reports on the issue, naming `agent_cli` as the agent CLI that ended it.
+    /// Runs the host command `name` the contract at the base commit declares, at the checkout's root
+    /// outside any sandbox, and tells how it ended with the end of its output. It commits nothing.
+    pub(crate) fn run_host_command(&self, name: &str) -> Result<String, StepError> {
+        let linked = self.linked()?;
+        let base = self.base(&linked.issue)?;
+        let declared = base
+            .contract
+            .as_ref()
+            .map_or(&[][..], |contract| &contract.host_commands);
+        Ok(host_command::run(self.git.root(), declared, name)?.to_string())
+    }
+
     pub(crate) fn finish_step(
         &self,
         title: &str,

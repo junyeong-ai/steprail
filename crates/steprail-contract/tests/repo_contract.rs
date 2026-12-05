@@ -274,7 +274,8 @@ fn every_rule_across_fields_is_reported_at_once() {
         "[[writable]]\npath = \"~/.cargo/registry\"\n[[writable]]\npath = \"/tmp/a\"\n[[writable]]\npath = \"/tmp/a\"\n"
     );
     let text = format!(
-        "{text}[[checks]]\nname = \"lint\"\nrun = \"a\"\n[[checks]]\nname = \"lint\"\nrun = \"b\"\n"
+        "{text}[[checks]]\nname = \"lint\"\nrun = \"a\"\n[[checks]]\nname = \"lint\"\nrun = \"b\"\n\
+         [[host_commands]]\nname = \"e2e\"\nrun = \"a\"\n[[host_commands]]\nname = \"e2e\"\nrun = \"b\"\n"
     );
     let Err(ContractError::Invalid(problems)) = RepoContract::parse(&text) else {
         panic!("duplicates were accepted");
@@ -285,6 +286,7 @@ fn every_rule_across_fields_is_reported_at_once() {
             "`writable` lists `/tmp/a` more than once",
             "`writable` lists `~/.cargo/registry` more than once",
             "`checks` lists `lint` more than once",
+            "`host_commands` lists `e2e` more than once",
         ]
     );
 }

@@ -17,9 +17,9 @@ pub use publish_report::{
     PublishedScopes, ScopeKind, SharedScope, Sharing, Skip, WorktreeOutcome, WorktreeReport,
 };
 pub use repo_contract::{
-    Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, PicturesCommand,
-    PullRequestCommand, RepoContract, RequirementsCommand, ScopesCommand, SetupCommand,
-    SnapshotContent, SnapshotPaths, Writable,
+    Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, HostCommand,
+    PicturesCommand, PullRequestCommand, RepoContract, RequirementsCommand, ScopesCommand,
+    SetupCommand, SnapshotContent, SnapshotPaths, Writable,
 };
 pub use schemas::{ContractSchema, schemas};
 pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};

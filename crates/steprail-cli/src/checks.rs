@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use steprail_contract::{Check, CheckWhen, Name};
+use steprail_contract::{Check, CheckWhen, Name, Run, Timeout};
 
 use crate::output;
 use crate::timeout::{Failed, run_bounded};
@@ -46,35 +46,20 @@ pub(crate) fn run(root: &Path, checks: &[Check], moment: CheckWhen) -> io::Resul
         .collect();
     let mut passed = Vec::new();
     for (index, check) in checks.iter().enumerate() {
-        let mut log = tempfile::tempfile()?;
-        let started = Instant::now();
-        let ran = run_bounded(
-            Command::new("sh")
-                .arg("-c")
-                .arg(check.run.as_ref())
-                .current_dir(root)
-                .stdin(Stdio::null())
-                .stdout(log.try_clone()?)
-                .stderr(log.try_clone()?),
-            check.timeout,
-        )?;
-        let took = started.elapsed();
-        let Err(failed) = ran else {
+        let ran = run_one(root, &check.run, check.timeout)?;
+        let Err(failed) = ran.ended else {
             passed.push(Passed {
                 name: check.name.clone(),
-                took,
+                took: ran.took,
             });
             continue;
         };
-        log.seek(SeekFrom::Start(0))?;
-        let mut written = Vec::new();
-        log.read_to_end(&mut written)?;
         return Ok(Checked::Failed(Failure {
             passed,
             name: check.name.clone(),
             failed,
-            took,
-            output: output::tail(&written),
+            took: ran.took,
+            output: ran.output,
             not_run: checks[index + 1..]
                 .iter()
                 .map(|check| check.name.clone())
@@ -82,6 +67,40 @@ pub(crate) fn run(root: &Path, checks: &[Check], moment: CheckWhen) -> io::Resul
         }));
     }
     Ok(Checked::AllPassed(passed))
+}
+
+/// How a command of the repository contract ended when the step tools ran it.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    pub(crate) ended: Result<(), Failed>,
+    pub(crate) took: Duration,
+    /// The end of what it wrote to stdout and stderr, together.
+    pub(crate) output: String,
+}
+
+/// Runs `run` with `sh -c` at `root`, without input, within `timeout`.
+pub(crate) fn run_one(root: &Path, run: &Run, timeout: Timeout) -> io::Result<Ran> {
+    let mut log = tempfile::tempfile()?;
+    let started = Instant::now();
+    let ended = run_bounded(
+        Command::new("sh")
+            .arg("-c")
+            .arg(run.as_ref())
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log.try_clone()?),
+        timeout,
+    )?;
+    let took = started.elapsed();
+    log.seek(SeekFrom::Start(0))?;
+    let mut written = Vec::new();
+    log.read_to_end(&mut written)?;
+    Ok(Ran {
+        ended,
+        took,
+        output: output::tail(&written),
+    })
 }
 
 /// Names and times, as the agent reads them: `fmt (2.1s), test (63.0s)`.
