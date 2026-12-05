@@ -177,15 +177,17 @@ pub struct PublishArgs {
     /// unless `--clear`.
     #[arg(long, value_name = "DURATION", value_parser = positive_duration, required_unless_present = "clear")]
     valid_for: Option<SignedDuration>,
-    /// The issue to record the current branch for, when neither records anything yet. The
-    /// checkout stays where it is.
-    #[arg(long, value_name = "KEY", conflicts_with = "clear")]
+    /// The issue to record the current branch for, when neither records anything yet; the
+    /// checkout stays where it is. With `--clear`, the issue whose snapshot to remove, from any
+    /// checkout of its repository.
+    #[arg(long, value_name = "KEY")]
     issue: Option<String>,
     /// Publish even though another checkout's snapshot of the issue still holds. That checkout
     /// publishes the issue no more until it takes it back the same way.
     #[arg(long, conflicts_with = "clear")]
     take_over: bool,
-    /// Remove the issue's snapshot, whichever checkout published it.
+    /// Remove the issue's snapshot, whichever checkout published it, and withdraw the scope
+    /// notices it put on other issues, even once the issue is finished.
     #[arg(long)]
     clear: bool,
     /// Publish every worktree of this clone whose branch an issue records, reading what they
@@ -238,7 +240,9 @@ pub struct PublishError(Box<dyn Error + Send + Sync>);
 pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishError> {
     let failing = |error: Box<dyn Error + Send + Sync>| PublishError(error);
     let publishing = match args.valid_for {
-        _ if args.clear => publish::Publishing::Clear,
+        _ if args.clear => publish::Publishing::Clear {
+            issue: args.issue.clone(),
+        },
         Some(valid_for) => publish::Publishing::Work {
             valid_for,
             issue: args.issue.clone(),

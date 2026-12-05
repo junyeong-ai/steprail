@@ -46,8 +46,10 @@ pub(crate) enum Publishing {
         issue: Option<String>,
         take_over: bool,
     },
-    /// Remove the issue's snapshot, whichever checkout wrote it.
-    Clear,
+    /// Remove the issue's snapshot, whichever checkout wrote it, and withdraw the scope notices it
+    /// put on other issues, finished or not: `issue`'s, from any checkout of its repository, or
+    /// else the one the current branch records.
+    Clear { issue: Option<String> },
 }
 
 /// What a publish did.
@@ -429,14 +431,26 @@ fn publish_worktree(
     let Some(_held) = hold(git)? else {
         return Ok(Outcome::Busy);
     };
+    if let Publishing::Clear { issue: Some(key) } = publishing {
+        let issue = reads.multica.issue(key)?;
+        issue_branch::in_repository(&issue, &reads.repository)?;
+        return clear(reads, &issue, now);
+    }
     let Some(branch) = git.current_branch()? else {
         return Ok(Outcome::Nothing(Nothing::Detached));
     };
-    let asked = match publishing {
+    let (valid_for, asked, take_over) = match publishing {
         Publishing::Work {
-            issue: Some(key), ..
-        } => Some(key.as_str()),
-        Publishing::Work { issue: None, .. } | Publishing::Clear => None,
+            valid_for,
+            issue,
+            take_over,
+        } => (valid_for, issue, take_over),
+        Publishing::Clear { .. } => {
+            return match reads.issue_on(&branch)? {
+                Some(issue) => clear(reads, &issue, now),
+                None => Ok(Outcome::Nothing(Nothing::NoIssue { branch })),
+            };
+        }
     };
     let issue = match asked {
         Some(key) => asked_issue(git, reads, key, &branch)?,
@@ -453,14 +467,6 @@ fn publish_worktree(
     if branch == base_branch.name() {
         return Ok(Outcome::Nothing(Nothing::BaseBranch { branch }));
     }
-    let Publishing::Work {
-        valid_for,
-        take_over,
-        ..
-    } = publishing
-    else {
-        return clear(reads, &issue, now);
-    };
     let me = checkout_id(git)?;
     let earlier = Published::of(&issue, now);
     if !take_over {
@@ -1037,6 +1043,12 @@ esac
         }
     }
 
+    fn clearing(issue: Option<&str>) -> Publishing {
+        Publishing::Clear {
+            issue: issue.map(str::to_owned),
+        }
+    }
+
     fn published(root: &Path) -> Snapshot {
         serde_json::from_str(&fs::read_to_string(root.join("meta-steprail.snapshot")).unwrap())
             .unwrap()
@@ -1245,7 +1257,7 @@ esac
         );
 
         assert!(matches!(
-            publish(&checkout, &multica, &Publishing::Clear, at(62)).unwrap(),
+            publish(&checkout, &multica, &clearing(None), at(62)).unwrap(),
             Outcome::Cleared { .. }
         ));
         assert!(!root.path().join("meta-steprail.snapshot").exists());
@@ -1343,6 +1355,43 @@ esac
                 .collect::<Vec<_>>(),
             ["area:orders"]
         );
+    }
+
+    #[test]
+    fn clear_takes_its_issue_from_any_checkout_of_its_repository_and_once_it_is_finished_too() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        let snapshot = root.path().join("meta-steprail.snapshot");
+
+        publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        fs::write(root.path().join("status"), "done").unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &clearing(None), at(1)).unwrap(),
+            Outcome::Cleared { .. }
+        ));
+        assert!(!snapshot.exists());
+
+        fs::write(root.path().join("status"), "todo").unwrap();
+        publish(&checkout, &multica, &work(false), at(2)).unwrap();
+        fs::write(root.path().join("status"), "done").unwrap();
+        git(&work_tree, &["switch", "--quiet", "--detach", "main"]);
+        let Outcome::Cleared { key, .. } =
+            publish(&checkout, &multica, &clearing(Some("APP-12")), at(3)).unwrap()
+        else {
+            panic!("the snapshot of a finished issue named from another branch stayed");
+        };
+        assert_eq!(key.as_ref(), "APP-12");
+        assert!(!snapshot.exists());
+
+        fs::write(
+            root.path().join("meta-steprail.repository"),
+            "example.com/other",
+        )
+        .unwrap();
+        assert!(matches!(
+            publish(&checkout, &multica, &clearing(Some("APP-12")), at(4)),
+            Err(PublishError::Branch(BranchError::OtherRepository { .. }))
+        ));
     }
 
     #[test]
@@ -1618,14 +1667,14 @@ esac
         fs::remove_file(root.path().join("resolved-c-1")).unwrap();
         fs::write(root.path().join("refuse-resolve"), "").unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &Publishing::Clear, at(4)),
+            publish(&checkout, &multica, &clearing(None), at(4)),
             Err(PublishError::Withdrawing { .. })
         ));
         assert_eq!(told()["issue-20"].comment, "c-1");
 
         fs::remove_file(root.path().join("refuse-resolve")).unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &Publishing::Clear, at(5)).unwrap(),
+            publish(&checkout, &multica, &clearing(None), at(5)).unwrap(),
             Outcome::Cleared { .. }
         ));
         assert!(root.path().join("resolved-c-1").exists());
