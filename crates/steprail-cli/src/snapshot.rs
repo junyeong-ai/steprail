@@ -108,6 +108,12 @@ pub(crate) struct Snapshot {
     /// the other issue's id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) told: BTreeMap<String, Notice>,
+    /// The other issues that may hold a live notice of this issue's that `told` does not record, by
+    /// id, with their keys: a publish writes one here before it posts a new notice there, and a
+    /// clear that could not read whether one is live there leaves it. The next publish or clear
+    /// reads that issue's thread for it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) telling: BTreeMap<String, String>,
 }
 
 /// What named a snapshot's scopes.
@@ -165,7 +171,7 @@ pub(crate) struct Notice {
 /// A snapshot whose scopes and handed-over clones alone do not fit.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "the snapshot's scopes, the clones it was handed over from and the issues it told of shared scopes take {size} bytes, more than the {LIMIT} a snapshot may; print fewer scopes"
+    "the snapshot's scopes, the clones it was handed over from and the issues it told or is telling of shared scopes take {size} bytes, more than the {LIMIT} a snapshot may; print fewer scopes"
 )]
 pub(crate) struct Oversized {
     size: usize,
@@ -213,6 +219,7 @@ impl Snapshot {
             && self.paths_shown == other.paths_shown
             && self.handed_over == other.handed_over
             && self.told == other.told
+            && self.telling == other.telling
     }
 
     /// Whether it holds for less than half of `valid_for` after `now`, so that a publish renews it.
@@ -280,6 +287,7 @@ mod tests {
             paths_shown: PathsShown::Listed,
             handed_over: BTreeSet::new(),
             told: BTreeMap::new(),
+            telling: BTreeMap::new(),
         }
     }
 

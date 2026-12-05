@@ -6,7 +6,7 @@
 //! either. It opens with `/note`, so it starts no agent's run, and it changes only by replies and by
 //! its thread's resolution, which any member may make.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
@@ -191,6 +191,30 @@ impl fmt::Display for InZone<'_, Notices> {
     }
 }
 
+/// Writes into `snapshot`'s `telling` each of `others` that [`compare`] is about to post a new
+/// notice on: one whose current snapshot shares scopes with `snapshot` and that `snapshot` records
+/// neither a notice on nor an intent to tell. Returns whether it wrote any, in which case the
+/// publish writes the snapshot before comparing, so that a notice posted and then not recorded is
+/// still looked for.
+pub(crate) fn intend(snapshot: &mut Snapshot, others: &[Issue], now: Timestamp) -> bool {
+    let mut intended = false;
+    for other in others {
+        let id = other.id.as_ref();
+        if snapshot.told.contains_key(id) || snapshot.telling.contains_key(id) {
+            continue;
+        }
+        if let Published::Current(theirs) = Published::of(other, now)
+            && !shared(snapshot, &theirs).is_empty()
+        {
+            snapshot
+                .telling
+                .insert(id.to_owned(), other.key.to_string());
+            intended = true;
+        }
+    }
+    intended
+}
+
 /// Compares `snapshot`, which this publish writes for `issue`, with the snapshots of `others`,
 /// the unfinished issues `issue` is compared with, at `now`, and tells each of them on its issue
 /// what they share, recording in `snapshot.told` each notice it posted and has not withdrawn: a
@@ -201,7 +225,9 @@ impl fmt::Display for InZone<'_, Notices> {
 /// what its checkout holds now is not known. A notice on an issue no longer among `others` is
 /// forgotten unedited: that issue finished, was deleted or is no longer compared, and an edit
 /// would bring it back to its people for nothing. Its own notice on `issue` then holds no more,
-/// and nothing of its publishes will withdraw it, so a reply under it says so.
+/// and nothing of its publishes will withdraw it, so a reply under it says so. An issue
+/// `snapshot.telling` names has its thread read for a notice this issue left unrecorded, which is
+/// recorded while they share scopes and withdrawn once they share none.
 pub(crate) fn compare(
     multica: &Multica,
     issue: &Issue,
@@ -223,15 +249,16 @@ pub(crate) fn compare(
             });
         }
         let told = snapshot.told.get(other.id.as_ref());
-        let due = match told {
-            None => !shared.is_empty(),
-            Some(told) => {
-                shared.is_empty()
-                    || shared
-                        .iter()
-                        .any(|shared| !told.scopes.contains(&shared.scope))
-            }
-        };
+        let due = snapshot.telling.contains_key(other.id.as_ref())
+            || match told {
+                None => !shared.is_empty(),
+                Some(told) => {
+                    shared.is_empty()
+                        || shared
+                            .iter()
+                            .any(|shared| !told.scopes.contains(&shared.scope))
+                }
+            };
         if !due {
             continue;
         }
@@ -241,6 +268,7 @@ pub(crate) fn compare(
                     Some(notice) => snapshot.told.insert(other.id.to_string(), notice),
                     None => snapshot.told.remove(other.id.as_ref()),
                 };
+                snapshot.telling.remove(other.id.as_ref());
                 notices.done.push((other.key.clone(), act));
             }
             Err(error) => notices.failed.push((other.key.clone(), error)),
@@ -260,7 +288,7 @@ fn end_uncompared(
     others: &[Issue],
     notices: &mut Notices,
 ) {
-    let gone = uncompared(snapshot, others);
+    let gone = uncompared(&snapshot.told, &snapshot.telling, others);
     if gone.is_empty() {
         return;
     }
@@ -292,6 +320,7 @@ fn end_uncompared(
             continue;
         }
         snapshot.told.remove(&id);
+        snapshot.telling.remove(&id);
         let act = if theirs.is_empty() {
             Act::Forgot
         } else {
@@ -301,49 +330,68 @@ fn end_uncompared(
     }
 }
 
-/// The notices `snapshot` records on issues that are not among `others`: each issue's id and key.
-fn uncompared(snapshot: &Snapshot, others: &[Issue]) -> Vec<(String, IssueKey)> {
+/// The issues that `told` records a notice on or `telling` names and that are not among `others`:
+/// each issue's id and key.
+fn uncompared(
+    told: &BTreeMap<String, Notice>,
+    telling: &BTreeMap<String, String>,
+    others: &[Issue],
+) -> Vec<(String, IssueKey)> {
     let compared: BTreeSet<&str> = others.iter().map(|other| other.id.as_ref()).collect();
-    snapshot
-        .told
+    let mut recorded: BTreeMap<&str, &str> = telling
         .iter()
-        .filter(|(id, _)| !compared.contains(id.as_str()))
-        .map(|(id, notice)| (id.clone(), IssueKey::from(notice.key.as_str())))
+        .map(|(id, key)| (id.as_str(), key.as_str()))
+        .collect();
+    recorded.extend(
+        told.iter()
+            .map(|(id, notice)| (id.as_str(), notice.key.as_str())),
+    );
+    recorded
+        .into_iter()
+        .filter(|(id, _)| !compared.contains(id))
+        .map(|(id, key)| (id.to_owned(), IssueKey::from(key)))
         .collect()
 }
 
-/// Withdraws every notice `snapshot` records that is on one of `others`, the unfinished issues
-/// `issue` is compared with, as the snapshot is about to be removed. Those on other issues are
-/// forgotten unedited, as [`compare`] forgets them. What could not be withdrawn stays recorded.
+/// Withdraws every notice `issue` keeps live on one of `others`, the unfinished issues it is
+/// compared with, as its snapshot is about to be removed: each one's thread is read, so a notice
+/// `told` does not record is withdrawn too. Those `told` and `telling` name on other issues are
+/// forgotten unedited, as [`compare`] forgets them. An issue whose notices could not be withdrawn
+/// stays in `told`, or else in `telling`, for the next clear or publish to try again.
 pub(crate) fn withdraw_all(
     multica: &Multica,
     issue: &Issue,
-    snapshot: &mut Snapshot,
+    told: &mut BTreeMap<String, Notice>,
+    telling: &mut BTreeMap<String, String>,
     others: &[Issue],
 ) -> Notices {
     let mut notices = Notices::default();
     for other in others.iter().filter(|other| other.id != issue.id) {
-        let Some(told) = snapshot.told.get(other.id.as_ref()).cloned() else {
-            continue;
-        };
-        match settle(multica, issue, other, Some(told), &[]) {
+        let id = other.id.as_ref();
+        let recorded = told.get(id).cloned();
+        let named = recorded.is_some() || telling.contains_key(id);
+        match settle(multica, issue, other, recorded, &[]) {
             Ok((_, act)) => {
-                snapshot.told.remove(other.id.as_ref());
-                notices.done.push((other.key.clone(), act));
+                told.remove(id);
+                telling.remove(id);
+                if named || act != Act::Forgot {
+                    notices.done.push((other.key.clone(), act));
+                }
             }
-            Err(error) => notices.failed.push((other.key.clone(), error)),
+            Err(error) => {
+                if !told.contains_key(id) {
+                    telling.insert(id.to_owned(), other.key.to_string());
+                }
+                notices.failed.push((other.key.clone(), error));
+            }
         }
     }
-    forget_uncompared(snapshot, others, &mut notices);
-    notices
-}
-
-/// Forgets, unedited, the notices `snapshot` records on issues that are not among `others`.
-fn forget_uncompared(snapshot: &mut Snapshot, others: &[Issue], notices: &mut Notices) {
-    for (id, key) in uncompared(snapshot, others) {
-        snapshot.told.remove(&id);
+    for (id, key) in uncompared(told, telling, others) {
+        told.remove(&id);
+        telling.remove(&id);
         notices.done.push((key, Act::Forgot));
     }
+    notices
 }
 
 /// The scopes `ours` and `theirs` both name, in order.
@@ -580,14 +628,16 @@ mod tests {
     use crate::git::CommitSha;
     use crate::snapshot::{CheckoutId, KEY, PathsShown, ScopesFrom};
 
-    /// A `multica` that answers `issue timeline <id>` with `timeline-<id>.json`, or none, posts a
-    /// comment by saving its content in `posted-<n>`, and resolves one. It refuses anything else,
-    /// such as an edit. Each call is appended to `calls`.
+    /// A `multica` that answers `issue timeline <id>` with `timeline-<id>.json`, or none, unless
+    /// `unreadable-<id>` is there, posts a comment by saving its content in `posted-<n>`, and
+    /// resolves one. It refuses anything else, such as an edit. Each call is appended to `calls`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >> "$dir/calls"
 case "$1 $2 $3" in
-  "issue timeline "*) cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
+  "issue timeline "*)
+    [ -f "$dir/unreadable-$3" ] && { echo "unreadable" >&2; exit 1; }
+    cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
   "issue comment add")
     n=$(( $(ls "$dir" | grep -c '^posted-') + 1 ))
     cat > "$dir/posted-$n"
@@ -630,6 +680,7 @@ esac
             paths_shown: PathsShown::Listed,
             handed_over: BTreeSet::new(),
             told: BTreeMap::new(),
+            telling: BTreeMap::new(),
         }
     }
 
@@ -862,6 +913,54 @@ esac
         let removed = compare(&multica, &this, &mut ours, &[issue(3, None)], at(31));
         assert_eq!(removed.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
         assert_withdrawn(root, &calls(root)[before.len()..], "c-9");
+    }
+
+    #[test]
+    fn a_notice_set_out_to_be_posted_is_looked_for_and_clear_withdraws_notices_nothing_records() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let multica = fake(root);
+        let this = issue(1, None);
+        let live = "/note …\n```steprail\nscope-notice version=0 issue=issue-1 state=live\n```\n";
+        let mut ours = snapshot(&[("api:orders", 0)]);
+        let sharing = issue(3, Some(&snapshot(&[("api:orders", 5)])));
+        let telling_3 = BTreeMap::from([("issue-3".to_owned(), "APP-3".to_owned())]);
+
+        assert!(intend(&mut ours, std::slice::from_ref(&sharing), at(6)));
+        assert_eq!(ours.telling, telling_3);
+        assert!(!intend(&mut ours, std::slice::from_ref(&sharing), at(6)));
+
+        // The notice was posted and the snapshot recording it was not written; then the two parted.
+        timeline(root, &[("c-9", live, false)]);
+        let before = calls(root);
+        let parted = compare(
+            &multica,
+            &this,
+            &mut ours,
+            &[issue(3, Some(&snapshot(&[("ui:cart", 5)])))],
+            at(7),
+        );
+        assert_eq!(parted.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
+        assert_withdrawn(root, &calls(root)[before.len()..], "c-9");
+        assert!(ours.telling.is_empty() && ours.told.is_empty());
+
+        timeline(root, &[("c-10", live, false)]);
+        let (mut told, mut telling) = (BTreeMap::new(), BTreeMap::new());
+        let before = calls(root);
+        let cleared = withdraw_all(
+            &multica,
+            &this,
+            &mut told,
+            &mut telling,
+            &[sharing.clone(), issue(4, None)],
+        );
+        assert_eq!(cleared.done, [(IssueKey::from("APP-3"), Act::Withdrew)]);
+        assert_withdrawn(root, &calls(root)[before.len()..], "c-10");
+
+        fs::write(root.join("unreadable-issue-3"), "").unwrap();
+        let unread = withdraw_all(&multica, &this, &mut told, &mut telling, &[sharing]);
+        assert_eq!(unread.failed.len(), 1);
+        assert_eq!(telling, telling_3);
     }
 
     #[test]

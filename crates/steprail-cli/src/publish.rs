@@ -203,17 +203,25 @@ pub(crate) enum PublishError {
         "{key} is published from another checkout, whose snapshot holds for {left:#} more; publish with --take-over to publish it from here, or remove its snapshot with --clear"
     )]
     HeldElsewhere { key: IssueKey, left: SignedDuration },
-    #[error("{}", withdrawing(key, failed))]
+    #[error("{}", withdrawing(key, *kept, failed))]
     Withdrawing {
         key: IssueKey,
+        /// Whether its snapshot stays, naming the issues in `failed`.
+        kept: bool,
         failed: Vec<(IssueKey, NoticeError)>,
     },
 }
 
-/// Why `key`'s snapshot was not removed: the scope notices in `failed` could not be withdrawn.
-fn withdrawing(key: &IssueKey, failed: &[(IssueKey, NoticeError)]) -> String {
+/// Why `key`'s scope notices were not all withdrawn: those on the issues in `failed` could not be,
+/// and its snapshot, when `kept`, stays naming them.
+fn withdrawing(key: &IssueKey, kept: bool, failed: &[(IssueKey, NoticeError)]) -> String {
+    let stays = if kept {
+        ", and its snapshot stays, naming them"
+    } else {
+        ""
+    };
     let mut text = format!(
-        "the snapshot of {key} stays, recording the scope notices that could not be withdrawn; remove it with --clear again:"
+        "the scope notices of {key} on these issues could not be withdrawn{stays}; clear it again to try them:"
     );
     for (other, error) in failed {
         let _ = write!(text, "\n- the notice on {other}: {error}");
@@ -492,56 +500,104 @@ fn publish_worktree(
     issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
     let unlisted = observed.unlisted;
     let earlier = earlier.snapshot();
-    let mut snapshot = observed.snapshot(earlier, me, &base.commit, (now, valid_until), *take_over);
-    let others = reads.beside(&issue)?;
-    let notices = scope_notice::compare(reads.multica, &issue, &mut snapshot, &others, now);
-    let (written, json) = snapshot.fitted()?;
-    if let Some(earlier) = earlier
-        && written.same_work(earlier)
-        && !earlier.wants_renewal(now, *valid_for)
-    {
-        return Ok(Outcome::Unchanged {
+    let snapshot = observed.snapshot(earlier, me, &base.commit, (now, valid_until), *take_over);
+    let (written, notices) = write(reads, &issue, snapshot, earlier, *valid_for, now)?;
+    Ok(match written {
+        Written::Now(snapshot) => Outcome::Published {
             key,
-            until: earlier.valid_until,
+            snapshot,
             notices,
             unlisted,
-        });
+        },
+        Written::Before(until) => Outcome::Unchanged {
+            key,
+            until,
+            notices,
+            unlisted,
+        },
+    })
+}
+
+/// Whether a publish wrote its snapshot.
+enum Written {
+    /// It wrote this one.
+    Now(Snapshot),
+    /// The issue's snapshot already said the same and holds until then, so it wrote nothing.
+    Before(Timestamp),
+}
+
+/// Writes `snapshot` for `issue`, whose metadata holds `earlier`, unless that says the same and
+/// holds for more than half of `valid_for` after `now`, bringing up to date the scope notices on
+/// the issues it is compared with. When it is about to post a new notice, it writes the snapshot
+/// naming that issue first, so that a notice posted and then not recorded is looked for.
+fn write(
+    reads: &mut Reads<'_>,
+    issue: &Issue,
+    mut snapshot: Snapshot,
+    earlier: Option<&Snapshot>,
+    valid_for: SignedDuration,
+    now: Timestamp,
+) -> Result<(Written, Notices), PublishError> {
+    let others = reads.beside(issue)?;
+    let mut stored = earlier.cloned();
+    let intended = scope_notice::intend(&mut snapshot, &others, now);
+    if intended {
+        let (written, json) = snapshot.clone().fitted()?;
+        reads
+            .multica
+            .set_metadata(&issue.id, snapshot::KEY, &json)?;
+        stored = Some(written);
+    }
+    let notices = scope_notice::compare(reads.multica, issue, &mut snapshot, &others, now);
+    let (written, json) = snapshot.fitted()?;
+    if let Some(stored) = stored
+        && written.same_work(&stored)
+        && !stored.wants_renewal(now, valid_for)
+    {
+        let written = if intended {
+            Written::Now(stored)
+        } else {
+            Written::Before(stored.valid_until)
+        };
+        return Ok((written, notices));
     }
     reads
         .multica
         .set_metadata(&issue.id, snapshot::KEY, &json)?;
-    Ok(Outcome::Published {
-        key,
-        snapshot: written,
-        notices,
-        unlisted,
-    })
+    Ok((Written::Now(written), notices))
 }
 
-/// Withdraws the scope notices `issue`'s snapshot records and then removes the snapshot. While a
-/// notice could not be withdrawn, the snapshot stays, recording those that were not.
+/// Withdraws the scope notices `issue` keeps live on the issues it is compared with, recorded or
+/// not, and then removes its snapshot. While a notice could not be withdrawn, the snapshot stays,
+/// naming the issues it is on.
 fn clear(reads: &mut Reads<'_>, issue: &Issue, now: Timestamp) -> Result<Outcome, PublishError> {
     let key = issue.key.clone();
-    let notices = match Published::of(issue, now).snapshot() {
-        Some(earlier) if !earlier.told.is_empty() => {
-            let mut kept = earlier.clone();
-            let others = reads.beside(issue)?;
-            let notices = scope_notice::withdraw_all(reads.multica, issue, &mut kept, &others);
-            if !notices.failed.is_empty() {
-                let (_, json) = kept.fitted()?;
-                reads
-                    .multica
-                    .set_metadata(&issue.id, snapshot::KEY, &json)?;
-                return Err(PublishError::Withdrawing {
-                    key,
-                    failed: notices.failed,
-                });
-            }
-            notices
+    let published = Published::of(issue, now);
+    let mut kept = published.snapshot().cloned();
+    let (mut told, mut telling) = kept
+        .as_ref()
+        .map_or_default(|kept| (kept.told.clone(), kept.telling.clone()));
+    let others = reads.beside(issue)?;
+    let notices =
+        scope_notice::withdraw_all(reads.multica, issue, &mut told, &mut telling, &others);
+    if !notices.failed.is_empty() {
+        if let Some(kept) = &mut kept {
+            kept.told = told;
+            kept.telling = telling;
+            let (_, json) = kept.clone().fitted()?;
+            reads
+                .multica
+                .set_metadata(&issue.id, snapshot::KEY, &json)?;
         }
-        _ => Notices::default(),
-    };
-    reads.multica.delete_metadata(&issue.id, snapshot::KEY)?;
+        return Err(PublishError::Withdrawing {
+            key,
+            kept: kept.is_some(),
+            failed: notices.failed,
+        });
+    }
+    if published != Published::None {
+        reads.multica.delete_metadata(&issue.id, snapshot::KEY)?;
+    }
     Ok(Outcome::Cleared { key, notices })
 }
 
@@ -572,6 +628,7 @@ impl Observed {
         Snapshot {
             handed_over: handed_over(earlier, &me, take_over),
             told: earlier.map_or_else(BTreeMap::new, |earlier| earlier.told.clone()),
+            telling: earlier.map_or_else(BTreeMap::new, |earlier| earlier.telling.clone()),
             checkout: me,
             published_at: now,
             valid_until,
@@ -920,8 +977,8 @@ mod tests {
     /// `meta-<key>` beside it and whose status is `status` when that file is there. A listing
     /// filtered by a branch or a repository lists APP-12 when it records that one, and a listing
     /// by the repository adds what `others` holds after a comma. A timeline is
-    /// `timeline-<id>.json`, or none; a comment posted is saved in `posted-<n>`, and one resolved
-    /// leaves `resolved-<id>` unless `refuse-resolve` is there. Each call is appended to `calls`, and
+    /// `timeline-<id>.json`, or none; a comment posted is saved in `posted-<n>` unless `refuse-post`
+    /// is there, and one resolved leaves `resolved-<id>` unless `refuse-resolve` is there. Each call is appended to `calls`, and
     /// each metadata write to `writes` as its verb and key.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
@@ -952,6 +1009,7 @@ case "$1 $2" in
   "issue comment")
     case "$3" in
       add)
+        [ -f "$dir/refuse-post" ] && { echo "refused" >&2; exit 1; }
         n=$(( $(ls "$dir" | grep -c '^posted-') + 1 ))
         cat > "$dir/posted-$n"
         printf '{"id": "c-%s", "revision": 1}' "$n" ;;
@@ -1581,28 +1639,71 @@ esac
         assert_eq!(calls().lines().count(), 6, "{}", calls());
     }
 
+    /// Lists APP-20 among the unfinished issues recording the repository, with a snapshot that
+    /// holds and names `scopes` when there are any.
+    fn other_issue(root: &Path, scopes: Option<&str>) {
+        let metadata = scopes.map_or_else(
+            || serde_json::json!({}),
+            |scopes| {
+                let snapshot = serde_json::json!({
+                    "checkout": "c9", "published_at": "2026-12-04T09:00:00Z",
+                    "valid_until": "2999-01-01T00:00:00Z", "base": "b".repeat(40),
+                    "scopes": {scopes: "2026-12-04T09:00:00Z"}, "paths": [], "paths_total": 0,
+                });
+                serde_json::json!({"steprail.snapshot": snapshot.to_string()})
+            },
+        );
+        let issue = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "number": 20, "title": "Orders",
+            "description": null, "status": "todo", "project_id": null, "metadata": metadata});
+        fs::write(root.join("others"), format!(", {issue}")).unwrap();
+    }
+
+    #[test]
+    fn a_publish_writes_whom_it_sets_out_to_tell_before_it_posts_so_a_lost_notice_is_looked_for() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        other_issue(root.path(), Some("area:orders"));
+        fs::write(root.path().join("refuse-post"), "").unwrap();
+
+        let failed = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        assert!(matches!(failed, Outcome::Published { .. }));
+        assert_eq!(failed.failed_notices(), 1);
+        assert_eq!(writes(root.path()), "set steprail.snapshot\n");
+        let intent = published(root.path());
+        assert_eq!(
+            (
+                intent.telling.get("issue-20").map(String::as_str),
+                intent.told.len()
+            ),
+            (Some("APP-20"), 0)
+        );
+
+        fs::remove_file(root.path().join("refuse-post")).unwrap();
+        let told = publish(&checkout, &multica, &work(false), at(1)).unwrap();
+        assert!(
+            said(&told).contains("\nTold APP-20 on its issue"),
+            "{told:?}"
+        );
+        let recorded = published(root.path());
+        assert!(recorded.telling.is_empty());
+        assert_eq!(recorded.told["issue-20"].comment, "c-1");
+        let calls = fs::read_to_string(root.path().join("calls")).unwrap();
+        let first_write = calls
+            .find("issue metadata set issue-9 --key steprail.snapshot")
+            .unwrap();
+        let first_post = calls.find("issue comment add issue-20 ").unwrap();
+        assert!(first_write < first_post, "{calls}");
+    }
+
     #[test]
     fn a_publish_tells_the_issues_sharing_its_scopes_and_clear_withdraws_what_it_told_first() {
         let root = tempfile::tempdir().unwrap();
         let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
         fs::create_dir_all(work_tree.join("src/orders")).unwrap();
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
-        let other = |scopes: Option<&str>| {
-            let metadata = scopes.map_or_else(
-                || serde_json::json!({}),
-                |scopes| {
-                    let snapshot = serde_json::json!({
-                        "checkout": "c9", "published_at": "2026-12-04T09:00:00Z",
-                        "valid_until": "2999-01-01T00:00:00Z", "base": "b".repeat(40),
-                        "scopes": {scopes: "2026-12-04T09:00:00Z"}, "paths": [], "paths_total": 0,
-                    });
-                    serde_json::json!({"steprail.snapshot": snapshot.to_string()})
-                },
-            );
-            let issue = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "number": 20, "title": "Orders",
-                "description": null, "status": "todo", "project_id": null, "metadata": metadata});
-            fs::write(root.path().join("others"), format!(", {issue}")).unwrap();
-        };
+        let other = |scopes| other_issue(root.path(), scopes);
         let told = || published(root.path()).told;
 
         other(Some("area:orders"));
