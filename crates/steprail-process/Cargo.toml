@@ -1,6 +1,6 @@
 [package]
 name = "steprail-process"
-description = "Running a command within a time limit, killing it and every process it started once it runs past"
+description = "Running a command within a time limit, killing it and every process it started once it runs past or the process running it is told to end"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 nix.workspace = true
+signal-hook.workspace = true
 tempfile.workspace = true
 
 [lints]

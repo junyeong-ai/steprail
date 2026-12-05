@@ -4,6 +4,7 @@
 //! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
 //! a question for it, and `steprail new-comments` prints what was said since the checkout last read.
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -41,6 +42,8 @@ enum Command {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
+    steprail_process::end_commands_on_termination()
+        .context("cannot catch the signals that end it")?;
     match Cli::parse().command {
         Command::Mcp(args) => steprail_cli::serve_step_tools(&args).await?,
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),

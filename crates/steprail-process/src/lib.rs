@@ -1,21 +1,64 @@
 //! Running a command within a time limit. The command runs in a process group of its own, and once
 //! it runs past its limit the whole group is killed, so no process it started outlives it. Its
 //! input and output go through files rather than pipes, so a command that writes more than a pipe
-//! holds never waits on a reader while its limit runs.
+//! holds never waits on a reader while its limit runs. A process that calls
+//! [`end_commands_on_termination`] kills those groups too when it is told to end.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
 
 /// How often a running command is looked at.
 const POLL: Duration = Duration::from_millis(50);
+
+/// The signals that tell a process to end, which [`end_commands_on_termination`] answers.
+const TERMINATING: [i32; 3] = [SIGTERM, SIGINT, SIGHUP];
+
+/// The process groups of the commands running now, by the ids of their leaders. A leader is added
+/// as it is spawned and removed as it is reaped, both under this lock, so the group of a command
+/// that was reaped, whose id another process may take, is never killed.
+static RUNNING: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+
+fn running() -> MutexGuard<'static, BTreeSet<i32>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends this process on SIGTERM, SIGINT or SIGHUP with the status `128 + signal`, after killing
+/// the process group of every command [`run_within`] is running, so that nothing a caller stopped
+/// it in the middle of goes on writing. Call it at the start of `main`. The signals are caught
+/// rather than blocked, since a child inherits a blocked signal through the standard library's
+/// spawn and exec, while a caught one is reset when the child's program starts. SIGKILL cannot be
+/// answered; a caller with a deadline sends SIGTERM and waits for the process to end.
+///
+/// # Errors
+///
+/// Returns why the signals could not be caught or the thread that answers them started.
+pub fn end_commands_on_termination() -> io::Result<()> {
+    let mut signals = Signals::new(TERMINATING)?;
+    thread::Builder::new()
+        .name("termination".to_owned())
+        .spawn(move || {
+            if let Some(signal) = signals.forever().next() {
+                let running = running();
+                for leader in running.iter() {
+                    let _gone = killpg(Pid::from_raw(*leader), Signal::SIGKILL);
+                }
+                std::process::exit(128 + signal);
+            }
+        })?;
+    Ok(())
+}
 
 /// How a command bounded by a time limit ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,16 +85,27 @@ pub enum Captured {
 ///
 /// Returns why the command could not be started or waited for.
 pub fn run_within(command: &mut Command, limit: Duration) -> io::Result<Finished> {
-    let mut child = command.process_group(0).spawn()?;
+    let mut child = {
+        let mut running = running();
+        let child = command.process_group(0).spawn()?;
+        running.insert(leader(&child));
+        child
+    };
     let deadline = Instant::now() + limit;
     loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Finished::Exited(status));
+        {
+            let mut running = running();
+            if let Some(status) = child.try_wait()? {
+                running.remove(&leader(&child));
+                return Ok(Finished::Exited(status));
+            }
         }
         let now = Instant::now();
         if now >= deadline {
             kill_group(&child)?;
+            let mut running = running();
             child.wait()?;
+            running.remove(&leader(&child));
             return Ok(Finished::TimedOut);
         }
         thread::sleep(POLL.min(deadline - now));
@@ -106,11 +160,15 @@ fn read_back(mut file: File) -> io::Result<Vec<u8>> {
 /// Kills the process group `child` leads. The child has not been waited for, so its id still
 /// names that group and no other.
 fn kill_group(child: &Child) -> io::Result<()> {
-    let leader = i32::try_from(child.id()).expect("a process id fits in pid_t");
-    match killpg(Pid::from_raw(leader), Signal::SIGKILL) {
+    match killpg(Pid::from_raw(leader(child)), Signal::SIGKILL) {
         Ok(()) | Err(Errno::ESRCH) => Ok(()),
         Err(errno) => Err(io::Error::from(errno)),
     }
+}
+
+/// The id of the process `child` is, which leads its own process group.
+fn leader(child: &Child) -> i32 {
+    i32::try_from(child.id()).expect("a process id fits in pid_t")
 }
 
 #[cfg(test)]
