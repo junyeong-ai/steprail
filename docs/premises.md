@@ -427,6 +427,29 @@ Playwright가 내려받은 `chrome-headless-shell`이다.
 - 브라우저 시험 도구가 띄우는 Chrome. 이 측정은 Chrome을 직접 띄웠다.
 - Multica의 맡긴 실행에서 같은 명령. 이 측정은 래퍼의 설정을 재현했다.
 
+### 샌드박스 밖 재실행과 리뷰어
+
+2026-12-05, 위 절과 같은 재현에서 샌드박스가 막은 명령을 에이전트가 샌드박스 밖에서 다시 돌리게 하고, 그 재실행을 각 에이전트 CLI의
+리뷰어가 판정하게 했다. Codex는 데몬처럼 `codex app-server`에 붙는 시험 클라이언트로 돌렸다. 이 클라이언트는 `thread/start`에 승인
+설정을 비워 보내고, 승인 요청이 오면 거절하고 기록만 한다. 항목마다 한 번이다.
+
+| 확인한 것 | 확인한 때 | 방법 | 결과 |
+| --- | --- | --- | --- |
+| Codex 리뷰어가 판정하는 곳 | 2026-12-05 Codex 0.174.0 | 실행 | 래퍼의 권한 프로필에 `approval_policy="on-request"`와 `approvals_reviewer="auto_review"`를 더했다. 재실행은 `item/autoApprovalReview/started`와 `completed` 알림(`decisionSource: agent`)으로 Codex 안에서 판정됐고, 클라이언트에는 승인 요청이 한 번도 오지 않았다 |
+| Codex의 재실행이 푸는 것 | 2026-12-05 Codex 0.174.0 | 실행 | 리뷰어가 허락한 홈 쓰기(`touch ~/<파일>`)는 됐다. 허락된 Chrome 재실행은 같은 mach 오류로 죽었다. `none`으로 둔 `~/.multica`는 첫 시도가 "Operation not permitted"였고, 모델은 권한 프로필이 이 경로의 재실행을 금한다며 재실행을 청하지 않았다 |
+| Codex 리뷰어의 판정 지침 | 2026-12-05 Codex 0.174.0 | 코드 | 실행 파일에 든 지침은 대화의 user와 developer 메시지, `AGENTS.md`, `request_user_input`의 답만 신뢰해 사용자 승인을 정한다. 위험도 low와 medium은 승인과 관계없이 허락하고, critical(자격 유출, 큰 파괴)은 거절한다 |
+| Multica 데몬과 Codex 리뷰어 | 2026-12-05 소스 v0.14.1+1 | 코드 | `thread/start`는 `approvalPolicy`와 `sandbox`를 비워 보낸다. 데몬은 `item/autoApprovalReview/completed`를 받아, 리뷰어가 429로 두 번 잇달아 실패하면 실행을 실패로 끝낸다(`server/pkg/agent/codex.go`의 `codexGuardianRateLimitCircuit`) |
+| Claude Code의 샌드박스 밖 재실행 | 2026-12-05 Claude Code 2.1.337 | 실행 | 래퍼의 설정에서 `allowUnsandboxedCommands`만 `true`로 바꾸고 `-p --permission-mode auto --model claude-sonnet-5-5`로 띄웠다. Chrome과 홈 쓰기는 샌드박스에서 막힌 뒤 `dangerouslyDisableSandbox: true`로 다시 돌아 됐다. `ls -la ~/.multica`와, 가린 파일의 경로를 변수로 나눠 적은 `cat`은 실행 전에 권한 단계에서 거절됐다. 거부 규칙과 분류기 가운데 어느 쪽이 거절했는지는 결과에 나오지 않는다 |
+| `auto` 모드의 MCP 도구 호출 | 2026-12-05 Claude Code 2.1.337 | 실행 | 커밋하고 push한다고 설명한 시험 MCP 도구 `finish_step`을, 허용 규칙이 없을 때도 `permissions.allow`에 `mcp__steprail`을 두었을 때도 막지 않았다 |
+
+확인하지 않은 것:
+
+- `auto` 모드를 쓸 수 없는 계정이나 모델에서 `--permission-mode auto`로 띄운 Claude Code의 동작.
+- Claude Code의 샌드박스 밖 재실행에 `sandbox.credentials`가 적용되는지. 가린 경로를 읽는 명령이 실행 전에 거절되어 가리지 못했다.
+- 자기 로그인을 스스로 읽는 프로그램(`kubectl`, `gcloud`)을 Claude Code가 샌드박스 밖에서 돌리려 할 때 분류기의 판정.
+- Codex가 `none` 경로의 재실행을 실행 단계에서도 막는지.
+- Multica의 맡긴 실행에서 이 설정.
+
 ### MCP 서버와 안내
 
 Codex의 instructions와 리소스는 2026-12-04 Codex 0.173.0으로 확인했다. 빈 git 폴더에서 `codex exec`를 읽기 전용 샌드박스로 띄우고,
@@ -628,6 +651,7 @@ Codex 0.174.0(`codex exec`, `workspace-write`, 안내서의 `-c` 플래그)이 �
 
 - **소스 v0.13.0+51**: 2026-11-29에 읽은 Multica 저장소의 커밋 `ad746a6`. v0.13.0 뒤 51번째 커밋이고 v0.14.0에 들어 있다.
 - **소스 v0.14.0**, **소스 v0.14.1**: 그 태그(`3d2dbf62a`, `49e38a0`)의 소스.
+- **소스 v0.14.1+1**: 2026-12-05에 읽은 커밋 `dc72cd3d8`. v0.14.1 뒤 첫 커밋이다.
 - **로컬 v0.13.0**: 2026-11-29 이 기계에 자체 호스팅한 Multica(공식 backend와 web 이미지, 리비전 `35b54a3`, HTTP)와 `multica` CLI
   v0.13.0. 워크스페이스에 member 둘(owner와 리뷰어)을 두었다. 데몬은 이 기계에서 owner로 돌렸고, 커스텀 런타임 프로필 `steprail-claude`,
   `steprail-codex`, `steprail-smoke`와 각 런타임의 에이전트를 등록했다. 시험 저장소는 로컬 HTTP git 서버에 두었고, 데몬의 작업 폴더
