@@ -377,11 +377,20 @@ pub(crate) struct PictureComparison {
     pub(crate) differ: Vec<Differs>,
     /// The places and states pictured the same at both commits, in order.
     pub(crate) same: Vec<(String, String)>,
-    /// The copied images, as paths inside the folder, for the CLI to attach.
-    pub(crate) files: Vec<String>,
 }
 
 impl PictureComparison {
+    /// The copied images of the first `shown` places and states that differ, as paths inside the
+    /// folder they were copied into, for the CLI to attach.
+    pub(crate) fn files(&self, shown: usize) -> Vec<String> {
+        self.differ
+            .iter()
+            .take(shown)
+            .flat_map(|differs| [differs.base.clone(), differs.step.clone()])
+            .flatten()
+            .collect()
+    }
+
     /// How many places and states changed, were added and were removed.
     pub(crate) fn counts(&self) -> (usize, usize, usize) {
         let count = |test: fn(&Differs) -> bool| self.differ.iter().filter(|d| test(d)).count();
@@ -415,14 +424,13 @@ pub(crate) fn compare(base: &[Taken], step: &[Taken], dir: &Path) -> io::Result<
             continue;
         }
         let number = comparison.differ.len() + 1;
-        let mut copy = |side: &str, taken: Option<&Taken>| -> io::Result<Option<String>> {
+        let copy = |side: &str, taken: Option<&Taken>| -> io::Result<Option<String>> {
             let Some(taken) = taken else {
                 return Ok(None);
             };
             let name = format!("{side}/{number}.{}", taken.format.extension());
             fs::create_dir_all(dir.join(side))?;
             fs::copy(&taken.path, dir.join(&name))?;
-            comparison.files.push(name.clone());
             Ok(Some(name))
         };
         let base = copy("base", before)?;
@@ -546,9 +554,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            comparison.files,
+            comparison.files(3),
             ["step/1.png", "base/2.png", "base/3.png", "step/3.png"]
         );
+        assert_eq!(comparison.files(2), ["step/1.png", "base/2.png"]);
         assert_eq!(
             fs::read(shown.path().join("step/3.png")).unwrap(),
             b"\x89PNG\r\n\x1a\nnew"

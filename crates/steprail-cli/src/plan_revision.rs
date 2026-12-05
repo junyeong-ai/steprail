@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use steprail_contract::Approver;
-use steprail_multica::{Comment, CommentId, IssueId, IssueKey, TimelineEntry};
+use steprail_multica::{COMMENT_MAX_CHARS, Comment, CommentId, IssueId, IssueKey, TimelineEntry};
 
 use crate::issue_comment::{self, Ask};
 use crate::{marker, sha256};
@@ -394,9 +394,22 @@ pub(crate) fn render(draft: &Draft<'_>, previous: Option<&PlanRevision>) -> Stri
         }
     }
     if let Some(previous) = previous {
-        write_changes(&mut text, requirements, *sources, plan, related, previous);
+        let shown = changes(draft, previous, Diff::Shown);
+        if text.chars().count() + shown.chars().count() > COMMENT_MAX_CHARS {
+            text.push_str(&changes(draft, previous, Diff::Left));
+        } else {
+            text.push_str(&shown);
+        }
     }
     text
+}
+
+/// Whether a revision's comment shows how its plan differs from the revision before.
+#[derive(Clone, Copy)]
+enum Diff {
+    Shown,
+    /// Left out, since with it the comment is longer than Multica takes.
+    Left,
 }
 
 /// How the marker names `approver`.
@@ -414,17 +427,28 @@ fn approver_named(name: &str) -> Option<Approver> {
     }
 }
 
-/// What changed from `previous`: the plan's lines as a diff, and the relations added and dropped.
-fn write_changes(
-    text: &mut String,
-    requirements: &Requirements,
-    sources: Option<&Sources>,
-    plan: &str,
-    related: &[Related],
-    previous: &PlanRevision,
-) {
+/// What changed from `previous`: the plan's lines as a diff, or that they changed when the diff is
+/// left out, and the relations added and dropped.
+fn changes(draft: &Draft<'_>, previous: &PlanRevision, shown: Diff) -> String {
+    let Draft {
+        requirements,
+        sources,
+        plan,
+        related,
+        ..
+    } = draft;
+    let (requirements, sources, plan, related) = (*requirements, *sources, *plan, *related);
+    let mut changes = String::new();
+    let text = &mut changes;
     let _ = writeln!(text, "\n#### 리비전 {}에서 바뀐 것", previous.number);
-    if previous.plan != plan {
+    if previous.plan != plan
+        && let Diff::Left = shown
+    {
+        let _ = writeln!(
+            text,
+            "\n플랜이 바뀌었습니다. 차이를 함께 실으면 댓글이 Multica가 받는 길이를 넘어 싣지 않았습니다."
+        );
+    } else if previous.plan != plan {
         let diff =
             similar::TextDiff::from_lines(format!("{}\n", previous.plan), format!("{plan}\n"))
                 .unified_diff()
@@ -462,6 +486,7 @@ fn write_changes(
     if !dropped.is_empty() {
         let _ = writeln!(text, "- 관련 작업에서 뺀 것: {}", dropped.join(", "));
     }
+    changes
 }
 
 /// A code fence longer than any run of backticks in `text`, so nothing inside closes it.
@@ -650,6 +675,38 @@ mod tests {
             related,
             approval,
         }
+    }
+
+    #[test]
+    fn a_revision_leaves_out_the_diff_that_would_make_it_longer_than_multica_takes() {
+        let requirements = Requirements::of("Sign in with Google.");
+        let lines = |word: &str| {
+            (0..1_500).fold(String::new(), |mut text, line| {
+                let _ = writeln!(text, "- {word} {line} of the sign-in route");
+                text
+            })
+        };
+        let before = lines("step");
+        let first = render(&draft(1, &requirements, &before, &[], None), None);
+        let posted = revisions(&[comment("c1", &first, false)])
+            .unwrap()
+            .remove(0);
+        let after = lines("stage");
+        let small = render(
+            &draft(2, &requirements, "1. Add the route.", &[], None),
+            Some(&posted),
+        );
+        assert!(small.contains("```diff\n"), "a diff that fits is shown");
+
+        let large = render(&draft(2, &requirements, &after, &[], None), Some(&posted));
+        assert!(large.chars().count() <= COMMENT_MAX_CHARS);
+        assert!(!large.contains("```diff"));
+        assert!(
+            large.contains("차이를 함께 실으면 댓글이 Multica가 받는 길이를 넘어 싣지 않았습니다.")
+        );
+        let read =
+            revisions(&[comment("c1", &first, false), comment("c2", &large, false)]).unwrap();
+        assert_eq!(read[1].plan, after.trim_end());
     }
 
     #[test]

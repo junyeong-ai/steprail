@@ -12,8 +12,9 @@ use steprail_contract::{
     PicturesCommand, PlanRevisionTrailers, RepoContract, StepTrailers,
 };
 use steprail_multica::{
-    Actor, Assignee, Comment, CommentId, Issue, IssueKey, Multica, MulticaError, NewAssignee,
-    NewIssue, RepositoryIdentity, RunContext, RunId, RunStart, StatusKey, TimelineEntry,
+    Actor, Assignee, COMMENT_MAX_CHARS, Comment, CommentId, Issue, IssueKey, Multica, MulticaError,
+    NewAssignee, NewIssue, RepositoryIdentity, RunContext, RunId, RunStart, StatusKey,
+    TimelineEntry,
 };
 use tempfile::TempDir;
 
@@ -175,6 +176,10 @@ pub(crate) enum StepError {
     },
     #[error("the step title is blank or spans lines; it becomes the commit subject")]
     Title,
+    #[error(
+        "the step's title and summary are {chars} characters long, but its step report holds at most {most} of them; shorten the summary"
+    )]
+    Summary { chars: usize, most: usize },
     #[error("the trailer `{key}` cannot be written: {reason}. Nothing was committed")]
     Trailer { key: String, reason: &'static str },
     #[error("HEAD is detached, so there is no branch to commit the step on")]
@@ -1045,10 +1050,7 @@ impl StepTools {
         repository_trailers: &[RepositoryTrailer],
         agent_cli: Option<&AgentCli>,
     ) -> Result<String, StepError> {
-        let title = title.trim();
-        if title.is_empty() || title.contains('\n') {
-            return Err(StepError::Title);
-        }
+        let title = step_title(title, summary)?;
         let repository_lines = repository_trailers
             .iter()
             .map(RepositoryTrailer::line)
@@ -1232,7 +1234,7 @@ impl StepTools {
             let _ = match self.multica.comment(
                 &linked.issue.id,
                 linked.reply_to.as_ref(),
-                &report.to_string(),
+                &report.fitted().0,
             ) {
                 Ok(_) => write!(
                     told,
@@ -1364,11 +1366,9 @@ impl StepTools {
             }),
             sources: drift,
         };
-        let posted = self.multica.comment(
-            &linked.issue.id,
-            linked.reply_to.as_ref(),
-            &report.to_string(),
-        );
+        let posted =
+            self.multica
+                .comment(&linked.issue.id, linked.reply_to.as_ref(), &report.fitted());
         let mut told = tell_handed_over(
             &report,
             posted.map(drop),
@@ -1415,21 +1415,18 @@ impl StepTools {
         report: &StepReport<'_>,
         pictured: Option<&Result<(TempDir, PictureComparison), Unpictured>>,
     ) -> Result<(), MulticaError> {
+        let (content, attached) = report.fitted();
         match pictured {
-            Some(Ok((shown, comparison))) if !comparison.files.is_empty() => {
-                self.multica.comment_attaching(
-                    &linked.issue.id,
-                    linked.reply_to.as_ref(),
-                    &report.to_string(),
-                    shown.path(),
-                    &comparison.files,
-                )
-            }
-            _ => self.multica.comment(
+            Some(Ok((shown, _))) if !attached.is_empty() => self.multica.comment_attaching(
                 &linked.issue.id,
                 linked.reply_to.as_ref(),
-                &report.to_string(),
+                &content,
+                shown.path(),
+                &attached,
             ),
+            _ => self
+                .multica
+                .comment(&linked.issue.id, linked.reply_to.as_ref(), &content),
         }
         .map(drop)
     }
@@ -1702,6 +1699,22 @@ impl StepTools {
 
 /// The commits of `commits`, newest first, before the first step commit of `issue` among them,
 /// that carry no `Steprail-Issue` trailer. A commit with another issue's trailer is a step commit
+/// `title` trimmed, refused when it cannot be a commit subject or when it and `summary` leave the
+/// step report no room for its own lines in a Multica comment: a step's report is posted after its
+/// commit, which keeps them.
+fn step_title<'t>(title: &'t str, summary: &str) -> Result<&'t str, StepError> {
+    let title = title.trim();
+    if title.is_empty() || title.contains('\n') {
+        return Err(StepError::Title);
+    }
+    let chars = title.chars().count() + summary.trim().chars().count();
+    let most = COMMENT_MAX_CHARS - step_report::REPORT_ROOM;
+    if chars > most {
+        return Err(StepError::Summary { chars, most });
+    }
+    Ok(title)
+}
+
 /// of that issue, as on a branch stacked on another, and is not counted.
 fn outside_commits(commits: &[LoggedCommit], issue: &str) -> Vec<LoggedCommit> {
     commits
@@ -2840,6 +2853,17 @@ esac
         assert!(
             described.starts_with("21 other unfinished issues"),
             "{described}"
+        );
+        let unreportable = "요".repeat(COMMENT_MAX_CHARS - step_report::REPORT_ROOM);
+        assert!(matches!(
+            tools.finish_step("Add the form", &unreportable, &[], None),
+            Err(StepError::Summary { most, .. })
+                if most == COMMENT_MAX_CHARS - step_report::REPORT_ROOM
+        ));
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..HEAD"]),
+            "0\n",
+            "a step whose report cannot be posted is not committed"
         );
         tools.finish_step("Add the form", "", &[], None).unwrap();
         let report = fs::read_to_string(root.path().join("comment.md")).unwrap();

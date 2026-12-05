@@ -12,9 +12,6 @@ use crate::scope_notice::SharedScope;
 use crate::work_in_flight::Unknown;
 use steprail_multica::{IssueKey, TimelineEntry};
 
-/// How many outside commits, or places pictured the same, a step report lists before it only
-/// counts the rest.
-const LISTED: usize = 20;
 /// The version of the `step-report` marker's form this Steprail writes and reads.
 const VERSION: u32 = 0;
 /// The kind of the marker that ends a step report.
@@ -92,56 +89,95 @@ pub(crate) enum Push {
     Failed,
 }
 
+/// What a step report's own lines take at most, in code points, with every list cut to its count:
+/// its headline, fields, check table, section headings and marker. A step's title and summary leave
+/// this much of a Multica comment for them.
+pub(crate) const REPORT_ROOM: usize = 8_192;
+
+/// The report with every list cut to its longest length.
 impl fmt::Display for StepReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let headline = match self.push {
-            Push::Pushed => format!("단계를 마쳤습니다: {}", self.title),
+        Listed {
+            report: self,
+            most: issue_comment::LIST_LENGTHS[0],
+        }
+        .fmt(f)
+    }
+}
+
+impl StepReport<'_> {
+    /// The report as a Multica comment holds it, each list cut to as many entries as fit, with the
+    /// pictures the rows it shows link, which are attached to it.
+    pub(crate) fn fitted(&self) -> (String, Vec<String>) {
+        let attached = |most| match &self.pictures {
+            Some(Pictures::Compared(comparison)) => comparison.files(most),
+            Some(Pictures::Unpictured(_)) | None => Vec::new(),
+        };
+        let listed = |most| Listed { report: self, most }.to_string();
+        let most = issue_comment::list_length(|most| {
+            listed(most).chars().count() + attached(most).len() * issue_comment::ATTACHED_ROOM
+        });
+        (listed(most), attached(most))
+    }
+}
+
+/// A step report with each list cut to at most `most` entries, the rest counted.
+struct Listed<'r, 'a> {
+    report: &'r StepReport<'a>,
+    most: usize,
+}
+
+impl fmt::Display for Listed<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { report: this, most } = *self;
+        let headline = match this.push {
+            Push::Pushed => format!("단계를 마쳤습니다: {}", this.title),
             Push::Failed => format!(
                 "단계를 커밋했지만 원격 저장소에 올리지 못했습니다: {}",
-                self.title
+                this.title
             ),
         };
         let ask = Ask {
             label: "확인할 것",
-            items: self.to_check(),
+            items: this.to_check(most),
         };
         f.write_str(&issue_comment::opening(&headline, &[ask]))?;
-        if !self.summary.trim().is_empty() {
-            writeln!(f, "{}\n", self.summary.trim())?;
+        if !this.summary.trim().is_empty() {
+            writeln!(f, "{}\n", this.summary.trim())?;
         }
         writeln!(
             f,
             "- 커밋: `{}`, 브랜치 `{}`",
-            self.commit.short(),
-            self.branch
+            this.commit.short(),
+            this.branch
         )?;
-        match self.plan {
+        match this.plan {
             None => {}
             Some(Plan::Posted { number }) => writeln!(f, "- 플랜: 리비전 {number}")?,
             Some(Plan::Approved { number, by }) => {
                 writeln!(f, "- 플랜: 리비전 {number}, 승인한 사람 {by}")?;
             }
         }
-        match self.push {
+        match this.push {
             Push::Pushed => writeln!(f, "- push: 원격 저장소에 올렸습니다.")?,
             Push::Failed => writeln!(f, "- push: 올리지 못했습니다.")?,
         }
-        match self.agent_cli {
+        match this.agent_cli {
             Some(agent) => writeln!(f, "- 에이전트 CLI: {} {}", agent.shown, agent.version)?,
             None => writeln!(f, "- 에이전트 CLI: 알리지 않음")?,
         }
-        checks(f, &self.checks)?;
-        overlaps(f, self.overlaps.as_ref())?;
-        sharing(f, self.overlaps.as_ref())?;
-        outside_commits(f, self.outside_commits)?;
-        let pictured = match &self.pictures {
+        checks(f, &this.checks)?;
+        overlaps(f, this.overlaps.as_ref(), most)?;
+        sharing(f, this.overlaps.as_ref(), most)?;
+        outside_commits(f, this.outside_commits, most)?;
+        let pictured = match &this.pictures {
             None => "none",
             Some(Pictures::Unpictured(reason)) => {
                 writeln!(f, "\n#### 사진\n\n{reason}")?;
                 "unpictured"
             }
             Some(Pictures::Compared(comparison)) => {
-                pictures(f, comparison)?;
+                pictures(f, comparison, most)?;
                 "compared"
             }
         };
@@ -152,9 +188,9 @@ impl fmt::Display for StepReport<'_> {
                 KIND,
                 &format!(
                     "version={VERSION} commit={} base={} pictures={pictured}{}",
-                    self.commit,
-                    self.base,
-                    self.agent_cli.map_or_else(String::new, agent_fields)
+                    this.commit,
+                    this.base,
+                    this.agent_cli.map_or_else(String::new, agent_fields)
                 )
             )
         )
@@ -230,8 +266,9 @@ pub(crate) fn pictured(timeline: &[TimelineEntry], commit: &CommitSha) -> Pictur
 }
 
 impl StepReport<'_> {
-    /// What the people following the issue should look into: what did not go as a step should.
-    fn to_check(&self) -> Vec<String> {
+    /// What the people following the issue should look into: what did not go as a step should,
+    /// naming at most `most` other issues of each kind.
+    fn to_check(&self, most: usize) -> Vec<String> {
         let mut items = Vec::new();
         if let Some(drift) = self.sources {
             items.push(format!(
@@ -254,19 +291,17 @@ impl StepReport<'_> {
         if let Some(Overlaps::Gathered { overlapping, .. }) = &self.overlaps
             && !overlapping.is_empty()
         {
-            let keys: Vec<String> = overlapping.iter().map(|(key, _)| key.to_string()).collect();
             items.push(format!(
                 "함께 바꾼 경로가 있는 진행 중인 다른 이슈: {}.",
-                keys.join(", ")
+                named(overlapping.iter().map(|(key, _)| key), issues_shown(most))
             ));
         }
         if let Some(Overlaps::Gathered { sharing, .. }) = &self.overlaps
             && !sharing.is_empty()
         {
-            let keys: Vec<String> = sharing.iter().map(|(key, _)| key.to_string()).collect();
             items.push(format!(
                 "범위를 함께 내는 진행 중인 다른 이슈: {}.",
-                keys.join(", ")
+                named(sharing.iter().map(|(key, _)| key), issues_shown(most))
             ));
         }
         items
@@ -290,8 +325,13 @@ fn checks(f: &mut fmt::Formatter<'_>, checks: &Checks<'_>) -> fmt::Result {
     }
 }
 
-/// The scopes this issue's snapshot shares with other unfinished issues', when any does.
-fn sharing(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::Result {
+/// The scopes this issue's snapshot shares with other unfinished issues', when any does, for at
+/// most `most` issues.
+fn sharing(
+    f: &mut fmt::Formatter<'_>,
+    overlaps: Option<&Overlaps<'_>>,
+    most: usize,
+) -> fmt::Result {
     let Some(Overlaps::Gathered { sharing, .. }) = overlaps else {
         return Ok(());
     };
@@ -299,18 +339,27 @@ fn sharing(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::
         return Ok(());
     }
     f.write_str("\n#### 범위\n\n이 이슈가 게시한 범위를 진행 중인 다른 이슈의 게시도 냅니다.\n\n")?;
-    for (key, shared) in sharing {
-        let scopes: Vec<String> = shared
-            .iter()
-            .map(|shared| format!("`{}`", shared.scope))
-            .collect();
-        writeln!(f, "- {key}: {}", scopes.join(", "))?;
-    }
-    Ok(())
+    f.write_str(&listed(
+        sharing,
+        "개 이슈",
+        issues_shown(most),
+        |(key, shared)| {
+            let scopes: Vec<String> = shared
+                .iter()
+                .map(|shared| format!("`{}`", shared.scope))
+                .collect();
+            format!("{key}: {}", scopes.join(", "))
+        },
+    ))
 }
 
-/// The paths this branch and other unfinished issues' branches both changed, each issue's folded.
-fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt::Result {
+/// The paths this branch and other unfinished issues' branches both changed, each issue's folded,
+/// for at most `most` issues and `most` paths of each.
+fn overlaps(
+    f: &mut fmt::Formatter<'_>,
+    overlaps: Option<&Overlaps<'_>>,
+    most: usize,
+) -> fmt::Result {
     let (overlapping, unknown) = match overlaps {
         None => return Ok(()),
         Some(Overlaps::Unknown) => {
@@ -332,15 +381,22 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
             "push했거나 게시한 다른 이슈의 일과 함께 바꾼 경로가 없습니다."
         )?;
     }
-    for (key, paths) in overlapping {
+    for (key, paths) in overlapping.iter().take(issues_shown(most)) {
         write!(
             f,
             "{key}\n\n{}\n",
             issue_comment::folded(
                 &format!("함께 바꾼 경로 {}개", paths.len()),
-                &listed(paths, "개", |path| format!("`{path}`")),
+                &listed(paths, "개", most, |path| format!("`{path}`")),
             )
         )?;
+    }
+    if let Some(rest) = overlapping
+        .len()
+        .checked_sub(issues_shown(most))
+        .filter(|rest| *rest > 0)
+    {
+        writeln!(f, "그 밖에 {rest}개 이슈")?;
     }
     if unknown.is_empty() {
         return Ok(());
@@ -361,18 +417,18 @@ fn overlaps(f: &mut fmt::Formatter<'_>, overlaps: Option<&Overlaps<'_>>) -> fmt:
         if keys.is_empty() {
             continue;
         }
-        let shown: Vec<String> = keys.iter().take(LISTED).map(ToString::to_string).collect();
-        write!(f, "- {why} {}개: {}", keys.len(), shown.join(", "))?;
-        if keys.len() > LISTED {
-            f.write_str(", …")?;
-        }
-        f.write_str("\n")?;
+        writeln!(f, "- {why} {}개: {}", keys.len(), named(keys.iter(), most))?;
     }
     Ok(())
 }
 
-/// The commits on the branch since the last step commit that the step tools did not make, folded.
-fn outside_commits(f: &mut fmt::Formatter<'_>, commits: &[LoggedCommit]) -> fmt::Result {
+/// The commits on the branch since the last step commit that the step tools did not make, folded,
+/// at most `most` of them.
+fn outside_commits(
+    f: &mut fmt::Formatter<'_>,
+    commits: &[LoggedCommit],
+    most: usize,
+) -> fmt::Result {
     if commits.is_empty() {
         return Ok(());
     }
@@ -381,7 +437,7 @@ fn outside_commits(f: &mut fmt::Formatter<'_>, commits: &[LoggedCommit]) -> fmt:
         "\n#### 단계 도구 밖의 커밋\n\n{}",
         issue_comment::folded(
             &format!("커밋 {}개", commits.len()),
-            &listed(commits, "개", |commit| format!(
+            &listed(commits, "개", most, |commit| format!(
                 "`{}` {}",
                 commit.sha.short(),
                 commit.subject
@@ -391,8 +447,12 @@ fn outside_commits(f: &mut fmt::Formatter<'_>, commits: &[LoggedCommit]) -> fmt:
 }
 
 /// The picture comparison: its counts, the pictures that differ side by side, and the places and
-/// states pictured the same, folded.
-fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::Result {
+/// states pictured the same, folded, at most `most` of each.
+fn pictures(
+    f: &mut fmt::Formatter<'_>,
+    comparison: &PictureComparison,
+    most: usize,
+) -> fmt::Result {
     let (changed, added, removed) = comparison.counts();
     writeln!(
         f,
@@ -407,7 +467,7 @@ fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::
         let image = |alt: &str, file: Option<&str>| {
             file.map_or_else(|| "없음".to_owned(), |file| format!("![{alt}](./{file})"))
         };
-        for differs in &comparison.differ {
+        for differs in comparison.differ.iter().take(most) {
             writeln!(
                 f,
                 "| `{}` | `{}` | {} | {} |",
@@ -424,7 +484,7 @@ fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::
             "\n{}",
             issue_comment::folded(
                 &format!("같은 곳 {}곳", comparison.same.len()),
-                &listed(&comparison.same, "곳", |(place, state)| format!(
+                &listed(&comparison.same, "곳", most, |(place, state)| format!(
                     "`{place}`(`{state}`)"
                 )),
             )
@@ -433,17 +493,38 @@ fn pictures(f: &mut fmt::Formatter<'_>, comparison: &PictureComparison) -> fmt::
     Ok(())
 }
 
-/// `items` as a Markdown list of up to [`LISTED`] entries, each as `entry` writes it, then how many
+/// How many other unfinished issues a list of them shows when lists are cut to `most` entries:
+/// every one at the longest length, since each is work that may meet this step's, and fewer only
+/// as the comment needs.
+fn issues_shown(most: usize) -> usize {
+    if most == issue_comment::LIST_LENGTHS[0] {
+        usize::MAX
+    } else {
+        most
+    }
+}
+
+/// `items` as a Markdown list of up to `most` entries, each as `entry` writes it, then how many
 /// more there are, counted in `unit`.
-fn listed<T>(items: &[T], unit: &str, entry: impl Fn(&T) -> String) -> String {
+fn listed<T>(items: &[T], unit: &str, most: usize, entry: impl Fn(&T) -> String) -> String {
     let mut text = String::new();
-    for item in items.iter().take(LISTED) {
+    for item in items.iter().take(most) {
         let _ = writeln!(text, "- {}", entry(item));
     }
-    if let Some(rest) = items.len().checked_sub(LISTED).filter(|rest| *rest > 0) {
+    if let Some(rest) = items.len().checked_sub(most).filter(|rest| *rest > 0) {
         let _ = writeln!(text, "- 그 밖에 {rest}{unit}");
     }
     text
+}
+
+/// Up to `most` of `keys`, joined, with `…` when there are more.
+fn named<K: fmt::Display>(keys: impl ExactSizeIterator<Item = K>, most: usize) -> String {
+    let total = keys.len();
+    let mut shown: Vec<String> = keys.take(most).map(|key| key.to_string()).collect();
+    if total > most {
+        shown.push("…".to_owned());
+    }
+    shown.join(", ")
 }
 
 /// The checks that passed, as a table of their names and how long each took.
@@ -475,7 +556,10 @@ fn elapsed(took: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
+    use steprail_multica::COMMENT_MAX_CHARS;
+
     use super::*;
+    use crate::pictures::Differs;
 
     fn commit(sha: &str, subject: &str) -> LoggedCommit {
         LoggedCommit {
@@ -562,6 +646,95 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
     }
 
     #[test]
+    fn a_report_cuts_its_lists_to_what_a_multica_comment_holds_and_attaches_what_it_shows() {
+        let sha = CommitSha::from_hex("0123456789abcdef0123456789abcdef01234567");
+        let title = "Rename the module";
+        let summary = "요".repeat(COMMENT_MAX_CHARS - REPORT_ROOM - title.chars().count());
+        let keys: Vec<IssueKey> = (1..=300)
+            .map(|number| IssueKey::from(format!("APP-{number}").as_str()))
+            .collect();
+        let paths: Vec<String> = (0..300)
+            .map(|number| format!("{}/{number}.rs", "deep/".repeat(40)))
+            .collect();
+        let outside: Vec<LoggedCommit> = (0..500)
+            .map(|_| {
+                commit(
+                    "fedcba9876543210fedcba9876543210fedcba98",
+                    &"wip ".repeat(50),
+                )
+            })
+            .collect();
+        let unknown = Unknown {
+            no_branch: keys.clone(),
+            not_pushed: Vec::new(),
+            expired: Vec::new(),
+            unreadable: Vec::new(),
+        };
+        let comparison = PictureComparison {
+            differ: (1..=200)
+                .map(|number| Differs {
+                    place: format!("place-{number}"),
+                    state: "empty".to_owned(),
+                    base: Some(format!("base/{number}.png")),
+                    step: Some(format!("step/{number}.png")),
+                })
+                .collect(),
+            same: Vec::new(),
+        };
+        let report = StepReport {
+            title,
+            summary: &summary,
+            commit: &sha,
+            base: &sha,
+            branch: "steprail/APP-12",
+            plan: None,
+            checks: Checks::Passed(&[]),
+            push: Push::Pushed,
+            outside_commits: &outside,
+            pictures: Some(Pictures::Compared(&comparison)),
+            overlaps: Some(Overlaps::Gathered {
+                overlapping: keys.iter().map(|key| (key, paths.as_slice())).collect(),
+                sharing: Vec::new(),
+                unknown: &unknown,
+            }),
+            agent_cli: None,
+            sources: None,
+        };
+
+        let (content, attached) = report.fitted();
+        assert!(
+            content.chars().count() + attached.len() * issue_comment::ATTACHED_ROOM
+                <= COMMENT_MAX_CHARS
+        );
+        assert!(content.contains(&summary), "the summary is never cut");
+        assert!(content.ends_with("```\n"), "the marker closes the report");
+        let shown_issues = content
+            .matches("<summary>함께 바꾼 경로 300개</summary>")
+            .count();
+        assert!(shown_issues < 300);
+        assert!(content.contains(&format!("그 밖에 {}개 이슈", 300 - shown_issues)));
+        assert_eq!(
+            attached,
+            comparison.files(content.matches("| `place-").count())
+        );
+
+        let short = StepReport {
+            summary: "",
+            ..report
+        };
+        let (content, attached) = short.fitted();
+        assert!(content.chars().count() <= COMMENT_MAX_CHARS);
+        assert!(
+            !attached.is_empty(),
+            "a shorter report shows some of each list"
+        );
+        assert_eq!(
+            attached,
+            comparison.files(content.matches("| `place-").count())
+        );
+    }
+
+    #[test]
     fn a_report_without_checks_says_why() {
         let sha = CommitSha::from_hex("0123456789abcdef0123456789abcdef01234567");
         let report = |checks| {
@@ -599,7 +772,9 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
     #[test]
     fn many_outside_commits_are_counted_past_the_listed_ones() {
         let sha = CommitSha::from_hex("0123456789abcdef0123456789abcdef01234567");
-        let outside: Vec<LoggedCommit> = (0..LISTED + 3).map(|_| commit("abcdef", "x")).collect();
+        let outside: Vec<LoggedCommit> = (0..issue_comment::LIST_LENGTHS[0] + 3)
+            .map(|_| commit("abcdef", "x"))
+            .collect();
         let shown = StepReport {
             title: "t",
             summary: "",
@@ -616,7 +791,10 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
             sources: None,
         }
         .to_string();
-        assert_eq!(shown.matches("- `abcdef` x\n").count(), LISTED);
+        assert_eq!(
+            shown.matches("- `abcdef` x\n").count(),
+            issue_comment::LIST_LENGTHS[0]
+        );
         assert!(
             shown.contains("<summary>커밋 23개</summary>")
                 && shown.contains("- 그 밖에 3개\n\n</details>\n"),
@@ -635,7 +813,6 @@ step-report version=0 commit=0123456789abcdef0123456789abcdef01234567 base=01234
                 step: Some("step/1.png".to_owned()),
             }],
             same: vec![("settings".to_owned(), "empty".to_owned())],
-            files: vec!["step/1.png".to_owned()],
         };
         let shown = StepReport {
             title: "t",

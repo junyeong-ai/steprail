@@ -7,7 +7,9 @@
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
-use steprail_multica::{Comment, CommentId, Issue, IssueId, IssueKey, Multica, MulticaError};
+use steprail_multica::{
+    COMMENT_MAX_CHARS, Comment, CommentId, Issue, IssueId, IssueKey, Multica, MulticaError,
+};
 
 use crate::issue_comment::{self, Ask};
 use crate::marker;
@@ -59,6 +61,10 @@ pub(crate) enum AskError {
     Itself(IssueKey),
     #[error("the question says nothing")]
     Empty,
+    #[error(
+        "the question's record on the asking issue would be {chars} characters long, more than the {COMMENT_MAX_CHARS} Multica takes; shorten the question"
+    )]
+    Long { chars: usize },
     #[error(transparent)]
     Multica(#[from] MulticaError),
     #[error(
@@ -88,6 +94,15 @@ pub(crate) fn ask(
     let content = content.trim();
     if content.is_empty() {
         return Err(AskError::Empty);
+    }
+    let unposted = Question {
+        issue: asked.id.to_string(),
+        key: asked.key.to_string(),
+        comment: "0".repeat(COMMENT_ID_CHARS),
+    };
+    let chars = record(&unposted, content).chars().count();
+    if chars > COMMENT_MAX_CHARS {
+        return Err(AskError::Long { chars });
     }
     let posted = multica.comment_once(
         &asked.id,
@@ -120,6 +135,9 @@ pub(crate) fn ask(
         })?;
     Ok(question)
 }
+
+/// How long a Multica comment id is: a UUID in its hyphenated form.
+const COMMENT_ID_CHARS: usize = 36;
 
 /// Whether `comment` records a question its issue asked elsewhere.
 pub(crate) fn records_question(comment: &Comment) -> bool {
@@ -175,4 +193,61 @@ fn record(question: &Question, content: &str) -> String {
         key = question.key,
         issue = question.issue,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use steprail_multica::{IssueId, IssueKey, Priority, StatusKey};
+
+    use super::*;
+
+    fn issue(id: &str, key: &str) -> Issue {
+        Issue {
+            id: IssueId::from(id),
+            key: IssueKey::from(key),
+            title: String::new(),
+            description: String::new(),
+            status: StatusKey::todo(),
+            project: None,
+            priority: Priority::None,
+            assignee: None,
+            parent: None,
+            stage: None,
+            blockers: Vec::new(),
+            dependents: None,
+            last_activity_at: None,
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_question_whose_record_multica_would_refuse_is_not_asked() {
+        // A `multica` that cannot start: anything sent fails as not started, not as too long.
+        let multica = Multica::new("/nonexistent/multica");
+        let lines = "a\n".repeat(30_000);
+        assert!(lines.chars().count() <= COMMENT_MAX_CHARS);
+        let asked = ask(
+            &multica,
+            &issue("issue-1", "APP-1"),
+            None,
+            &issue("issue-2", "APP-2"),
+            &lines,
+        );
+        assert!(
+            matches!(asked, Err(AskError::Long { chars }) if chars > COMMENT_MAX_CHARS),
+            "{asked:?}"
+        );
+        assert!(matches!(
+            ask(
+                &multica,
+                &issue("issue-1", "APP-1"),
+                None,
+                &issue("issue-2", "APP-2"),
+                "Which label?",
+            ),
+            Err(AskError::Multica(MulticaError::Spawn { .. }))
+        ));
+    }
 }

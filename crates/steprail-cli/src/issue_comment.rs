@@ -2,9 +2,30 @@
 //! first meet it: Multica's inbox and OS notifications show a comment's raw text cut to one line.
 //! The first line says what happened in plain words, with no Markdown; what someone must do follows
 //! it as a quote with a bold label; the body comes after. Long lists fold, which the web shows as a
-//! closed section and the mobile app shows open.
+//! closed section and the mobile app shows open, and are cut to as many entries as a Multica
+//! comment holds.
 
 use std::fmt::Write as _;
+
+use steprail_multica::COMMENT_MAX_CHARS;
+
+/// How many entries a list of a comment shows at most: as many as a reader takes in, then fewer
+/// as the comment needs, down to none, which leaves only how many there are.
+pub(crate) const LIST_LENGTHS: [usize; 4] = [20, 5, 1, 0];
+
+/// What a link to an attached file can grow by, in code points, when the `multica` CLI rewrites it
+/// to the address of the uploaded file before posting.
+pub(crate) const ATTACHED_ROOM: usize = 512;
+
+/// The longest of [`LIST_LENGTHS`] for which a comment, `length` code points long with its lists
+/// cut to that many entries, fits in a Multica comment, or none when no cut is enough: what is left
+/// over the limit then is what the comment's author wrote.
+pub(crate) fn list_length(length: impl Fn(usize) -> usize) -> usize {
+    LIST_LENGTHS
+        .into_iter()
+        .find(|most| length(*most) <= COMMENT_MAX_CHARS)
+        .unwrap_or(0)
+}
 
 /// What someone must do about a comment: a label and one sentence per thing.
 pub(crate) struct Ask<'a> {

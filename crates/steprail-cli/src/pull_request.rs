@@ -161,8 +161,6 @@ fn read_all(file: &mut fs::File) -> io::Result<Vec<u8>> {
 const VERSION: u32 = 0;
 /// The kind of the marker that ends a pull request report.
 pub(crate) const KIND: &str = "pull-request";
-/// How many commits a pull request report lists before it only counts the rest.
-const LISTED: usize = 20;
 
 /// What the step tools post on the issue once its pull request is opened or updated: a review
 /// summary of what the pull request holds, so its reviewers need not read back through the issue.
@@ -341,8 +339,24 @@ fn is_step(commit: &LoggedCommit, issue: &IssueId) -> bool {
     commit.issues.iter().any(|named| named == issue.as_ref())
 }
 
+/// The summary with its commits cut to the longest length.
 impl fmt::Display for PullRequestReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.listed(f, issue_comment::LIST_LENGTHS[0])
+    }
+}
+
+impl PullRequestReport<'_> {
+    /// The summary as a Multica comment holds it, its commits cut to as many as fit.
+    pub(crate) fn fitted(&self) -> String {
+        let listed = |most| Listed { report: self, most }.to_string();
+        listed(issue_comment::list_length(|most| {
+            listed(most).chars().count()
+        }))
+    }
+
+    /// Writes the summary with at most `most` of its commits, the rest counted.
+    fn listed(&self, f: &mut fmt::Formatter<'_>, most: usize) -> fmt::Result {
         let mut asks = vec![self.url.markdown_link()];
         match &self.plan {
             PlanState::Unapproved {
@@ -399,7 +413,7 @@ impl fmt::Display for PullRequestReport<'_> {
             writeln!(f, "- 사진: {}", pictures_in_korean(pictures))?;
         }
         f.write_str("\n#### 커밋\n\n| 커밋 | 제목 | 만든 것 |\n| --- | --- | --- |\n")?;
-        for held in self.commits.iter().take(LISTED) {
+        for held in self.commits.iter().take(most) {
             let made = match &held.made {
                 Made::Step(Revision::Number(number)) => format!("단계, 리비전 {number}"),
                 Made::Step(Revision::None) => "단계".to_owned(),
@@ -418,7 +432,7 @@ impl fmt::Display for PullRequestReport<'_> {
         if let Some(rest) = self
             .commits
             .len()
-            .checked_sub(LISTED)
+            .checked_sub(most)
             .filter(|rest| *rest > 0)
         {
             writeln!(f, "\n그 밖에 {rest}개")?;
@@ -437,6 +451,18 @@ impl fmt::Display for PullRequestReport<'_> {
                 &format!("version={VERSION} url={} head={}", self.url, self.head)
             )
         )
+    }
+}
+
+/// A review summary with at most `most` of its commits.
+struct Listed<'r, 'a> {
+    report: &'r PullRequestReport<'a>,
+    most: usize,
+}
+
+impl fmt::Display for Listed<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.report.listed(f, self.most)
     }
 }
 
@@ -687,7 +713,6 @@ printf 'https://example.com/app/pull/7\n\n'"#,
         let comparison = PictureComparison {
             differ: Vec::new(),
             same: Vec::new(),
-            files: Vec::new(),
         };
         let step_report = step_report::StepReport {
             title: "Add the form",

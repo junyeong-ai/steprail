@@ -508,9 +508,20 @@ impl Repository {
     }
 }
 
+/// The most a comment's content holds, in Unicode code points: Multica refuses a longer one.
+pub const COMMENT_MAX_CHARS: usize = 65_536;
+
 /// Why a `multica` call gave no answer Steprail can use.
 #[derive(Debug, thiserror::Error)]
 pub enum MulticaError {
+    /// A comment is longer than Multica takes, so it was not sent.
+    #[error(
+        "the comment is {chars} characters long, more than the {COMMENT_MAX_CHARS} Multica takes"
+    )]
+    CommentTooLong {
+        /// How many Unicode code points it holds.
+        chars: usize,
+    },
     /// The CLI could not be started.
     #[error("cannot start `{program}`: {source}")]
     Spawn {
@@ -570,6 +581,14 @@ pub enum MulticaError {
         /// The projects that answer to it.
         projects: Vec<Project>,
     },
+}
+
+/// Refuses `content` when Multica would refuse it as a comment for its length.
+fn within_comment_limit(content: &str) -> Result<(), MulticaError> {
+    match content.chars().count() {
+        chars if chars > COMMENT_MAX_CHARS => Err(MulticaError::CommentTooLong { chars }),
+        _ => Ok(()),
+    }
 }
 
 /// Projects as an agent or a person picks among them: each by its id and title.
@@ -1197,6 +1216,7 @@ impl Multica {
         content: &str,
         key: &str,
     ) -> Result<PostedComment, MulticaError> {
+        within_comment_limit(content)?;
         let mut args = vec![
             "issue",
             "comment",
@@ -1225,6 +1245,7 @@ impl Multica {
         comment: &PostedComment,
         content: &str,
     ) -> Result<PostedComment, MulticaError> {
+        within_comment_limit(content)?;
         let revision = comment.revision.to_string();
         let args = [
             "issue",
@@ -1248,6 +1269,7 @@ impl Multica {
         content: &str,
         attached: Option<(&Path, &[String])>,
     ) -> Result<PostedComment, MulticaError> {
+        within_comment_limit(content)?;
         let mut args = vec![
             "issue",
             "comment",
@@ -2545,5 +2567,28 @@ mod tests {
             (doc.id.as_ref(), doc.revision, doc.content.as_str()),
             ("doc-1", 7, "# Work")
         );
+    }
+
+    #[test]
+    fn a_comment_longer_than_multica_takes_is_not_sent() {
+        let multica = Multica::new("/nonexistent/multica");
+        let issue = IssueId::from("issue-1");
+        let longest = "가".repeat(COMMENT_MAX_CHARS);
+        assert!(
+            matches!(
+                multica.comment(&issue, None, &longest),
+                Err(MulticaError::Spawn { .. })
+            ),
+            "a comment of the longest length Multica takes is sent"
+        );
+        let longer = format!("{longest}.");
+        assert!(matches!(
+            multica.comment(&issue, None, &longer),
+            Err(MulticaError::CommentTooLong { chars }) if chars == COMMENT_MAX_CHARS + 1
+        ));
+        assert!(matches!(
+            multica.comment_once(&issue, None, &longer, "key"),
+            Err(MulticaError::CommentTooLong { .. })
+        ));
     }
 }
