@@ -147,11 +147,13 @@ Steprail이 기대는 Multica, 에이전트 CLI, git의 동작을 확인한 기�
 | 스쿼드의 구성원 | 2026-12-05 소스 v0.14.1 | 코드 | `multica squad member list <스쿼드> --output json`은 구성원마다 `member_type`(`agent`, `member`), `member_id`, `role`을 준다. 리더는 `multica squad get <스쿼드>`의 `leader_id`다 |
 | 이슈를 취소했을 때 도는 실행 | 2026-12-05 소스 v0.14.1 | 코드 | status를 cancelled로 바꿔도 도는 실행과 기다리는 실행은 취소되지 않는다(MUL-4465, `UpdateIssue`와 `BatchUpdateIssues`). 이슈를 지우면 취소된다 |
 | 실패한 실행의 재시도 | 2026-12-05 소스 v0.14.1 | 코드 | 실패 사유가 재시도할 수 있는 것이면, 서버는 실패를 기록하는 트랜잭션 안에서 그 실행의 재시도를 만든다(`server/internal/service/task.go`, MUL-4351) |
+| 재배정 뒤 도는 실행 | 2026-12-05 dev v0.14.1 | 실행 | 실행 중에 담당을 에이전트에서 member로 바꿨어도 Multica는 그 실행을 멈추지 않았다 |
+| 실행 토큰으로 스쿼드 읽기 | 2026-12-05 dev v0.14.1 | 실행 | 스쿼드에 배정한 이슈에서 리더의 실행이 부른 `open_issue`가 쓸 수 없다거나 읽지 못했다는 문장을 붙이지 않았다. 그 판정은 실행 토큰으로 `squad get`과 `squad member list`를 읽으므로, 둘 다 읽힌 것으로 본다. `squad member list`에는 리더도 role `leader`로 있었다 |
+| 스쿼드의 리더와 구성원의 실행 | 2026-12-05 dev v0.14.1 | 실행 | 리더가 한 댓글에서 구성원 둘을 멘션하자 두 구성원의 실행이 같은 이슈에서 거의 동시에 시작했다. 구성원의 실행이 실패하자 리더가 다시 실행되어 그 실패를 다뤘다 |
 
 확인하지 않은 것:
 
-- 한 이슈에서 두 에이전트의 실행이 나란히 도는 장면. 소스로만 읽었다.
-- 실행 토큰으로 `multica squad get`과 `multica squad member list`를 읽을 수 있는지.
+- 한 이슈에서 두 에이전트의 실행이 끝까지 나란히 쓰는 장면. 2026-12-05 dev 실측에서 두 구성원의 실행은 래퍼(v0.4.0)가 이슈 브랜치를 checkout하다 막혀 시작하지 않았다([저장소와 풀 리퀘스트](#저장소와-풀-리퀘스트)의 worktree 행).
 
 ### 도는 실행의 조종
 
@@ -194,7 +196,8 @@ Steprail이 기대는 Multica, 에이전트 CLI, git의 동작을 확인한 기�
 | 고정한 ref | 2026-11-29 소스 v0.13.0+51 | 코드 | 프로젝트의 저장소 자원이 고정하는 ref는 git이 푸는 무엇이든 된다(`repo checkout --ref`: branch, tag, or commit). 서버와 데몬은 셋을 가르지 않는다 |
 | 저장소 checkout | 2026-11-29 로컬 v0.13.0과 소스 v0.13.0+51 | 실행, 코드 | 실행: 데몬은 `<workspaces root>/.repos/<워크스페이스>/` 아래에 저장소의 bare 캐시를 두었다. 한 실행의 `workdir`에 남은 checkout은 그 캐시의 worktree가 아니라 `.git` 디렉터리를 가진 일반 clone이었고, 브랜치는 `main`이었다. 그 checkout을 무엇이 만들었는지는 확인하지 않았다. 코드: `multica repo checkout`은 기본으로 bare 캐시에서 git worktree를 만들어 `.git`이 작업 폴더 밖을 가리키는 파일이 되고, `MULTICA_REPO_CHECKOUT_MODE=isolated`이면 작업 폴더 안에 `.git`을 둔 `--local` clone을 만든다. 문서는 isolated를 Linux와 Windows의 Codex 실행에만 둔다고 적는다. 브랜치 이름은 `agent/<에이전트>/<작업 키>`다 |
 | checkout의 모양 | 2026-11-29 로컬 v0.13.0 | 실행 | `multica repo checkout`은 작업 폴더 아래 `<저장소 이름>/`에 데몬의 bare 캐시에서 git worktree를 만들었다. `.git`은 캐시 안의 `worktrees/<이름>`을 가리키는 파일이었고, `refs/remotes/origin/HEAD`가 있었다. 브랜치는 `agent/<에이전트>/<작업 키>`였다 |
-| 같은 이슈의 다음 실행 | 2026-11-29 로컬 v0.13.0 | 실행 | 같은 checkout 폴더를 다시 썼다. 다만 실행마다 기본 브랜치에서 새 브랜치 `agent/<에이전트>/<작업 키>`를 만들어 옮겼다. 앞 실행의 커밋은 새 브랜치에 없었고, 커밋하지 않은 파일은 남았다 |
+| 같은 이슈의 다음 실행 | 2026-11-29 로컬 v0.13.0, 2026-12-05 dev v0.14.1 | 실행 | v0.13.0: 같은 checkout 폴더를 다시 썼고, 실행마다 기본 브랜치에서 새 브랜치 `agent/<에이전트>/<작업 키>`를 만들어 옮겼다. 앞 실행의 커밋은 새 브랜치에 없었고, 커밋하지 않은 파일은 남았다. v0.14.1: 실행마다 작업 폴더를 새로 만들었지만, 같은 에이전트의 실행은 그 이슈에서 앞서 만든 폴더의 checkout을 다시 썼다 |
+| 같은 이슈를 맡은 다른 에이전트의 checkout | 2026-12-05 dev v0.14.1 | 실행 | 에이전트마다 자기 작업 폴더에 checkout을 만들었고, 모두 데몬의 bare 캐시 하나의 worktree였다. 한 worktree가 checkout한 브랜치를 다른 worktree는 checkout하지 못했다(git: `is already used by worktree`) |
 | 이미 있는 checkout | 2026-12-05 소스 v0.14.1 | 코드 | `multica repo checkout`은 작업 폴더에 checkout이 이미 있으면, 그것이 이 작업의 브랜치에 있거나, 커밋하지 않은 변경, 추적하지 않는 파일, 어느 원격 추적 ref에도 없는 커밋을 가졌을 때 그대로 둔다. 아니면 `reset --hard`와 `clean -fd`로 비우고 기본 브랜치에서 새 브랜치를 만든다(`daemon/repocache/cache.go`의 `keepReason`) |
 | 실행의 커밋 신원 | 2026-11-29 로컬 v0.13.0 | 실행 | 작성자와 커미터는 Multica가 worktree 설정에 넣은 `multica-identity.config`의 신원이었다. 데몬이 bare 캐시에 둔 `prepare-commit-msg` 훅이 워크스페이스 설정에 따라 `Co-authored-by: multica-agent <github@multica.ai>`를 더했다 |
 | push | 2026-11-29 소스 v0.13.0+51 | 코드 | 데몬은 push하지 않고, 실행 안의 에이전트가 한다 |
@@ -526,16 +529,17 @@ Codex 래퍼의 행은 2026-11-29 codex-cli 0.172.0으로 두 번 확인했다. 
 | 고정한 브랜치에서 시작한 실행 | 2026-12-04 dev v0.14.0 | 실행 | 래퍼가 `develop`의 커밋에서 이슈 브랜치를 만들었다. `open_issue`가 기준 브랜치를 프로젝트가 고정한 `develop`이라고 알렸고, PR 명령이 세 번 모두 `STEPRAIL_BASE_BRANCH=develop`을 받았다 |
 | 로컬 세션에서 맡긴 실행으로 | 2026-12-04 dev v0.14.0 | 실행 | 로컬 세션이 플랜과 첫 단계를 push한 이슈를 에이전트에게 맡기자, 실행이 같은 이슈 브랜치의 그 커밋 위에 단계를 이었다. 두 커밋의 작성자는 로컬 checkout의 git 신원과 데몬 소유자였다 |
 | 실행의 단계 보고가 적는 에이전트 CLI | 2026-12-04 dev v0.14.0 | 실행 | 래퍼를 거친 실행의 단계 보고가 "에이전트 CLI: Claude Code 2.1.336"을 적었고, 표지에 그 세션의 id(`session=`)가 붙었다 |
+| 재배정 뒤의 쓰기 | 2026-12-05 dev v0.14.1, Claude Code 2.1.337 | 실행 | 에이전트가 기다리는 동안 담당을 member로 바꾸자, 그 실행의 `finish_step`이 담당이 member라며 거절했고 아무것도 커밋하거나 push하지 않았다. 에이전트는 거절 문장을 댓글로 남겼다 |
+| 샌드박스 안의 `git show` | 2026-12-05 dev v0.14.1, Claude Code 2.1.337 | 실행 | 에이전트가 샌드박스 안에서 데몬 캐시의 커밋을 `git show --stat HEAD`로 읽었다 |
 
 확인하지 않은 것:
 
 - 가려 둔 신원 읽기(`~/.ssh`, `~/.multica`)와, 쓰기 경로 안의 가려 둔 경로(`~/.config/gcloud`)에 쓰기. haiku와 sonnet 에이전트 모두 자격 증명 경로라는 이유로 그 명령을 돌리지 않았다. 같은 설정 키가 그것을 막는 것은 Claude Code의 샌드박스에서 실행으로 확인했다.
 - 에이전트가 직접 `git commit`을 돌리는 장면. 에이전트가 단계 도구의 지시를 따라 돌리지 않았다. git 디렉터리 쓰기가 막혔으므로 커밋도 막힐 것으로 보인다.
 - 댓글로 시작된 실행의 단계 보고가 스레드 아래에 달리는지.
-- dev 배포에서, 실행 중 담당을 바꾼 뒤 이전 실행의 다음 쓰기가 거절되는지.
 - 스쿼드에 배정한 이슈에서 리더가 구성원 둘을 멘션했을 때, 뒤의 구성원이 원격 커밋 위로 쌓아 push하는지. 같은 줄을 바꾸면 아무것도
-  push하지 않고 알리는지, 그 작업 폴더를 다음 실행이 이어받는지.
-- 실행의 샌드박스 안에서 에이전트가 떼어 낸 커밋을 `git show`로 읽을 수 있는지.
+  push하지 않고 알리는지. 2026-12-05 dev 실측에서는 두 구성원의 실행이 래퍼(v0.4.0)에서 이슈 브랜치를 checkout하다 막혀 시작하지
+  않았다.
 
 ### 게시, 범위 알림, 문의
 
@@ -588,7 +592,9 @@ Codex 0.174.0(`codex exec`, `workspace-write`, 안내서의 `-c` 플래그)이 �
   `steprail-codex`, `steprail-smoke`와 각 런타임의 에이전트를 등록했다. 시험 저장소는 로컬 HTTP git 서버에 두었고, 데몬의 작업 폴더
   루트는 세션의 scratchpad 밖에 두었다.
 - **dev v0.14.0**, **dev v0.14.1**: 팀이 운영하는 Multica 배포(HTTPS, 공개 CA의 인증서). 2026-12-03부터 2026-12-05 새벽까지 서버는
-  v0.14.0이었고, 2026-12-05의 스모크 시험 때는 v0.14.1이었다. 이 기계의 `multica` CLI와 데몬은 그동안 0.14.0이었다. 확인은 이 기계의
+  v0.14.0이었고, 2026-12-05의 스모크 시험 때는 v0.14.1이었다. 이 기계의 `multica` CLI와 데몬은 그동안 0.14.0이었고, 2026-12-05 오후의
+  실측 때는 0.14.1이었다. 그 실측에서는 데몬 환경에 이 기계의 프록시가 없어 실행의 Claude Code가 `API Error: 403 Access restricted by
+  network policy`로 인증하지 못했으므로, 시험 에이전트의 custom env에 프록시를 넣었다. 확인은 이 기계의
   `multica` 로그인(member)으로 했고, 시험에 쓴 이슈, 프로젝트, 작업 폴더, 저장소는 지우거나 보관했다.
 - **에이전트 CLI**: 이 기계(macOS)의 Claude Code와 codex-cli. 행마다 버전을 적는다.
 - Linux에서는 아무것도 확인하지 않았다.
