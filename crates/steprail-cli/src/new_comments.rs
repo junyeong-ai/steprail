@@ -26,7 +26,7 @@ use crate::question::{self, Question};
 use crate::step_report;
 
 /// Where a checkout has read an issue's conversation up to: the issue's own comments by when the
-/// latest read was written, and each thread its questions started by the replies read in it. The
+/// latest read was written, and each thread its questions started by how far it was read. The
 /// threads are read after the issue, so a reply there can be later than a comment written on the
 /// issue in between, which a time shared by both would pass over.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,14 +40,26 @@ struct ReadPosition {
     /// The questions the issue asked on other issues, whose threads are read with it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     questions: BTreeSet<Question>,
-    /// The replies read in the thread of each question, by the question's comment. A thread not
-    /// read yet counts the replies written before `at` as read.
+    /// How far the thread of each question was read, by the question's comment. A question without
+    /// one counts the replies written before `at` as read.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    replies: BTreeMap<String, BTreeSet<String>>,
+    threads: BTreeMap<String, Thread>,
     /// The activity of the issue and of each issue its questions were asked on, by issue id, as the
     /// listing taken before the read that reached this position said it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     seen: BTreeMap<String, Timestamp>,
+}
+
+/// How far a checkout has read the thread one of its issue's questions started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Thread {
+    /// Not read yet: the replies written before this time count as read. It is where the issue's
+    /// own comments were read up to before the position first moved past them knowing the question,
+    /// since the comments read then say nothing of the thread.
+    Before(Timestamp),
+    /// The replies read in it.
+    Read(BTreeSet<String>),
 }
 
 impl ReadPosition {
@@ -56,7 +68,7 @@ impl ReadPosition {
         at: Timestamp::UNIX_EPOCH,
         ids: BTreeSet::new(),
         questions: BTreeSet::new(),
-        replies: BTreeMap::new(),
+        threads: BTreeMap::new(),
         seen: BTreeMap::new(),
     };
 
@@ -68,15 +80,18 @@ impl ReadPosition {
 
     /// Whether `reply`, in the thread of the question `asked`, was not read.
     fn precedes_reply(&self, asked: &Question, reply: &Comment) -> bool {
-        match self.replies.get(&asked.comment) {
-            Some(read) => !read.contains(reply.id.as_ref()),
-            None => self.precedes(reply),
+        match self.threads.get(&asked.comment) {
+            Some(Thread::Read(read)) => !read.contains(reply.id.as_ref()),
+            Some(Thread::Before(at)) => reply.created_at >= *at,
+            None => reply.created_at >= self.at,
         }
     }
 
     /// The position after this one and every comment of `read`, the issue's own, knowing the
-    /// questions those of them record.
+    /// questions those of them record. A thread not read yet keeps counting as read only the
+    /// replies before this position.
     fn past<'a>(mut self, read: impl IntoIterator<Item = &'a Comment>) -> Self {
+        let before = self.at;
         for comment in read {
             self.questions.extend(Question::recorded_in(comment));
             if comment.created_at > self.at {
@@ -86,6 +101,11 @@ impl ReadPosition {
             if comment.created_at == self.at {
                 self.ids.insert(comment.id.to_string());
             }
+        }
+        for asked in &self.questions {
+            self.threads
+                .entry(asked.comment.clone())
+                .or_insert(Thread::Before(before));
         }
         self
     }
@@ -213,9 +233,9 @@ pub(crate) fn read_new(
                     .into_iter()
                     .filter(|reply| reply.id.as_ref() != asked.comment)
                     .collect();
-                next.replies.insert(
+                next.threads.insert(
                     asked.comment.clone(),
-                    replies.iter().map(|reply| reply.id.to_string()).collect(),
+                    Thread::Read(replies.iter().map(|reply| reply.id.to_string()).collect()),
                 );
                 heard.extend(
                     replies
@@ -232,7 +252,7 @@ pub(crate) fn read_new(
             }
         }
     }
-    next.replies
+    next.threads
         .retain(|comment, _| next.questions.iter().any(|asked| asked.comment == *comment));
     next.seen.retain(|id, _| {
         id == issue.id.as_ref() || next.questions.iter().any(|asked| asked.issue == *id)
@@ -488,14 +508,15 @@ fn shown(comment: &Comment) -> bool {
     !comment.deleted && !reports_work(comment) && !question::records_question(comment)
 }
 
-/// Marks read every comment of `timeline`, `issue`'s, which was just shown.
+/// Marks read every comment of `timeline`, `issue`'s, which was just shown, leaving the threads of
+/// its questions as they were read.
 pub(crate) fn read_all(
     git: &Git,
     issue: &IssueId,
     timeline: &[TimelineEntry],
 ) -> Result<(), ReadError> {
     let held = Held::hold(git, issue)?;
-    let position = held.read()?.unwrap_or(ReadPosition::START);
+    let position = held.read()?.unwrap_or_else(|| start(timeline));
     held.write(&position.past(comments_in(timeline)))
 }
 
@@ -517,7 +538,7 @@ fn start(timeline: &[TimelineEntry]) -> ReadPosition {
                 .map(|comment| comment.id.to_string())
                 .collect(),
             questions,
-            replies: BTreeMap::new(),
+            threads: BTreeMap::new(),
             seen: BTreeMap::new(),
         },
         None => ReadPosition {
@@ -878,6 +899,44 @@ esac
             .unwrap()
             .write(&position)
             .unwrap();
+        fs::write(
+            root.join("since-issue-9.json"),
+            serde_json::json!([
+                by_lee("q1", "2025-12-04T10:00:00Z"),
+                by_lee("r1", "2025-12-04T10:05:00Z"),
+                by_lee("r2", "2025-12-04T10:07:00Z")
+            ])
+            .to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            heard_ids(
+                read_new(&checkout, &multica, &app_1(), &Activity::default())
+                    .unwrap()
+                    .mark_read()
+                    .unwrap()
+            ),
+            ["r2"]
+        );
+    }
+
+    #[test]
+    fn a_thread_open_issue_did_not_show_keeps_the_replies_after_the_issue_s_latest_report_unread() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let (checkout, multica) = checkout_and_multica(root);
+        let at = |minute: i64| 1_764_842_400 + minute * 60;
+        let recorded = Comment {
+            content: marker::block("asked", "version=0 issue=issue-9 key=APP-9 comment=q1"),
+            ..comment("a1", at(0))
+        };
+        let reported = Comment {
+            content: marker::block(step_report::KIND, "version=0"),
+            ..comment("s1", at(6))
+        };
+        let timeline = [recorded, reported, comment("c1", at(10))].map(TimelineEntry::Comment);
+        read_all(&checkout, &app_1().id, &timeline).unwrap();
         fs::write(
             root.join("since-issue-9.json"),
             serde_json::json!([
