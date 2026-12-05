@@ -46,6 +46,25 @@ created: 2026-12-04
 [repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md](repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md)에서
 스냅숏의 경로를 계약으로 빼게 하고, 비교 대상에서 빠진 이슈가 남긴 알림에 답글로 알리게 정해 결정 2번과 3번을 고쳤다.
 
+같은 날 들이려는 다른 저장소의 세션이 v0.3.0의 게시에서 넷을 알렸다. 세션이 물은 질문과 메인테이너가 고른 답은 다음과 같다.
+
+- 질문: "[들이려는 다른 저장소의 세션]이 v0.3.0의 게시(steprail publish)에서 지적 넷을 보냈고, 운영자 방향('provider에서 고친 뒤
+  연동')에 따라 우회 설계 없이 답을 기다린다. 코드로 확인한 상태는 이렇다. ① 범위 명령은 작업 트리의 스크립트로 돌고 어떤 범위
+  문자열이든 받는다(검사와 같은 신뢰 모델, 의도대로지만 [그 저장소]는 승인한 범위 목록 밖의 값이 써지는 것을 막고 싶다). ② --clear는
+  --issue를 받지 않아 지울 이슈를 고정할 수 없고, 끝난 이슈는 지우지 못해 병합된 이슈의 범위 알림이 상대 이슈에 남는다. ③ 두 clone이
+  동시에 같은 브랜치를 기록하면 둘 다 기록되고, 그 뒤로 그 브랜치의 모든 호출이 '여러 이슈가 기록한다'로 거절된다. ④ 메타데이터 쓰기가
+  실패해 기록되지 못한 범위 알림은 clear로도, 범위가 갈라진 뒤의 게시로도 거둬지지 않는다(실제 결함). 어디까지 Steprail이 고칠까?"
+- 보인 답: "넷 다 26번으로, v0.5.0 (권장)", "결함과 빈틈만(②④), ①③은 [그 저장소]에", "④만 고친다"
+- 고른 답: "넷 다 26번으로, v0.5.0 (권장)". 이 답의 설명은 이렇다. "① 기준 커밋의 계약 [scopes]가 받는 범위 접두를 선언하고 그 밖의
+  범위가 나오면 게시가 아무것도 쓰지 않는다(steprail.toml에 필드 추가). ② publish --clear --issue <키>를 같은 저장소의 어느 checkout에서나,
+  끝난 이슈에도 부를 수 있게 한다. ③ 브랜치를 기록한 뒤 다시 읽어, 같은 브랜치를 기록한 다른 이슈가 있으면 번호가 작은 이슈가 갖고 진
+  쪽은 기록을 지우고 거절한다(진 이슈를 닫는 것은 만든 쪽). ④ 알림을 달기 전에 의도를 스냅숏에 기록하고, clear는 상대 이슈의 실제 알림을
+  찾아 거둔다."
+
+이 답으로 결정 2번과 3번을 고치고,
+[an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md](an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md)의
+결정 3번에 동시 기록의 판정을 더했다. 따진 것은 설계 기록 [publish-bounds-and-withdrawal.md](../design/publish-bounds-and-withdrawal.md)에 있다.
+
 이 결정으로
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](steprail-runs-on-multica-through-the-surfaces-it-promises.md)의 부분,
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
@@ -59,8 +78,10 @@ created: 2026-12-04
    Steprail은 데몬을 두지 않는다.
 2. **push 전의 일은 checkout이 이슈 메타데이터에 스냅숏으로 게시한다.** 스냅숏은 범위와 바뀐 경로를 담고, 게시한 쪽이 정한 때까지만
    유효하다. 저장소의 계약은 경로를 빼고 그 수만 싣게 할 수 있다. 한 이슈의 스냅숏은 한 checkout이 쓰고, 일을 넘겨받는 checkout은 그것을
-   명시해 가져온다. 메타데이터는 누구나 쓸 수 있으므로, 스냅숏은 보이고 알리는 데만 쓰고 승인이나 단계를 판단하는 데 쓰지 않는다.
-3. **범위는 저장소가 정하고, 범위가 같은 이슈끼리 상대 이슈에 댓글로 알린다.** 계약이 범위를 내는 명령을 선언한다. 같은 프로젝트의
+   명시해 가져온다. 스냅숏을 지우고 그 알림을 거두는 일은 같은 저장소의 어느 checkout에서나 이슈를 지정해 하고, 끝난 이슈에도 한다.
+   메타데이터는 누구나 쓸 수 있으므로, 스냅숏은 보이고 알리는 데만 쓰고 승인이나 단계를 판단하는 데 쓰지 않는다.
+3. **범위는 저장소가 정하고, 범위가 같은 이슈끼리 상대 이슈에 댓글로 알린다.** 계약이 범위를 내는 명령을 선언하고, 기준 브랜치의 계약은
+   받을 범위의 접두를 정할 수 있다. 그 밖의 범위를 낸 게시는 아무것도 쓰지 않으므로, 브랜치 하나가 받을 범위를 넓히지 못한다. 같은 프로젝트의
    이슈와 같은 저장소를 기록한 이슈를 비교하고, 게시할 때마다 비교한다. 각 이슈는 상대 이슈에만 알림을 달고, 범위마다 양쪽이 처음 낸 때를
    적는다. 나누는 범위가 늘면 그 알림의 스레드에 답글을 달고, 범위를 더는 나누지 않으면 철회한다. 비교 대상에서 빠진 이슈가 이 이슈에
    남긴 알림에는 더 성립하지 않는다고 알린다. 경로의 겹침은 알리지 않고 지금처럼 사실로 보인다. 아무것도 막지 않는다.
@@ -77,7 +98,7 @@ created: 2026-12-04
   맡은 이슈에 물으면 그 에이전트가 깨어난다.
 - checkout에 Steprail이 남기는 것이 는다. 이슈마다 읽은 자리와 clone의 id다. 잃어도 Multica와 git의 사실은 그대로이고, 읽은 자리를 잃은
   checkout은 최신 보고 뒤부터 다시 읽는다. 잠금, 점유, 원장 같은 공유 상태는 여전히 두지 않는다.
-- 공개 계약 `steprail.toml`에 `[scopes]`가 더해진다.
+- 공개 계약 `steprail.toml`에 `[scopes]`와 그 접두가 더해진다.
 
 ## Alternatives
 
