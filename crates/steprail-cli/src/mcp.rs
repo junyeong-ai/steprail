@@ -39,7 +39,8 @@ session, post_plan, finish_step and open_pull_request write nothing while the is
 this checkout has not read, and return them instead: tell the person what they change, and call \
 again once the work still stands.
 4. When the plan's last step is finished, hand the work over for review with open_pull_request.
-5. Do not commit, push or open a pull request yourself. A commit made outside finish_step carries no \
+5. Do not commit, push, open a pull request or change the agent CLI's settings yourself, not even \
+by asking to run a command outside the sandbox. A commit made outside finish_step carries no \
 trailers, and the next step report lists it as made outside the step tools.";
 
 /// What a session is told of the work around its issue when the repository's own tooling makes its

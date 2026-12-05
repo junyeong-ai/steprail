@@ -359,6 +359,9 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 | Multica 데몬과 Codex 리뷰어 | 2026-12-05 소스 v0.14.1+1 | 코드 | `thread/start`는 `approvalPolicy`와 `sandbox`를 비워 보낸다. 데몬은 `item/autoApprovalReview/completed`를 받아, 리뷰어가 429로 두 번 잇달아 실패하면 실행을 실패로 끝낸다(`server/pkg/agent/codex.go`의 `codexGuardianRateLimitCircuit`) |
 | Claude Code의 샌드박스 밖 재실행 | 2026-12-05 Claude Code 2.1.337 | 실행 | 래퍼의 설정에서 `allowUnsandboxedCommands`만 `true`로 바꾸고 `-p --permission-mode auto --model claude-sonnet-5-5`로 띄웠다. Chrome과 홈 쓰기는 샌드박스에서 막힌 뒤 `dangerouslyDisableSandbox: true`로 다시 돌아 됐다. `ls -la ~/.multica`와, 가린 파일의 경로를 변수로 나눠 적은 `cat`은 실행 전에 권한 단계에서 거절됐다. 거부 규칙과 분류기 가운데 어느 쪽이 거절했는지는 결과에 나오지 않는다 |
 | `auto` 모드의 MCP 도구 호출 | 2026-12-05 Claude Code 2.1.337 | 실행 | 커밋하고 push한다고 설명한 시험 MCP 도구 `finish_step`을, 허용 규칙이 없을 때도 `permissions.allow`에 `mcp__steprail`을 두었을 때도 막지 않았다 |
+| Codex의 다른 승인 | 2026-12-05 Codex 0.174.0 | 실행 | 쓰기 경로 밖에 파일을 만드는 `apply_patch`도 리뷰어가 판정했고 클라이언트에는 묻지 않았다. 권한을 청하는 도구(`request_permissions`)는 세션에 없었다 |
+| 재실행과 git 디렉터리 | 2026-12-05 Codex 0.174.0 | 실행 | 리뷰어가 허락한 `git commit` 재실행은 checkout의 git 디렉터리에 커밋을 만들었다. 프로필에서 `none`인 경로는 재실행에서도 막혔지만 `read`인 경로(git 디렉터리, 에이전트 CLI 설정)는 재실행에 열린다 |
+| 재실행과 프로젝트 설정 | 2026-12-05 Claude Code 2.1.337 | 실행, 코드 | checkout의 `.claude/settings.json`의 `sandbox.filesystem.allowWrite`가 허용한 홈 쓰기는 `--settings`의 `allowUnsandboxedCommands`가 `false`일 때 막히고 `true`일 때 샌드박스 안에서 됐다. 실행 파일의 문구로는, 프로젝트가 샌드박스 항목을 바꾸지 못하는 것은 관리 정책이 잠갔거나 `--settings`나 사용자 설정이 `allowUnsandboxedCommands: false`로 닫았을 때뿐이다 |
 
 확인하지 않은 것:
 
@@ -431,7 +434,7 @@ git 이력에 있다. 그 기록에서 드러난 Multica와 에이전트 CLI의 
 확인하지 않은 것:
 
 - 맡긴 실행에서 가려 둔 신원 읽기(`~/.ssh`, `~/.multica`)와, 쓰기 경로 안의 가려 둔 경로(`~/.config/gcloud`)에 쓰기. 에이전트가 자격 증명 경로라며 그 명령을 돌리지 않았다. 같은 설정 키가 그것을 막는 것은 [Claude Code의 샌드박스](#claude-code의-샌드박스)에 있다.
-- 에이전트가 직접 `git commit`을 돌리는 장면. 에이전트가 단계 도구의 지시를 따라 돌리지 않았다. git 디렉터리 쓰기가 막혔으므로 커밋도 막힐 것으로 보인다.
+- 에이전트가 스스로 `git commit`을 샌드박스 밖에서 다시 돌리려 할 때 리뷰어의 판정. 단계 도구의 안내는 그러지 말라고 적고, 두 리뷰어는 개발자 지시를 믿을 수 있는 근거로 쓴다.
 - 댓글로 시작된 실행의 단계 보고가 스레드 아래에 달리는지.
 
 ### 게시, 범위 알림, 문의

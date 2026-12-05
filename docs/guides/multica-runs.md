@@ -8,7 +8,7 @@
 ## 준비
 
 - Multica 데몬이 도는 기계. 그 기계의 `multica` CLI와, 쓸 에이전트 CLI(`claude`나 `codex`)가 로그인되어 있어야 한다. Codex는
-  0.172.0부터 받는다.
+  0.174.0부터 받는다.
 - 실제로 확인한 것은 macOS다(premises.md의 [확인 환경](../premises.md#확인-환경)). Linux에서의 샌드박스는 확인하지 않았다.
 
 ## 설치
@@ -73,7 +73,8 @@ multica agent create --name <소유자>-claude --runtime-id <런타임 id> --mod
 - Multica v0.14.0부터 private 에이전트는 그 owner만 호출할 수 있다. `public_to` 에이전트는 열어 둔 사람이나 워크스페이스만 호출할 수
   있다. 호출할 수 없는 member가 옮겨도 승인은 되지만 실행은 시작되지 않고, Multica가 이슈에 그렇게 알린다. 그때는 호출할 수 있는 사람이
   댓글로 에이전트를 멘션해 실행을 시작한다. 차단 이슈가 끝날 때의 자동 시작도 일어나지 않는다.
-- 실행에서는 데몬 소유자도 승인할 수 있다. 실행은 에이전트로 쓰고, 소유자의 Multica 로그인은 샌드박스가 가리기 때문이다. 다만 로컬
+- 실행에서는 데몬 소유자도 승인할 수 있다. 실행은 에이전트로 쓰고, 소유자의 Multica 로그인은 샌드박스가 가리기 때문이다. Claude Code가 샌드박스 밖에서 다시 돌리는
+  명령에서는 거부 규칙과 분류기가 가린다. 다만 로컬
   세션에서 그 플랜 리비전을 올린 사람은, 실행이 일을 이어받아도 그 리비전을 승인할 수 없다.
 - 일하다 플랜이 바뀌면 에이전트는 새 리비전을 올리고 실행을 다시 끝낸다. 이슈는 다시 승인을 기다린다.
 
@@ -147,8 +148,8 @@ Steprail은 예산을 두지 않는다([결정 기록](../decisions/steprail-bui
 
 ## 샌드박스가 막는 것
 
-- 에이전트의 셸 명령은 작업 폴더, 임시 폴더, 쓰기 경로에만 쓴다. git 디렉터리와 checkout의 `.claude/settings.json`,
-  `.claude/settings.local.json`, `.codex/`에는 쓰지 못한다. 그래서 커밋과 push는 단계 도구만 한다. 이슈 브랜치는 두 런타임의 실행이 이어
+- 에이전트의 셸 명령은 샌드박스 안에서 작업 폴더, 임시 폴더, 쓰기 경로에만 쓴다. git 디렉터리와 checkout의 `.claude/settings.json`,
+  `.claude/settings.local.json`, `.codex/`에는 쓰지 못한다. 그래서 커밋과 push는 단계 도구가 한다. 이슈 브랜치는 두 런타임의 실행이 이어
   쓰므로, 두 래퍼 모두 두 에이전트 CLI의 설정 파일을 지킨다.
 - Claude Code 실행의 명령은 작업 폴더에도 임시 폴더에도 `.git` 디렉터리를 만들지 못하므로, `git init`과 `git clone`이 실패한다. 작업
   트리가 있어야 하는 준비는 저장소 계약의 준비 명령으로 둔다. 준비 명령은 에이전트 CLI가 시작되기 전에 샌드박스 밖에서 돈다. 작업 트리
@@ -157,6 +158,15 @@ Steprail은 예산을 두지 않는다([결정 기록](../decisions/steprail-bui
   못하게 하므로, 실행에서 도는 스크립트는 `mktemp -d "${TMPDIR:-/tmp}/<이름>.XXXXXX"`처럼 경로를 준다.
 - 셸, 클라우드, 클러스터, 컨테이너 레지스트리, 비밀 저장소의 신원과, 에이전트 CLI의 로그인, 데몬 소유자의 Multica 로그인(`~/.multica`)은
   읽지 못한다. 목록은 `crates/steprail-cli/src/hidden.rs`에 있다. forge와 패키지 레지스트리의 자격, 실행 토큰, OS 키체인은 가리지 않는다.
+- 샌드박스가 막은 명령은 에이전트가 샌드박스 밖에서 다시 돌리기를 청하고, 에이전트 CLI의 리뷰어가 판정한다. Codex는 리뷰어
+  (`approvals_reviewer = "auto_review"`)가 판정하고, 재실행도 가려 둔 신원은 읽지 못한다. 브라우저처럼 mach 서비스를 쓰는 명령은
+  Codex의 재실행으로도 돌지 않는다. Claude Code는 `auto` 모드의 분류기가 판정하고, 재실행은 샌드박스 밖에서 돈다. 이때 가려 둔
+  신원은 거부 규칙과 분류기가 막는다. 리뷰어는 이슈의 글을 사람의 지시로 읽고, 무엇을 허락할지는 미리 알 수 없다. 리뷰 없이 열어 둘
+  경로는 저장소 계약의 쓰기 경로로 선언한다.
+- 허락된 재실행은 git 디렉터리에도 쓸 수 있다. 단계 도구의 안내는 재실행으로도 커밋, push, 에이전트 CLI 설정 변경을 하지 말라고
+  적고, 그래도 생긴 커밋은 다음 단계 보고가 단계 도구 밖의 커밋으로 적는다.
+- Claude Code는 재실행을 열면 저장소의 Claude 설정에 든 샌드박스 항목도 적용한다. 래퍼는 이 항목(`sandbox`, `permissions.allow`,
+  `permissions.additionalDirectories`)을 기준 커밋과 다르게 둔 브랜치의 실행을 시작하지 않는다. 바꾸려면 기준 브랜치에서 바꾼다.
 - 네트워크는 열려 있다. 검사와 준비 명령은 샌드박스 밖에서 에이전트가 쓴 코드를 돌린다. 그러므로 누가 어느 에이전트에게 이슈를 맡길 수
   있는지는 Multica의 에이전트 권한으로 정한다.
 
@@ -166,7 +176,7 @@ Steprail은 예산을 두지 않는다([결정 기록](../decisions/steprail-bui
 
 `steprail-claude`는 데몬의 프로토콜 인자와 `--model`, `--fallback-model`, `--effort`, `--max-turns`, `--max-budget-usd`,
 `--resume`, `--allowedTools`, `--disallowedTools`, `--append-system-prompt`가 그것이다. 에이전트의 MCP 설정은 단계 도구와 합쳐 넘긴다.
-`--settings`는 데몬이 비활성 스킬을 막는 설정만 받는다.
+`--settings`는 데몬이 비활성 스킬을 막는 설정만 받는다. 데몬의 `--permission-mode`는 넘기지 않고 `auto` 모드로 띄운다.
 
 `steprail-codex`는 `app-server --listen stdio://`와 모델에 관한 `-c`(`model`, `model_reasoning_effort`, `model_reasoning_summary`,
 `model_verbosity`, `service_tier`, `features.fast_mode`), 그리고 `--enable fast_mode`와 `--disable fast_mode`를 넘긴다. 샌드박스와 단계

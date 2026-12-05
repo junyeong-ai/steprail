@@ -40,10 +40,12 @@ const PROFILE: &str = "steprail";
 /// down to the checkout's root.
 const ROOT_MARKER: &str = "steprail-codex-root";
 
-/// The oldest Codex whose permission profiles and MCP server environment Steprail verified
-/// (the sections on Codex's sandbox and MCP servers in `docs/premises.md`). An older one may ignore a key it does not know and run with
-/// less hidden than the wrapper set.
-const OLDEST: [u64; 3] = [0, 172, 0];
+/// The oldest Codex whose permission profiles, MCP server environment and reviewer Steprail
+/// verified (the sections on Codex's sandbox, reruns outside it and MCP servers in
+/// `docs/premises.md`). An older one may ignore a key it does not know and run with less hidden
+/// than the wrapper set, or ask the daemon, which grants every request, to rerun a command outside
+/// the sandbox.
+const OLDEST: [u64; 3] = [0, 174, 0];
 
 /// The `-c` keys passed on as they came: the model and how it reasons, none of which reaches past
 /// the sandbox.
@@ -243,8 +245,10 @@ fn check_servers(codex_home: Option<&Path>) -> Result<(), Refusal> {
 /// The `-c` overrides that put the run's commands in Codex's sandbox, each after the arguments
 /// passed on so it wins over them and over the daemon's `config.toml`. Commands write only in the
 /// start folder, the workdir, the temporary folder and the writable paths, never in the checkout's
-/// git directories or its agent CLI settings, and read none of the hidden identities. No request
-/// to widen that reaches the daemon, which grants every one. Commands may reach the network and
+/// git directories or its agent CLI settings, and read none of the hidden identities. A command the
+/// sandbox blocked may be rerun outside it once Codex's reviewer allows it; the rerun still reads
+/// none of the hidden identities. The request goes to the reviewer, never to the daemon, which
+/// grants every request it gets. Commands may reach the network and
 /// services on localhost. With a checkout, Codex reads the `AGENTS.md` files from the workdir down
 /// and runs the step tools, which get every variable the wrapper got.
 fn overrides(
@@ -281,7 +285,8 @@ fn overrides(
         Toml::Array(values.map(|value| Toml::String(value.to_owned())).collect())
     };
     let mut overrides: Vec<(String, Toml)> = vec![
-        ("approval_policy".to_owned(), Toml::from("never")),
+        ("approval_policy".to_owned(), Toml::from("on-request")),
+        ("approvals_reviewer".to_owned(), Toml::from("auto_review")),
         ("sandbox_mode".to_owned(), Toml::from("workspace-write")),
         ("default_permissions".to_owned(), Toml::from(PROFILE)),
         (
@@ -471,9 +476,9 @@ mod tests {
 
     #[test]
     fn a_codex_older_than_the_one_verified_is_refused() {
-        assert!(check_version("codex-cli 0.172.0\n").is_ok());
+        assert!(check_version("codex-cli 0.174.0\n").is_ok());
         assert!(check_version("codex-cli 1.0.3").is_ok());
-        for refused in ["codex-cli 0.171.9", "codex-cli", ""] {
+        for refused in ["codex-cli 0.173.9", "codex-cli", ""] {
             assert!(
                 matches!(check_version(refused), Err(Refusal::CodexVersion(_))),
                 "{refused:?}"
@@ -586,7 +591,8 @@ mod tests {
                 (key.to_owned(), parsed["value"].clone())
             })
             .collect();
-        assert_eq!(config["approval_policy"].as_str(), Some("never"));
+        assert_eq!(config["approval_policy"].as_str(), Some("on-request"));
+        assert_eq!(config["approvals_reviewer"].as_str(), Some("auto_review"));
         assert_eq!(config["default_permissions"].as_str(), Some(PROFILE));
         let filesystem = config[&format!("permissions.{PROFILE}.filesystem")]
             .as_table()

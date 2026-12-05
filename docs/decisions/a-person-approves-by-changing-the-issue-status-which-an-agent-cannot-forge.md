@@ -101,9 +101,10 @@ created: 2026-11-29
 - 사람이 자기 로그인으로 돌리는 오케스트레이터 같은 에이전트는, 맡긴 실행의 플랜을 그 사람의 이름으로 승인할 수 있다. 그 에이전트에게
   승인을 맡길지는 그 사람과 팀이 정한다.
 - 실행 토큰으로는 member의 status 변경을 만들 수 없다. 데몬 소유자의 개인 토큰은 샌드박스가 가린다
-  ([agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md)).
-  다만 이 결정이 막지 않는 의도적인 시도가 둘 있다. 하나는 가리지 않은 곳에서 소유자의 세션을 꺼내는 것이고, 다른 하나는 승인을 건너뛰고
-  forge에 직접 push하는 것이다
+  ([agents-write-outside-the-workdir-where-steprail-toml-declares-or-their-reviewer-allows-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md](agents-write-outside-the-workdir-where-steprail-toml-declares-or-their-reviewer-allows-and-cannot-read-infrastructure-identities-or-the-multica-sign-in.md)).
+  Claude Code가 샌드박스 밖에서 다시 돌리는 명령에서는 거부 규칙과 분류기가 가리므로, 실행 토큰을 지우고 소유자의 로그인으로 도는
+  `multica`는 분류기의 판정에 맡겨진다. 다만 이 결정이 막지 않는 의도적인 시도가 둘 있다. 하나는 가리지 않은 곳에서 소유자의 세션을
+  꺼내는 것이고, 다른 하나는 승인을 건너뛰고 forge에 직접 push하는 것이다
   ([agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md)).
 - 브리지 취약점이 남아 있는 동안 에이전트는 브리지로 소유자 이름의 댓글을 쓰고 플러그인 저장소에 쓸 수 있다. Steprail은 댓글의 작성자나
   플러그인 저장소의 값을 승인 판단에 쓰지 않는다.

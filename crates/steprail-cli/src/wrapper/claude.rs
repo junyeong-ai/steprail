@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use steprail_multica::{Multica, RunContext, RunIssue};
 
 use super::{AGENT_CLI_SETTINGS, AgentCliSetting, Prepared, Refusal, STEP_TOOLS_TIMEOUT};
+use crate::git::{CommitSha, Git};
 use crate::hidden;
 
 /// The agent CLI, found on the daemon's `PATH`. The wrapper's own name differs, so it never finds
@@ -34,7 +35,7 @@ enum Values {
 /// is commonly given, none of which reaches past the sandbox. Any other flag is refused. Claude
 /// Code's own process runs outside the sandbox, and some of its flags read or write files there
 /// (`--debug-file`, `--append-system-prompt-file`) or widen what the session reaches (`--add-dir`,
-/// `--setting-sources`, `--plugin-dir`).
+/// `--setting-sources`, `--plugin-dir`). `--permission-mode` is taken over: a run is in `auto` mode.
 const PASSED: &[(&str, Values)] = &[
     ("-p", Values::None),
     ("--print", Values::None),
@@ -42,7 +43,6 @@ const PASSED: &[(&str, Values)] = &[
     ("--input-format", Values::One),
     ("--verbose", Values::None),
     ("--include-partial-messages", Values::None),
-    ("--permission-mode", Values::One),
     ("--allowedTools", Values::Many),
     ("--allowed-tools", Values::Many),
     ("--disallowedTools", Values::Many),
@@ -90,7 +90,59 @@ fn launch(
     let step_tools = super::step_tools()?;
     let workdir = std::env::current_dir().map_err(Refusal::Workdir)?;
     let prepared = super::prepare(multica, issue.map(|issue| &issue.issue), workdir)?;
+    if let Some(checkout) = &prepared.checkout {
+        sandbox_settings_at_base(&Git::discover(&checkout.root)?, &checkout.base.commit)?;
+    }
     command(&arguments, incoming, &prepared, &step_tools)
+}
+
+/// The entries of Claude Code's project settings that widen a sandbox left unmanaged: its own
+/// `sandbox` settings, the rules that let a command skip auto mode's classifier and the folders
+/// the file tools may write.
+const WIDENING: [&[&str]; 3] = [
+    &["sandbox"],
+    &["permissions", "allow"],
+    &["permissions", "additionalDirectories"],
+];
+
+/// Refuses a checkout whose Claude Code project settings hold [`WIDENING`] entries other than
+/// the base commit's, so that what a branch commits, or a retry outside the sandbox writes, widens
+/// no run's sandbox before the base branch takes it. A file that is not JSON is compared whole.
+fn sandbox_settings_at_base(git: &Git, base: &CommitSha) -> Result<(), Refusal> {
+    let widening = |text: Option<String>| -> Vec<Value> {
+        let Some(text) = text else {
+            return vec![Value::Null; WIDENING.len()];
+        };
+        match serde_json::from_str::<Value>(&text) {
+            Ok(settings) => WIDENING
+                .iter()
+                .map(|path| {
+                    path.iter()
+                        .try_fold(&settings, |value, key| value.get(key))
+                        .cloned()
+                        .unwrap_or(Value::Null)
+                })
+                .collect(),
+            Err(_) => vec![Value::String(text)],
+        }
+    };
+    for setting in AGENT_CLI_SETTINGS {
+        let AgentCliSetting::File(path) = setting else {
+            continue;
+        };
+        if !path.starts_with(".claude/") {
+            continue;
+        }
+        let here = match std::fs::read_to_string(git.root().join(path)) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(Refusal::Workdir(error)),
+        };
+        if widening(here) != widening(git.file_at(base, path)?) {
+            return Err(Refusal::ClaudeSandboxSettings((*path).to_owned()));
+        }
+    }
+    Ok(())
 }
 
 /// The arguments the wrapper received, sorted into those passed on and those it takes over.
@@ -120,7 +172,7 @@ impl Arguments {
                 _ => (arg.as_str(), None),
             };
             let values = match flag {
-                "--settings" => Values::One,
+                "--settings" | "--permission-mode" => Values::One,
                 "--mcp-config" => Values::Many,
                 "--strict-mcp-config" => Values::None,
                 _ => PASSED
@@ -148,7 +200,7 @@ impl Arguments {
             match flag {
                 "--settings" => sorted.settings.extend(taken),
                 "--mcp-config" => sorted.mcp_configs.extend(taken),
-                "--strict-mcp-config" => {}
+                "--strict-mcp-config" | "--permission-mode" => {}
                 _ if attached.is_some() => sorted.passed.push(arg),
                 _ => {
                     sorted.passed.push(arg);
@@ -245,8 +297,11 @@ fn unreadable(flag: &'static str, reason: String) -> Refusal {
 /// The settings that put the session's commands in Claude Code's sandbox. Commands write only in
 /// the start folder, the workdir, the temporary folder and the writable paths, never in a git
 /// directory (the checkout's own, wherever it is, and any named `.git`), a hidden identity or the
-/// checkout's agent CLI settings, and cannot be retried outside the sandbox. They read none of the
-/// hidden identities. The file tools write only in the start folder and the workdir, and not in a
+/// checkout's agent CLI settings, and read none of the hidden identities. A command the sandbox
+/// blocked may be retried outside it, where auto mode's classifier judges it and the deny rules
+/// still refuse one that names a hidden identity. Retries leave the sandbox unmanaged, so the
+/// project's own sandbox settings apply too; [`sandbox_settings_at_base`] holds them to the base
+/// commit's. The file tools write only in the start folder and the workdir, and not in a
 /// git directory or the agent CLI settings, which a next session may run outside the sandbox.
 /// Commands may reach services on localhost, such as the daemon `multica repo checkout` asks or a
 /// test database, and on macOS the system's certificate trust service, without which a Go program
@@ -303,7 +358,7 @@ fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
         "sandbox": {
             "enabled": true,
             "failIfUnavailable": true,
-            "allowUnsandboxedCommands": false,
+            "allowUnsandboxedCommands": true,
             "enableWeakerNetworkIsolation": true,
             "filesystem": {"allowWrite": allow_write, "denyWrite": deny_write},
             "network": {"allowLocalBinding": true},
@@ -324,7 +379,8 @@ fn settings(prepared: &Prepared, incoming: Incoming) -> Result<Value, Refusal> {
 }
 
 /// Claude Code at the start folder: only the project's settings and Steprail's apply, only the MCP
-/// servers given here run, and no permission prompt waits for a person who is not there. The
+/// servers given here run, and no permission prompt waits for a person who is not there: in auto
+/// mode a classifier, not a person, judges what the sandbox and the rules do not settle. The
 /// workdir is added so the skills Multica puts there load, and the step tools join the agent's MCP
 /// servers when there is a checkout for them to serve. Each value is attached with `=`, since
 /// several of these flags take any number of values.
@@ -351,6 +407,7 @@ fn command(
         "--setting-sources=project",
         "--strict-mcp-config",
         "--permission-prompts=none",
+        "--permission-mode=auto",
     ]);
     if prepared.start() != prepared.workdir {
         let mut add_dir = OsString::from("--add-dir=");
@@ -419,8 +476,6 @@ mod tests {
                 "stream-json",
                 "--verbose",
                 "--include-partial-messages",
-                "--permission-mode",
-                "bypassPermissions",
                 "--disallowedTools",
                 "AskUserQuestion",
                 "--model",
@@ -430,6 +485,13 @@ mod tests {
             ]
         );
         assert_eq!(parsed.settings, ["/tmp/settings.json"]);
+        assert!(
+            Arguments::parse(args(&["--permission-mode=default", "-p"]))
+                .unwrap()
+                .passed
+                == ["-p"],
+            "a permission mode was passed on"
+        );
         assert_eq!(parsed.mcp_configs.len(), 1);
         assert_eq!(
             Arguments::parse(args(&["--model=x", "-r", "-p"]))
@@ -608,17 +670,19 @@ esac
             .map(|arg| arg.to_str().unwrap().to_owned())
             .collect();
         assert_eq!(
-            &given[..4],
+            &given[..5],
             [
                 "--setting-sources=project".to_owned(),
                 "--strict-mcp-config".to_owned(),
                 "--permission-prompts=none".to_owned(),
+                "--permission-mode=auto".to_owned(),
                 format!("--add-dir={}", workdir.display()),
             ]
         );
         let settings: Value =
-            serde_json::from_str(given[4].strip_prefix("--settings=").unwrap()).unwrap();
+            serde_json::from_str(given[5].strip_prefix("--settings=").unwrap()).unwrap();
         assert_eq!(settings["sandbox"]["enableWeakerNetworkIsolation"], true);
+        assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], true);
         assert_eq!(
             settings["sandbox"]["filesystem"]["allowWrite"],
             json!(["~/.cache/tool"])
@@ -643,7 +707,7 @@ esac
         assert!(deny.contains(&json!(format!("Edit(/{start}/.git/**)"))));
         assert!(deny.contains(&json!(format!("Edit(/{start}/.codex/**)"))));
         let mcp: Value =
-            serde_json::from_str(given[5].strip_prefix("--mcp-config=").unwrap()).unwrap();
+            serde_json::from_str(given[6].strip_prefix("--mcp-config=").unwrap()).unwrap();
         assert_eq!(
             mcp,
             json!({"mcpServers": {
@@ -655,7 +719,7 @@ esac
                 },
             }})
         );
-        assert_eq!(&given[6..8], ["-p", "--output-format"]);
+        assert_eq!(&given[7..9], ["-p", "--output-format"]);
     }
 
     #[test]
@@ -743,5 +807,66 @@ esac
                 .any(|arg| arg.starts_with("--add-dir") || arg.starts_with("--mcp-config"))
         );
         assert_eq!(claude.get_current_dir(), Some(workdir.path()));
+    }
+
+    #[test]
+    fn a_checkout_whose_claude_settings_widen_the_sandbox_beyond_the_base_commit_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path();
+        let settings = repo.join(".claude/settings.json");
+        fs::create_dir(repo.join(".claude")).unwrap();
+        let base_settings =
+            r#"{"sandbox": {"filesystem": {"allowWrite": ["~/a"]}}, "env": {"X": "1"}}"#;
+        fs::write(&settings, base_settings).unwrap();
+        git(repo, &["init", "-q"]);
+        git(repo, &["add", "."]);
+        git(
+            repo,
+            &[
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "base",
+            ],
+        );
+        let base = CommitSha::from_hex(git(repo, &["rev-parse", "HEAD"]).trim());
+        let checkout = Git::discover(repo).unwrap();
+        let refused = |path: &str| {
+            matches!(
+                sandbox_settings_at_base(&checkout, &base),
+                Err(Refusal::ClaudeSandboxSettings(refused)) if refused == path
+            )
+        };
+
+        assert!(sandbox_settings_at_base(&checkout, &base).is_ok());
+        fs::write(
+            &settings,
+            r#"{"env": {"X": "2"}, "sandbox": {"filesystem": {"allowWrite": ["~/a"]}}}"#,
+        )
+        .unwrap();
+        assert!(
+            sandbox_settings_at_base(&checkout, &base).is_ok(),
+            "a change that widens nothing was refused"
+        );
+        for widened in [
+            r#"{"sandbox": {"filesystem": {"allowWrite": ["~/a", "~/b"]}}}"#,
+            r#"{"sandbox": {"filesystem": {"allowWrite": ["~/a"]}}, "permissions": {"allow": ["Bash(git commit:*)"]}}"#,
+            r#"{"sandbox": {"filesystem": {"allowWrite": ["~/a"]}}, "permissions": {"additionalDirectories": ["/"]}}"#,
+            "not json",
+        ] {
+            fs::write(&settings, widened).unwrap();
+            assert!(refused(".claude/settings.json"), "{widened} was taken");
+        }
+        fs::write(&settings, base_settings).unwrap();
+        fs::write(
+            repo.join(".claude/settings.local.json"),
+            r#"{"sandbox": {"excludedCommands": ["sh"]}}"#,
+        )
+        .unwrap();
+        assert!(refused(".claude/settings.local.json"));
     }
 }

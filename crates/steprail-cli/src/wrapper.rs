@@ -142,9 +142,13 @@ pub(crate) enum Refusal {
     #[error("{what}의 경로가 UTF-8이 아니어서 샌드박스 설정에 적을 수 없습니다: {}", path.display())]
     Path { what: &'static str, path: PathBuf },
     #[error(
-        "Steprail은 Codex 0.172.0부터 샌드박스 설정을 확인했습니다. 데몬이 도는 기계의 Codex를 올리면 이 실행을 맡습니다. 찾은 것: {0}"
+        "Steprail은 Codex 0.174.0부터 샌드박스 설정과 리뷰어를 확인했습니다. 데몬이 도는 기계의 Codex를 올리면 이 실행을 맡습니다. 찾은 것: {0}"
     )]
     CodexVersion(String),
+    #[error(
+        "이 브랜치의 `{0}`이 Claude Code의 샌드박스를 넓히는 항목(`sandbox`, `permissions.allow`, `permissions.additionalDirectories`)을 기준 커밋과 다르게 둡니다. 맡긴 실행은 샌드박스 밖 재실행을 열어 두므로 Claude Code가 이 항목을 적용하고, 그러면 브랜치의 변경이 샌드박스를 넓힙니다. 이 항목을 기준 커밋과 같게 되돌리거나, 기준 브랜치에서 바꾼 뒤 이 브랜치에 받아 다시 맡깁니다."
+    )]
+    ClaudeSandboxSettings(String),
     #[error("Codex의 설정 `CODEX_HOME/config.toml`을 읽지 못했습니다: {0}")]
     CodexConfig(String),
     #[error("실행의 작업 폴더를 읽지 못했습니다: {0}")]

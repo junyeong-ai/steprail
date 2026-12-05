@@ -1,11 +1,11 @@
 ---
-id: steprail-decision-agents-write-outside-the-workdir-only-where-steprail-toml-declares-and-cannot-read-infrastructure-identities-or-the-multica-sign-in
-title: Agents write outside the workdir only where steprail.toml declares, and cannot read infrastructure identities or the Multica sign-in
+id: steprail-decision-agents-write-outside-the-workdir-where-steprail-toml-declares-or-their-reviewer-allows-and-cannot-read-infrastructure-identities-or-the-multica-sign-in
+title: Agents write outside the workdir where steprail.toml declares or their reviewer allows, and cannot read infrastructure identities or the Multica sign-in
 status: accepted
 created: 2026-11-29
 ---
 
-# 에이전트는 작업 폴더 밖에서는 steprail.toml이 선언한 곳에만 쓰고, 인프라 신원과 Multica 로그인을 읽지 못한다
+# 에이전트는 작업 폴더 밖에서는 steprail.toml이 선언한 곳과 리뷰어가 허락한 곳에만 쓰고, 인프라 신원과 Multica 로그인을 읽지 못한다
 
 ## Context
 
@@ -56,9 +56,14 @@ push와 병합은 막히지 않는다. 두 샌드박스 모두 정한 경로의 
 이 토큰으로 한 쓰기는 `member`로 기록된다(premises.md의 [쓰기의 행위자](../premises.md#쓰기의-행위자)). 그래서 이 토큰을 읽은 에이전트는 소유자의 이름으로 이슈의 status를 바꿔 사람의 승인을
 흉내 낼 수 있다.
 
+2026-12-05에 [agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md](agents-run-without-permission-prompts-inside-their-sandbox-and-only-edit-files.md)가
+샌드박스가 막은 명령의 재실행을 에이전트 CLI의 리뷰어 판정으로 열었다. 그래서 쓰기 경로 밖에도 리뷰어가 허락한 재실행은 쓴다. Codex의
+재실행은 가려 둔 신원을 그대로 막고, Claude Code의 재실행은 샌드박스 밖에서 돌아 거부 규칙과 분류기가 막는다.
+
 ## Decision
 
-1. **에이전트가 작업 폴더와 임시 폴더 밖에 쓸 곳은 저장소 계약 `steprail.toml`의 `[[writable]]`이 선언한다.** 저장소 계약은 실행의
+1. **에이전트가 리뷰 없이 작업 폴더와 임시 폴더 밖에 쓸 곳은 저장소 계약 `steprail.toml`의 `[[writable]]`이 선언한다.** 그 밖에는
+   에이전트 CLI의 리뷰어가 허락한 재실행만 쓴다. 저장소 계약은 실행의
    브랜치가 아니라 그 브랜치가 갈라져 나온 기준 커밋에서 읽는다. 그래서 에이전트가 `steprail.toml`을 고치고 그 변경이 단계 커밋에
    들어가도, 그 이슈의 실행들은 권한이 넓어지지 않는다.
 2. **Steprail은 push와 병합을 막는 거부 규칙을 더하지 않는다.** 에이전트는 작업 폴더의 git 디렉터리에 쓰지 못해 커밋부터 하지 못한다.
@@ -70,13 +75,15 @@ push와 병합은 막히지 않는다. 두 샌드박스 모두 정한 경로의 
    - forge와 패키지 저장소의 자격은 열어 둔다. 의존성을 받는 데 쓰이고, macOS에서는 가려도 키체인으로 닿기 때문이다.
    - 실행 토큰(`MULTICA_TOKEN`)은 가리지 않는다. Multica의 에이전트는 이 토큰으로 이슈에 쓰고, Multica는 그 쓰기를 에이전트의 것으로
      기록한다.
+   - Codex의 재실행에서도 가린다. Claude Code의 재실행은 샌드박스 밖에서 돌므로 거부 규칙과 분류기가 가린다.
 
 ## Consequences
 
 - 저장소는 에이전트가 쓰는 도구의 캐시 경로를 `steprail.toml`에 적는다. macOS와 Linux의 경로가 다르면 둘 다 적는다. 적지 않은 경로에
-  쓰려던 명령은 실패하고, 고친 `steprail.toml`이 기준 브랜치에 들어간 뒤의 실행부터 그 경로가 열린다.
+  쓰려던 명령은 리뷰어가 허락한 재실행으로만 돌고, 고친 `steprail.toml`이 기준 브랜치에 들어간 뒤의 실행부터 리뷰 없이 열린다.
 - 연 캐시는 소유자의 다른 실행과 같이 쓰는 캐시다. 에이전트가 캐시를 망가뜨리면 소유자의 다른 실행도 영향을 받는다.
-- 에이전트가 kubectl, 클라우드 CLI, ssh, terraform을 소유자의 신원으로 쓰지 못한다. 그런 일이 필요한 단계는 실패한다.
+- 에이전트가 kubectl, 클라우드 CLI, ssh, terraform을 소유자의 신원으로 쓰지 못한다. 그런 일이 필요한 단계는 실패한다. Claude Code의
+  재실행에서는 이 프로그램들이 자기 자격을 스스로 읽으므로 분류기의 판정에 맡겨진다.
 - 에이전트는 Multica에 실행 토큰으로 닿는다. 소유자의 개인 토큰 파일은 읽지 못하지만, 키체인이나 브라우저처럼 가리지 않은 곳에서 소유자의
   세션을 꺼내는 의도적인 시도는 막지 못한다.
 - 에이전트는 소유자의 forge 권한으로 push하거나 병합할 수 있다. 이것을 막는 것은 forge의 보호다.
