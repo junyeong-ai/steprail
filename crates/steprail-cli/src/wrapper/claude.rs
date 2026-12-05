@@ -582,10 +582,7 @@ esac
             checkout.join("prepared").exists(),
             "the setup command did not run"
         );
-        assert_eq!(
-            git(&checkout, &["branch", "--show-current"]),
-            "steprail/APP-12\n"
-        );
+        assert_eq!(git(&checkout, &["branch", "--show-current"]), "main\n");
         let remote = root.path().join("remote.git");
         assert_eq!(
             fs::read_to_string(root.path().join("metadata-args")).unwrap(),
@@ -680,7 +677,7 @@ esac
         let prepared = super::super::prepare(&multica, Some(&issue), workdir).unwrap();
         assert_eq!(
             git(prepared.start(), &["branch", "--show-current"]),
-            "worktree-sign-in\n"
+            "main\n"
         );
         let written = fs::read_to_string(root.path().join("metadata-args")).unwrap();
         assert!(

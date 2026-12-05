@@ -209,13 +209,7 @@ pub(crate) fn prepare(
         )?;
         branch
     };
-    let followed = issue_branch::follow(
-        &git,
-        &branch,
-        issue_branch::Checkout::Run {
-            base_branch: base_branch.name(),
-        },
-    )?;
+    let start = issue_branch::follow_in_run(&git, &branch)?;
     issue_branch::record(multica, &issue, &branch, &identity).map_err(|source| {
         Refusal::BranchNotRecorded {
             branch: branch.clone(),
@@ -224,7 +218,7 @@ pub(crate) fn prepare(
     })?;
     eprintln!(
         "steprail: the run works on `{branch}`, {}. {}",
-        followed.how(),
+        start.how(),
         base_branch.describe()
     );
     let base = Base::read(&git, base_branch)?;

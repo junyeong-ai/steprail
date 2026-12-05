@@ -473,17 +473,35 @@ impl Git {
         sha(&args, self.success(&args)?)
     }
 
-    /// Pushes `branch` to the remote and tracks it there.
+    /// Pushes HEAD to the remote's `branch`. A checkout whose own branch is named `branch`, as a
+    /// person's is, tracks the remote's; a run's branch is the daemon's own and tracks nothing.
     pub(crate) fn push(&self, branch: &str) -> Result<(), GitError> {
-        self.success(&["push", "--set-upstream", REMOTE, branch])
-            .map(drop)
+        let target = format!("HEAD:refs/heads/{branch}");
+        if self.current_branch()?.as_deref() == Some(branch) {
+            self.success(&["push", "--set-upstream", REMOTE, &target])
+        } else {
+            self.success(&["push", REMOTE, &target])
+        }
+        .map(drop)
     }
 
     /// Whether the remote's `branch`, as the last push or fetch recorded it, holds every commit of
-    /// the local `branch`.
+    /// HEAD.
     pub(crate) fn is_pushed(&self, branch: &str) -> Result<bool, GitError> {
-        Ok(self.has_fetched_branch(branch)?
-            && self.is_ancestor(&format!("refs/heads/{branch}"), &remote_ref(branch))?)
+        Ok(self.has_fetched_branch(branch)? && self.is_ancestor("HEAD", &remote_ref(branch))?)
+    }
+
+    /// Whether HEAD holds a commit no remote-tracking ref holds: work this checkout alone has.
+    pub(crate) fn holds_unpushed_work(&self) -> Result<bool, GitError> {
+        let args = ["rev-list", "--count", "HEAD", "--not", "--remotes"];
+        Ok(text(&args, self.success(&args)?)?.trim() != "0")
+    }
+
+    /// Moves the current branch to the remote's `branch`, as last fetched, carrying uncommitted
+    /// changes; git refuses when one is in a file that differs between the two.
+    pub(crate) fn catch_up_to_remote(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["reset", "--quiet", "--keep", &remote_ref(branch)])
+            .map(drop)
     }
 
     /// The message of the step commit `commit`. Git reads trailers from a message's last
@@ -587,12 +605,6 @@ impl Git {
         self.success(&["switch", "--create", branch]).map(drop)
     }
 
-    /// Creates `branch` at HEAD, or moves it there if it exists, and moves to it.
-    pub(crate) fn switch_restart(&self, branch: &str) -> Result<(), GitError> {
-        self.success(&["switch", "--force-create", branch])
-            .map(drop)
-    }
-
     /// Fetches the remote's `branch` into its remote-tracking ref.
     pub(crate) fn fetch_branch(&self, branch: &str) -> Result<(), GitError> {
         let refspec = format!("+refs/heads/{branch}:{}", remote_ref(branch));
@@ -679,16 +691,6 @@ impl Git {
     pub(crate) fn move_to_remote(&self, branch: &str) -> Result<(), GitError> {
         self.success(&["reset", "--quiet", "--hard", &remote_ref(branch)])
             .map(drop)
-    }
-
-    /// Whether the local `branch` holds commits the remote's `base_branch`, as last fetched, lacks.
-    pub(crate) fn has_own_commits(
-        &self,
-        branch: &str,
-        base_branch: &str,
-    ) -> Result<bool, GitError> {
-        let local = format!("refs/heads/{branch}");
-        Ok(!self.is_ancestor(&local, &remote_ref(base_branch))?)
     }
 
     /// Of `branches`, those the remote has, asking the remote rather than the last fetch.

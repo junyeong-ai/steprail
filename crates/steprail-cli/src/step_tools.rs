@@ -24,7 +24,7 @@ use crate::base_branch::{BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
 use crate::checks::{self, Checked, Failure};
 use crate::git::{CommitSha, Git, GitError, LoggedCommit};
-use crate::issue_branch::{self, BranchError, Checkout, Followed};
+use crate::issue_branch::{self, BranchError, Followed};
 use crate::issue_comment;
 use crate::issue_status::{self, Keep};
 use crate::new_comments::{self, Heard, ReadError};
@@ -169,14 +169,6 @@ pub(crate) enum StepError {
         "{key} records no branch, so this Multica run cannot tell where its steps go; the wrapper records it when the run starts, so end this run and let the next start again"
     )]
     NoRecordedBranch { key: IssueKey },
-    #[error(
-        "{key} records `{recorded}` as its branch, but the checkout is on {}; the step tools work only on the issue's branch", current.as_deref().map_or_else(|| "a detached HEAD".to_owned(), |branch| format!("`{branch}`"))
-    )]
-    OffIssueBranch {
-        key: IssueKey,
-        recorded: String,
-        current: Option<String>,
-    },
     #[error("this Multica run has no issue, so there is no issue to link or report to")]
     RunWithoutIssue,
     #[error(
@@ -202,8 +194,6 @@ pub(crate) enum StepError {
     Summary { chars: usize, most: usize },
     #[error("the trailer `{key}` cannot be written: {reason}. Nothing was committed")]
     Trailer { key: String, reason: &'static str },
-    #[error("HEAD is detached, so there is no branch to commit the step on")]
-    Detached,
     #[error(
         "no file changed since the last commit, and the remote holds every step commit and the issue its step report, so there is nothing to commit, push or report"
     )]
@@ -348,6 +338,10 @@ pub(crate) enum StepError {
 /// The issue a session is linked to, and where a step report on it goes.
 struct Linked {
     issue: Issue,
+    /// The issue's branch: the branch a local session is on, and the one a run's own branch
+    /// follows, since the daemon's runs share one repository, where git checks a branch out in one
+    /// worktree only.
+    branch: String,
     run: Option<RunId>,
     /// The comment a run must answer under, when a comment started it.
     reply_to: Option<CommentId>,
@@ -508,8 +502,7 @@ impl StepTools {
             .map_err(not_made)?;
             branch
         };
-        let followed =
-            issue_branch::follow(&self.git, &branch, Checkout::Person).map_err(not_made)?;
+        let followed = issue_branch::follow(&self.git, &branch).map_err(not_made)?;
         self.record_branch(&issue, &branch, &repository)?;
         Ok(format!(
             "Created {key} ({id}), assigned it to you and linked this session to it on the branch `{branch}`, {how}, which the issue now records. \
@@ -590,7 +583,7 @@ impl StepTools {
                 return Err(StepError::BranchWithoutKey);
             }
         }
-        let (issue, followed) = match (&self.run, key) {
+        let (issue, branch, followed) = match (&self.run, key) {
             (Some(_), key) => {
                 let linked = self.linked()?;
                 if let Some(key) = key {
@@ -602,16 +595,19 @@ impl StepTools {
                         });
                     }
                 }
-                (linked.issue, Followed::Stayed)
+                (linked.issue, linked.branch, Followed::InRun)
             }
-            (None, None) => (self.linked()?.issue, Followed::Stayed),
+            (None, None) => {
+                let linked = self.linked()?;
+                (linked.issue, linked.branch, Followed::Stayed)
+            }
             (None, Some(key)) => {
                 let issue = self.multica.issue(key)?;
                 let repository = self.git.repository()?;
                 let branch = self.branch_of(&issue, branch, &repository)?;
-                let followed = issue_branch::follow(&self.git, &branch, Checkout::Person)?;
+                let followed = issue_branch::follow(&self.git, &branch)?;
                 self.record_branch(&issue, &branch, &repository)?;
-                (issue, followed)
+                (issue, branch, followed)
             }
         };
         let unread = match self.run {
@@ -641,7 +637,7 @@ impl StepTools {
         };
         let plan = match plan_revision::revisions(&timeline) {
             Ok(revisions) => Planned::Read {
-                approval: self.approval_state(&base, &timeline, &revisions, &issue),
+                approval: self.approval_state(&base, &timeline, &revisions, &issue, &branch),
                 revisions,
             },
             Err(error) => Planned::Unreadable(error),
@@ -651,31 +647,16 @@ impl StepTools {
             .as_ref()
             .map(|parent| self.multica.issue(parent.as_ref()))
             .transpose()?;
-        let branch = self.git.current_branch()?;
         let described = describe(
             &issue,
             parent.as_ref(),
-            branch.as_deref(),
+            &branch,
             &followed,
             base_branch.as_ref(),
             &plan,
             &comments,
         );
-        let described = match self.writing(&issue) {
-            Ok(Ok(())) => described,
-            Ok(Err(barred)) => format!(
-                "{described}\n\n{}.",
-                BarredFrom {
-                    key: &issue.key,
-                    barred: &barred,
-                    in_run: self.run.is_some(),
-                }
-            ),
-            Err(error) => format!(
-                "{described}\n\nWhether this session may write {}'s branch could not be read, so the step tools will ask again before they write: {error}",
-                issue.key
-            ),
-        };
+        let described = described + &self.writer_note(&issue);
         Ok(match unread {
             None => described,
             Some(unread) => described + &shown_and_marked_read(&issue.key, unread),
@@ -835,7 +816,7 @@ impl StepTools {
         let revisions = plan_revision::revisions(&timeline)?;
         let previous = revisions.last();
         let requirements = Requirements::of(&linked.issue.description);
-        let sources = self.sources(&base, &linked.issue)?;
+        let sources = self.sources(&base, &linked.issue, &linked.branch)?;
         self.ensure_comments_read(&linked.issue, "post_plan")?;
         if let Some(previous) = previous.filter(|previous| {
             previous.repeated_by(&requirements, sources.as_ref(), plan, &related)
@@ -1141,7 +1122,7 @@ impl StepTools {
         let _held = self.hold_checkout()?;
         let linked = self.linked()?;
         self.ensure_writer(&linked.issue)?;
-        let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
+        let branch = linked.branch.clone();
         let base = self.base(&linked.issue)?;
         if !self.git.has_changes()? {
             return self.resume_steps(&linked, &branch, &base, agent_cli);
@@ -1153,7 +1134,7 @@ impl StepTools {
         );
         let timeline = self.multica.timeline(&linked.issue.id)?;
         let revisions = plan_revision::revisions(&timeline)?;
-        let sources = self.sources(&base, &linked.issue)?;
+        let sources = self.sources(&base, &linked.issue, &linked.branch)?;
         let approved = self.approved(
             &base,
             &timeline,
@@ -1454,7 +1435,7 @@ impl StepTools {
         let _held = self.hold_checkout()?;
         let linked = self.linked()?;
         self.ensure_writer(&linked.issue)?;
-        let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
+        let branch = linked.branch.clone();
         let base = self.base(&linked.issue)?;
         let Some((contract, command)) = base.contract.as_ref().and_then(|contract| {
             contract
@@ -1473,8 +1454,7 @@ impl StepTools {
         }
         read_branch_contract(&self.git, &self.git.head()?)
             .map_err(StepError::PullRequestContractRefused)?;
-        let (reviewed, drift) =
-            self.review(&base, &linked.issue, contract.approval.plan.is_some())?;
+        let (reviewed, drift) = self.review(&base, &linked, contract.approval.plan.is_some())?;
         let passed = match checks::run(self.git.root(), &contract.checks, CheckWhen::PullRequest)
             .map_err(StepError::Checks)?
         {
@@ -1668,7 +1648,12 @@ impl StepTools {
 
     /// The requirement sources as they are now, when the contract at `base` declares a command
     /// that reads them.
-    fn sources(&self, base: &Base, issue: &Issue) -> Result<Option<Sources>, StepError> {
+    fn sources(
+        &self,
+        base: &Base,
+        issue: &Issue,
+        branch: &str,
+    ) -> Result<Option<Sources>, StepError> {
         let Some(command) = base
             .contract
             .as_ref()
@@ -1676,10 +1661,9 @@ impl StepTools {
         else {
             return Ok(None);
         };
-        let branch = self.git.current_branch()?.ok_or(StepError::Detached)?;
         let asked = Asked {
             issue_key: issue.key.as_ref(),
-            issue_branch: &branch,
+            issue_branch: branch,
             base_branch: base.branch.name(),
         };
         Ok(Some(requirement_sources::read(&self.git, command, &asked)?))
@@ -1692,11 +1676,11 @@ impl StepTools {
     fn review(
         &self,
         base: &Base,
-        issue: &Issue,
+        linked: &Linked,
         wants_approval: bool,
     ) -> Result<(Result<Reviewed, String>, Option<Drift>), StepError> {
-        let sources = self.sources(base, issue)?;
-        let reviewed = self.reviewed(issue, wants_approval, sources.as_ref());
+        let sources = self.sources(base, &linked.issue, &linked.branch)?;
+        let reviewed = self.reviewed(&linked.issue, wants_approval, sources.as_ref());
         let drift = match (&reviewed, &sources) {
             (_, None) => None,
             (Ok(reviewed), Some(_)) => drift_of(
@@ -1730,6 +1714,7 @@ impl StepTools {
         timeline: &[TimelineEntry],
         revisions: &[PlanRevision],
         issue: &Issue,
+        branch: &str,
     ) -> ApprovalState {
         let base = match base {
             Ok(base) => base,
@@ -1742,7 +1727,7 @@ impl StepTools {
         {
             None => ApprovalState::NotRequired,
             Some(Approver::AnotherMember) => match self
-                .sources(base, issue)
+                .sources(base, issue, branch)
                 .and_then(|sources| self.judge(timeline, revisions, issue, sources.as_ref()))
             {
                 Ok(judged) => ApprovalState::Judged(judged),
@@ -1916,35 +1901,48 @@ impl StepTools {
         })
     }
 
-    /// The issue the session is linked to: the run's issue in a run, refused unless the checkout
-    /// is on the branch it records, or the issue that records a local session's branch.
+    /// What `open_issue` adds about writing `issue`'s branch: nothing when this session may, and
+    /// otherwise why not and what changes that, or that it could not be read.
+    fn writer_note(&self, issue: &Issue) -> String {
+        match self.writing(issue) {
+            Ok(Ok(())) => String::new(),
+            Ok(Err(barred)) => format!(
+                "\n\n{}.",
+                BarredFrom {
+                    key: &issue.key,
+                    barred: &barred,
+                    in_run: self.run.is_some(),
+                }
+            ),
+            Err(error) => format!(
+                "\n\nWhether this session may write {}'s branch could not be read, so the step tools will ask again before they write: {error}",
+                issue.key
+            ),
+        }
+    }
+
+    /// The issue the session is linked to: the run's issue in a run, on the branch it records, or
+    /// the issue that records a local session's branch.
     fn linked(&self) -> Result<Linked, StepError> {
-        let current = self.git.current_branch()?;
         if let Some(run) = &self.run {
             let run_issue = self
                 .multica
                 .run_issue(run)?
                 .ok_or(StepError::RunWithoutIssue)?;
             let issue = self.multica.issue(run_issue.issue.as_ref())?;
-            let recorded = issue_branch::recorded(&issue)?
+            let branch = issue_branch::recorded(&issue)?
                 .ok_or_else(|| StepError::NoRecordedBranch {
                     key: issue.key.clone(),
                 })?
                 .to_owned();
-            if current.as_deref() != Some(recorded.as_str()) {
-                return Err(StepError::OffIssueBranch {
-                    key: issue.key,
-                    recorded,
-                    current,
-                });
-            }
             return Ok(Linked {
                 issue,
+                branch,
                 run: Some(run.run.clone()),
                 reply_to: run_issue.trigger_comment,
             });
         }
-        let branch = current.ok_or(StepError::NotLinked)?;
+        let branch = self.git.current_branch()?.ok_or(StepError::NotLinked)?;
         let listed = issue_branch::issue_on(
             &self.multica,
             &self.multica.status_catalog()?,
@@ -1955,6 +1953,7 @@ impl StepTools {
         Ok(Linked {
             // Read by itself, the issue names the issues waiting on it, which a listing leaves out.
             issue: self.multica.issue(listed.id.as_ref())?,
+            branch,
             run: None,
             reply_to: None,
         })
@@ -2349,7 +2348,7 @@ fn describe_plan(text: &mut String, plan: &Planned) {
 fn describe(
     issue: &Issue,
     parent: Option<&Issue>,
-    branch: Option<&str>,
+    branch: &str,
     followed: &Followed,
     base_branch: Result<&BaseBranch, &BaseBranchError>,
     plan: &Planned,
@@ -2362,11 +2361,7 @@ fn describe(
         status = issue.status,
         id = issue.id,
     );
-    let branch = branch.map_or_else(
-        || "a detached HEAD".to_owned(),
-        |branch| format!("`{branch}`"),
-    );
-    let _ = writeln!(text, "Branch: {branch}, {}", followed.how());
+    let _ = writeln!(text, "Branch: `{branch}`, {}", followed.how());
     let _ = writeln!(text, "{}", describe_base_branch(base_branch));
     describe_place(&mut text, issue, parent);
     let description = issue.description.trim();
@@ -4873,9 +4868,13 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
     }
 
     #[test]
-    fn a_run_works_only_on_the_branch_its_issue_records() {
+    fn a_run_works_on_the_branch_its_issue_records_from_a_branch_of_its_own() {
         let root = tempfile::tempdir().unwrap();
         let (work, _) = checkout(root.path(), "version = 0\n");
+        git(
+            &work,
+            &["switch", "--quiet", "--create", "agent/agent-1/run-1"],
+        );
         fs::write(
             root.path().join("tasks.json"),
             r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
@@ -4890,16 +4889,41 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
                 agent: steprail_multica::AgentId::from("agent-1"),
             }),
         );
-        run.open_issue(None, None).unwrap();
+        let opened = run.open_issue(None, None).unwrap();
+        assert!(
+            opened.contains(
+                "Branch: `steprail/APP-12`, which this run follows on a branch of its own"
+            ),
+            "{opened}"
+        );
         assert!(matches!(
             run.open_issue(None, Some("worktree-reset")),
             Err(StepError::BranchInRun)
         ));
-        git(&work, &["switch", "--quiet", "--create", "elsewhere"]);
-        assert!(matches!(
-            run.open_issue(None, None),
-            Err(StepError::OffIssueBranch { current: Some(current), .. }) if current == "elsewhere"
-        ));
+
+        fs::write(work.join("form.txt"), "form").unwrap();
+        run.finish_step("Add the form", "", &[], None).unwrap();
+        assert_eq!(
+            git(
+                &work,
+                &["ls-remote", "origin", "refs/heads/steprail/APP-12"]
+            )[..40],
+            git(&work, &["rev-parse", "HEAD"])[..40]
+        );
+        assert_eq!(
+            git(&work, &["branch", "--show-current"]),
+            "agent/agent-1/run-1\n"
+        );
+        assert!(
+            !Command::new("git")
+                .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
+                .current_dir(&work)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+
         fs::write(
             root.path().join("get-APP-12.json"),
             r#"{"id": "issue-9", "identifier": "APP-12", "title": "Sign-in", "assignee_type": "member", "assignee_id": "kim", "description": null, "status": "todo", "project_id": "project-3"}"#,

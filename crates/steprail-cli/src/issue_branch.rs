@@ -207,18 +207,6 @@ pub(crate) fn changed_paths(
     git.changed_on(branch, base_branch)
 }
 
-/// Whose checkout the branch is followed in, which decides what happens to a local branch that
-/// was never pushed and holds no commit of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Checkout<'a> {
-    /// A person's, where the branch is theirs and stays where they made it.
-    Person,
-    /// A Multica run's, which the daemon checks out where the project pins its repository, or on
-    /// the remote's default branch. A branch holding nothing the base branch lacks is made again
-    /// there, rather than left at an older base commit.
-    Run { base_branch: &'a str },
-}
-
 /// How the checkout came to be on the issue's branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Followed {
@@ -231,6 +219,8 @@ pub(crate) enum Followed {
     CaughtUp,
     /// It moved to a new local branch made from the remote's.
     TrackedRemote,
+    /// It is a run's, on a branch of the run's own that follows the issue's.
+    InRun,
     /// It moved to a branch made now at the commit it was on.
     Created {
         /// The branch it was on, or `None` for a detached HEAD.
@@ -249,6 +239,7 @@ impl Followed {
                     .to_owned()
             }
             Self::TrackedRemote => "made from the remote's, where someone pushed it".to_owned(),
+            Self::InRun => "which this run follows on a branch of its own".to_owned(),
             Self::Created { from: Some(from) } => format!("made now from `{from}`"),
             Self::Created { from: None } => "made now from the detached HEAD".to_owned(),
         }
@@ -263,7 +254,7 @@ pub(crate) enum BranchError {
     #[error(transparent)]
     Multica(#[from] MulticaError),
     #[error(
-        "the local branch `{branch}` and the remote's each hold commits the other lacks; bring them together in this checkout before continuing"
+        "this checkout and the remote's `{branch}` each hold commits the other lacks; bring them together in this checkout before continuing"
     )]
     Diverged { branch: String },
     #[error(
@@ -297,14 +288,10 @@ pub(crate) enum BranchError {
     Several { branch: String, keys: Vec<IssueKey> },
 }
 
-/// Moves the checkout to `branch`: the remote's when someone pushed it, brought into the local
-/// branch, or else the local one, or else a new one at HEAD. Uncommitted changes come along as
-/// `git switch` carries them.
-pub(crate) fn follow(
-    git: &Git,
-    branch: &str,
-    checkout: Checkout<'_>,
-) -> Result<Followed, BranchError> {
+/// Moves a person's checkout to `branch`: the remote's when someone pushed it, brought into the
+/// local branch, or else the local one, or else a new one at HEAD. Uncommitted changes come along
+/// as `git switch` carries them.
+pub(crate) fn follow(git: &Git, branch: &str) -> Result<Followed, BranchError> {
     let branch = branch.to_owned();
     let current = git.current_branch()?;
     let on_it = current.as_deref() == Some(branch.as_str());
@@ -334,21 +321,58 @@ pub(crate) fn follow(
     if on_it {
         return Ok(Followed::Stayed);
     }
-    let kept = local
-        && match checkout {
-            Checkout::Person => true,
-            Checkout::Run { base_branch } => git.has_own_commits(&branch, base_branch)?,
-        };
-    if kept {
+    if local {
         git.switch(&branch)?;
         return Ok(Followed::Switched);
     }
-    if local {
-        git.switch_restart(&branch)?;
-    } else {
-        git.switch_new(&branch)?;
-    }
+    git.switch_new(&branch)?;
     Ok(Followed::Created { from: current })
+}
+
+/// Where a run's checkout starts on its issue's branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FollowedInRun {
+    /// At the remote's branch, which holds what earlier runs and sessions pushed.
+    Pushed,
+    /// At commits an earlier run in this checkout made and did not push, which follow the remote's.
+    Unpushed,
+    /// Where the daemon checked it out, since nobody has pushed the branch yet.
+    New,
+}
+
+impl FollowedInRun {
+    /// Where the run starts, as a phrase after the branch's name.
+    pub(crate) fn how(self) -> &'static str {
+        match self {
+            Self::Pushed => "from what was pushed to it",
+            Self::Unpushed => "from the commits an earlier run here did not push",
+            Self::New => "which nobody has pushed yet, from where the daemon checked out",
+        }
+    }
+}
+
+/// Starts a run's checkout on `branch` while it stays on the branch the daemon made for the run.
+/// The daemon's checkouts of a repository are worktrees of one repository, and git checks a branch
+/// out in one worktree only, so a run that checked out `branch` would keep every other agent's run
+/// on the issue from starting on this machine. The run's branch moves to the remote's `branch`,
+/// carrying uncommitted changes, unless it holds commits of its own: those stay when they follow
+/// the remote's, and are refused when the two diverged.
+pub(crate) fn follow_in_run(git: &Git, branch: &str) -> Result<FollowedInRun, BranchError> {
+    if !git.has_remote_branch(branch)? {
+        return Ok(FollowedInRun::New);
+    }
+    git.fetch_branch(branch)?;
+    if !git.holds_unpushed_work()? {
+        git.catch_up_to_remote(branch)?;
+        return Ok(FollowedInRun::Pushed);
+    }
+    if git.lacked_commits(branch)?.is_empty() {
+        Ok(FollowedInRun::Unpushed)
+    } else {
+        Err(BranchError::Diverged {
+            branch: branch.to_owned(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -412,8 +436,8 @@ mod tests {
 
     const BRANCH: &str = "steprail/APP-12";
 
-    fn follow(git: &Git, checkout: Checkout<'_>) -> Result<Followed, BranchError> {
-        super::follow(git, BRANCH, checkout)
+    fn follow(git: &Git) -> Result<Followed, BranchError> {
+        super::follow(git, BRANCH)
     }
 
     #[test]
@@ -427,25 +451,19 @@ mod tests {
         commit(&theirs, "their step");
         git(&theirs, &["push", "--quiet", "origin", "steprail/APP-12"]);
         let mine = Git::discover(&ours).unwrap();
-        assert_eq!(
-            follow(&mine, Checkout::Person).unwrap(),
-            Followed::TrackedRemote
-        );
+        assert_eq!(follow(&mine).unwrap(), Followed::TrackedRemote);
 
         commit(&theirs, "their next step");
         git(&theirs, &["push", "--quiet", "origin", "steprail/APP-12"]);
         git(&ours, &["switch", "--quiet", "main"]);
-        assert_eq!(follow(&mine, Checkout::Person).unwrap(), Followed::CaughtUp);
+        assert_eq!(follow(&mine).unwrap(), Followed::CaughtUp);
         assert_eq!(git(&ours, &["log", "-1", "--format=%s"]), "their next step");
 
         commit(&ours, "my step");
         commit(&theirs, "their third step");
         git(&theirs, &["push", "--quiet", "origin", "steprail/APP-12"]);
         git(&ours, &["switch", "--quiet", "main"]);
-        assert!(matches!(
-            follow(&mine, Checkout::Person),
-            Err(BranchError::Diverged { .. })
-        ));
+        assert!(matches!(follow(&mine), Err(BranchError::Diverged { .. })));
         assert_eq!(git(&ours, &["branch", "--show-current"]), "main");
     }
 
@@ -490,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_makes_an_unpushed_branch_with_nothing_to_continue_again_and_a_person_keeps_theirs() {
+    fn a_person_keeps_their_unpushed_branch_where_they_made_it() {
         let root = tempfile::tempdir().unwrap();
         let [checkout, upstream] = <[_; 2]>::try_from(clones(root.path(), 2)).unwrap();
         git(&checkout, &["branch", "steprail/APP-12"]);
@@ -500,45 +518,61 @@ mod tests {
         git(&checkout, &["pull", "--quiet", "--ff-only"]);
         let repository = Git::discover(&checkout).unwrap();
 
-        assert_eq!(
-            follow(&repository, Checkout::Person).unwrap(),
-            Followed::Switched
-        );
+        assert_eq!(follow(&repository).unwrap(), Followed::Switched);
         assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), old_base);
+    }
 
-        git(&checkout, &["switch", "--quiet", "main"]);
+    #[test]
+    fn runs_in_worktrees_of_one_repository_all_start_on_the_issue_branch_on_branches_of_their_own()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let [cache] = <[_; 1]>::try_from(clones(root.path(), 1)).unwrap();
+        let worktree = |name: &str| {
+            git(
+                &cache,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    &format!("agent/{name}"),
+                    root.path().join(name).to_str().unwrap(),
+                    "origin/main",
+                ],
+            );
+            root.path().join(name)
+        };
+        let (one, two) = (worktree("one"), worktree("two"));
+        let (first, second) = (Git::discover(&one).unwrap(), Git::discover(&two).unwrap());
+
+        assert_eq!(follow_in_run(&first, BRANCH).unwrap(), FollowedInRun::New);
+        commit(&one, "one's step");
+        first.push(BRANCH).unwrap();
+
+        std::fs::write(two.join("notes.txt"), "uncommitted").unwrap();
         assert_eq!(
-            follow(
-                &repository,
-                Checkout::Run {
-                    base_branch: "main"
-                }
-            )
-            .unwrap(),
-            Followed::Created {
-                from: Some("main".to_owned())
-            }
+            follow_in_run(&second, BRANCH).unwrap(),
+            FollowedInRun::Pushed
+        );
+        assert_eq!(git(&two, &["log", "-1", "--format=%s"]), "one's step");
+        assert_eq!(git(&two, &["branch", "--show-current"]), "agent/two");
+        assert!(two.join("notes.txt").exists());
+
+        commit(&two, "two's unpushed step");
+        assert_eq!(
+            follow_in_run(&second, BRANCH).unwrap(),
+            FollowedInRun::Unpushed
         );
         assert_eq!(
-            git(&checkout, &["log", "-1", "--format=%s"]),
-            "later on main"
+            git(&two, &["log", "-1", "--format=%s"]),
+            "two's unpushed step"
         );
 
-        commit(&checkout, "an unpushed step");
-        git(&checkout, &["switch", "--quiet", "main"]);
-        assert_eq!(
-            follow(
-                &repository,
-                Checkout::Run {
-                    base_branch: "main"
-                }
-            )
-            .unwrap(),
-            Followed::Switched
-        );
-        assert_eq!(
-            git(&checkout, &["log", "-1", "--format=%s"]),
-            "an unpushed step"
-        );
+        commit(&one, "one's next step");
+        first.push(BRANCH).unwrap();
+        assert!(matches!(
+            follow_in_run(&second, BRANCH),
+            Err(BranchError::Diverged { .. })
+        ));
     }
 }
