@@ -65,6 +65,19 @@ created: 2026-12-04
 [an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md](an-issue-records-its-branch-and-steprail-names-a-new-one-for-its-key.md)의
 결정 3번에 동시 기록의 판정을 더했다. 따진 것은 설계 기록 [publish-bounds-and-withdrawal.md](../design/publish-bounds-and-withdrawal.md)에 있다.
 
+같은 날 들이려는 다른 저장소의 세션 하나가, 착수 전에는 고칠 범위가 보이지 않는다고 알렸다. 세션이 물은 질문과 메인테이너가 고른 답은
+다음과 같다.
+
+- 질문: "[들이려는 다른 저장소의 세션]이 요청했다. 묶음이 아직 손대지 않은 단위를 착수 전에 선언할 길이 없어서, 두 묶음이 같은 단위를
+  고칠 계획이어도 한쪽이 실제로 바꾸기 전까지는 범위 알림과 work-in-flight가 겹침을 보지 못한다. 지금은 이슈 설명에 단위를 적고
+  조정자가 손으로 대조한다. 예정 범위를 어떻게 다룰까?"
+- 보인 답: "이슈에 선언하는 길을 27번으로 (권장)", "저장소의 범위 명령에 맡긴다", "지금은 받지 않는다"
+- 고른 답: "이슈에 선언하는 길을 27번으로 (권장)". 이 답의 설명은 이렇다. "26번 뒤에 설계 기록을 쓰고 만든다. 예정 범위를 스냅숏(만료되는
+  checkout의 관찰)과 따로 이슈 메타데이터에 두고, steprail publish나 post_plan이 쓴다. work-in-flight와 범위 알림이 '예정'과 '바뀜'을
+  구분해 함께 쓰고, ①의 허용 접두로 걸른다. 착수 전 겹침을 도구가 본다."
+
+이 답으로 결정 3번에 예정 범위를 더했다. 따진 것은 설계 기록 [planned-scopes.md](../design/planned-scopes.md)에 있다.
+
 이 결정으로
 [steprail-runs-on-multica-through-the-surfaces-it-promises.md](steprail-runs-on-multica-through-the-surfaces-it-promises.md)의 부분,
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
@@ -81,7 +94,7 @@ created: 2026-12-04
    명시해 가져온다. 스냅숏을 지우고 그 알림을 거두는 일은 같은 저장소의 어느 checkout에서나 이슈를 지정해 하고, 끝난 이슈에도 한다.
    메타데이터는 누구나 쓸 수 있으므로, 스냅숏은 보이고 알리는 데만 쓰고 승인이나 단계를 판단하는 데 쓰지 않는다.
 3. **범위는 저장소가 정하고, 범위가 같은 이슈끼리 상대 이슈에 댓글로 알린다.** 계약이 범위를 내는 명령을 선언하고, 기준 브랜치의 계약은
-   받을 범위의 접두를 정할 수 있다. 그 밖의 범위를 낸 게시는 아무것도 쓰지 않으므로, 브랜치 하나가 받을 범위를 넓히지 못한다. 같은 프로젝트의
+   받을 범위의 접두를 정할 수 있다. 이슈는 착수 전에 고칠 범위를 예정으로 선언할 수 있고, 예정 범위는 바뀐 범위와 구분되어 함께 비교된다. 그 밖의 범위를 낸 게시는 아무것도 쓰지 않으므로, 브랜치 하나가 받을 범위를 넓히지 못한다. 같은 프로젝트의
    이슈와 같은 저장소를 기록한 이슈를 비교하고, 게시할 때마다 비교한다. 각 이슈는 상대 이슈에만 알림을 달고, 범위마다 양쪽이 처음 낸 때를
    적는다. 나누는 범위가 늘면 그 알림의 스레드에 답글을 달고, 범위를 더는 나누지 않으면 철회한다. 비교 대상에서 빠진 이슈가 이 이슈에
    남긴 알림에는 더 성립하지 않는다고 알린다. 경로의 겹침은 알리지 않고 지금처럼 사실로 보인다. 아무것도 막지 않는다.
