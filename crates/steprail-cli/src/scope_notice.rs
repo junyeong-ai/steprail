@@ -16,6 +16,7 @@ use steprail_multica::{
     Comment, CommentId, Issue, IssueId, IssueKey, Multica, MulticaError, TimelineEntry,
 };
 
+use crate::in_zone::{self, InZone};
 use crate::issue_comment;
 use crate::marker;
 use crate::sha256;
@@ -131,23 +132,23 @@ impl Notices {
 
 /// As a publish says it after what it published: a line for each issue that shares scopes and
 /// for each notice it touched, each beginning with a line break.
-impl fmt::Display for Notices {
+impl fmt::Display for InZone<'_, Notices> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for Sharing { key, scopes } in &self.sharing {
+        for Sharing { key, scopes } in &self.what.sharing {
             let scopes: Vec<String> = scopes
                 .iter()
                 .map(|shared| {
                     format!(
                         "`{}` (first named here {}, there {})",
                         shared.scope,
-                        time(shared.here),
-                        time(shared.there)
+                        in_zone::time(shared.here, self.zone),
+                        in_zone::time(shared.there, self.zone)
                     )
                 })
                 .collect();
             write!(f, "\nShares scopes with {key}: {}.", scopes.join(", "))?;
         }
-        for (key, act) in &self.done {
+        for (key, act) in &self.what.done {
             match act {
                 Act::Told => write!(
                     f,
@@ -180,7 +181,7 @@ impl fmt::Display for Notices {
                 ),
             }?;
         }
-        for (key, error) in &self.failed {
+        for (key, error) in &self.what.failed {
             write!(
                 f,
                 "\nCould not bring the notice on {key} up to date, which the next publish tries again: {error}"
@@ -968,7 +969,7 @@ esac
         fs::write(root.join("timeline-issue-1.json"), "not a timeline").unwrap();
         let unread = compare(&multica, &this, &mut ours, &[], at(7));
         assert_eq!(unread.done, []);
-        assert_eq!(unread.failed.len(), 2, "{unread}");
+        assert_eq!(unread.failed.len(), 2, "{unread:?}");
         assert_eq!(
             ours.told.len(),
             2,

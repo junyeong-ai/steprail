@@ -10,6 +10,7 @@ mod base_commit;
 mod checks;
 mod git;
 mod hidden;
+mod in_zone;
 mod issue_branch;
 mod issue_comment;
 mod issue_status;
@@ -45,6 +46,7 @@ use rmcp::ServiceExt;
 use steprail_multica::{DocId, MissingVariable, Multica, RunContext};
 
 use crate::git::Git;
+use crate::in_zone::InZone;
 use crate::step_tools::StepTools;
 use crate::work_in_flight::doc::{self, Target, Written};
 use crate::work_in_flight::workspace::{self, Scope};
@@ -245,6 +247,7 @@ pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishErr
     let dir = std::env::current_dir().map_err(|error| failing(error.into()))?;
     let git = Git::discover(&dir).map_err(|error| failing(error.into()))?;
     let (multica, now) = (Multica::from_env(), jiff::Timestamp::now());
+    let zone = TimeZone::system();
     let outcomes = match publishing {
         publish::Publishing::Work { valid_for, .. } if args.all => {
             publish::publish_all(&git, &multica, valid_for, now)
@@ -254,21 +257,29 @@ pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishErr
             let outcome = publish::publish(&git, &multica, &publishing, now);
             if args.format == PublishFormat::Text {
                 let outcome = outcome.map_err(|error| failing(error.into()))?;
+                let said = InZone {
+                    what: &outcome,
+                    zone: &zone,
+                };
                 return match outcome.failed_notices() {
-                    0 => writeln!(out, "{outcome}").map_err(|error| failing(error.into())),
-                    _ => Err(failing(outcome.to_string().into())),
+                    0 => writeln!(out, "{said}").map_err(|error| failing(error.into())),
+                    _ => Err(failing(said.to_string().into())),
                 };
             }
             publish::WorktreeOutcomes::one(git.root().to_path_buf(), outcome)
         }
     };
     let failed = outcomes.failed();
+    let said = InZone {
+        what: &outcomes,
+        zone: &zone,
+    };
     match args.format {
         PublishFormat::Text if failed == 0 => {
-            write!(out, "{outcomes}").map_err(|error| failing(error.into()))
+            write!(out, "{said}").map_err(|error| failing(error.into()))
         }
         PublishFormat::Text => Err(failing(
-            format!("{failed} of these worktrees could not be published:\n{outcomes}").into(),
+            format!("{failed} of these worktrees could not be published:\n{said}").into(),
         )),
         PublishFormat::Json => {
             serde_json::to_writer(&mut *out, &outcomes.report())

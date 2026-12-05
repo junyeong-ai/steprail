@@ -25,6 +25,7 @@ use steprail_process::{Captured, output_within};
 use crate::base_branch::{self, BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
 use crate::git::{CommitSha, Git, GitError};
+use crate::in_zone::{self, InZone};
 use crate::issue_branch::{self, BranchError};
 use crate::output;
 use crate::requirement_sources::Asked;
@@ -197,9 +198,9 @@ pub(crate) enum PublishError {
     #[error("a snapshot valid for {0:#} would hold past the last time Steprail can write")]
     TooLong(SignedDuration),
     #[error(
-        "{key} is published from another checkout until {until}; publish with --take-over to publish it from here, or remove its snapshot with --clear"
+        "{key} is published from another checkout, whose snapshot holds for {left:#} more; publish with --take-over to publish it from here, or remove its snapshot with --clear"
     )]
-    HeldElsewhere { key: IssueKey, until: Timestamp },
+    HeldElsewhere { key: IssueKey, left: SignedDuration },
     #[error("{}", withdrawing(key, failed))]
     Withdrawing {
         key: IssueKey,
@@ -450,7 +451,7 @@ fn publish_worktree(
         {
             return Err(PublishError::HeldElsewhere {
                 key,
-                until: earlier.valid_until,
+                left: SignedDuration::from_secs(earlier.valid_until.duration_since(now).as_secs()),
             });
         }
     }
@@ -756,49 +757,55 @@ impl fmt::Display for Unlisted {
 }
 
 /// As the person or the hook that called the publish reads it.
-impl fmt::Display for Outcome {
+impl fmt::Display for InZone<'_, Outcome> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Busy => {
+        let notices = |notices| InZone {
+            what: notices,
+            zone: self.zone,
+        };
+        match self.what {
+            Outcome::Busy => {
                 f.write_str("Another publish holds this worktree, so this one published nothing.")
             }
-            Self::Nothing(Nothing::Detached) => {
+            Outcome::Nothing(Nothing::Detached) => {
                 f.write_str("Nothing to publish: HEAD is on no branch.")
             }
-            Self::Nothing(Nothing::NoIssue { branch }) => write!(
+            Outcome::Nothing(Nothing::NoIssue { branch }) => write!(
                 f,
                 "Nothing to publish: no issue records the branch `{branch}` in this repository. Publish with --issue <key> to record it for one."
             ),
-            Self::Nothing(Nothing::BaseBranch { branch }) => {
+            Outcome::Nothing(Nothing::BaseBranch { branch }) => {
                 write!(f, "Nothing to publish: `{branch}` is the base branch.")
             }
-            Self::Nothing(Nothing::Finished { key }) => {
+            Outcome::Nothing(Nothing::Finished { key }) => {
                 write!(f, "Nothing to publish: {key} is finished.")
             }
-            Self::Nothing(Nothing::HandedOver { key }) => write!(
+            Outcome::Nothing(Nothing::HandedOver { key }) => write!(
                 f,
                 "Nothing to publish: {key} was taken over from this checkout by another. Publish with --take-over to take it back."
             ),
-            Self::Nothing(Nothing::Gone) => f.write_str(
+            Outcome::Nothing(Nothing::Gone) => f.write_str(
                 "Nothing to publish: the worktree's directory is gone; `git worktree prune` forgets it.",
             ),
-            Self::Cleared { key, notices } => {
-                write!(f, "Removed the snapshot of {key}.{notices}")
+            Outcome::Cleared { key, notices: told } => {
+                write!(f, "Removed the snapshot of {key}.{}", notices(told))
             }
-            Self::Unchanged {
+            Outcome::Unchanged {
                 key,
                 until,
-                notices,
+                notices: told,
                 unlisted,
             } => write!(
                 f,
-                "The snapshot of {key} is unchanged and holds until {until}; nothing was written.{}{notices}",
-                Unlisted(*unlisted)
+                "The snapshot of {key} is unchanged and holds until {}; nothing was written.{}{}",
+                in_zone::time(*until, self.zone),
+                Unlisted(*unlisted),
+                notices(told)
             ),
-            Self::Published {
+            Outcome::Published {
                 key,
                 snapshot,
-                notices,
+                notices: told,
                 unlisted,
             } => {
                 let paths = if snapshot.paths_shown == PathsShown::Withheld {
@@ -822,14 +829,15 @@ impl fmt::Display for Outcome {
                     .collect();
                 write!(
                     f,
-                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.{}{notices}",
+                    "Published the snapshot of {key}: {paths}, {}; it holds until {}.{}{}",
                     match snapshot.scopes_from {
                         ScopesFrom::NoCommand => "no scopes, since the contract at its base commit declares no scopes command".to_owned(),
                         ScopesFrom::Command if scopes.is_empty() => "no scopes".to_owned(),
                         ScopesFrom::Command => format!("scopes {}", scopes.join(", ")),
                     },
-                    snapshot.valid_until,
-                    Unlisted(*unlisted)
+                    in_zone::time(snapshot.valid_until, self.zone),
+                    Unlisted(*unlisted),
+                    notices(told)
                 )
             }
         }
@@ -837,11 +845,19 @@ impl fmt::Display for Outcome {
 }
 
 /// One line for each worktree: its root, and what was done there or why it could not be.
-impl fmt::Display for WorktreeOutcomes {
+impl fmt::Display for InZone<'_, WorktreeOutcomes> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (root, outcome) in &self.0 {
+        for (root, outcome) in &self.what.0 {
             match outcome {
-                Ok(outcome) => writeln!(f, "{}: {outcome}", root.display())?,
+                Ok(outcome) => writeln!(
+                    f,
+                    "{}: {}",
+                    root.display(),
+                    InZone {
+                        what: outcome,
+                        zone: self.zone
+                    }
+                )?,
                 Err(error) => writeln!(f, "{}: {error}", root.display())?,
             }
         }
@@ -1002,7 +1018,7 @@ esac
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
 
         let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
-        assert!(matches!(outcome, Outcome::Published { .. }), "{outcome}");
+        assert!(matches!(outcome, Outcome::Published { .. }), "{outcome:?}");
         let first = published(root.path());
         assert_eq!(first.paths, ["src/orders/create.rs"]);
         assert_eq!(first.valid_until, at(20));
@@ -1053,10 +1069,10 @@ esac
 
         let outcome = publish(&undeclared, &multica, &work(false), at(0)).unwrap();
         assert!(
-            outcome.to_string().contains(
+            said(&outcome).contains(
                 "no scopes, since the contract at its base commit declares no scopes command"
             ),
-            "{outcome}"
+            "{outcome:?}"
         );
         assert_eq!(published(root.path()).scopes_from, ScopesFrom::NoCommand);
         assert!(
@@ -1096,10 +1112,10 @@ esac
 
         let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
         assert!(
-            outcome.to_string().contains(
+            said(&outcome).contains(
                 "2 changed paths, which the repository's contract keeps out of snapshots, scopes `area:orders`"
             ),
-            "{outcome}"
+            "{outcome:?}"
         );
         let snapshot = published(root.path());
         assert_eq!(
@@ -1128,10 +1144,10 @@ esac
 
         let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
         assert!(
-            outcome.to_string().contains(
+            said(&outcome).contains(
                 "1 changed paths have a line break in their names, so the scopes command, which reads one path to a line, was not given them."
             ),
-            "{outcome}"
+            "{outcome:?}"
         );
         let snapshot = published(root.path());
         assert_eq!(snapshot.paths, [broken, "src/orders/create.rs"]);
@@ -1148,12 +1164,17 @@ esac
         publish(&checkout, &multica, &work(false), at(0)).unwrap();
 
         be("desktop");
-        let Err(PublishError::HeldElsewhere { until, .. }) =
+        let Err(held @ PublishError::HeldElsewhere { .. }) =
             publish(&checkout, &multica, &work(false), at(1))
         else {
             panic!("a checkout published over another's snapshot that still holds");
         };
-        assert_eq!(until, at(20));
+        assert!(
+            held.to_string().starts_with(
+                "APP-12 is published from another checkout, whose snapshot holds for 19m more;"
+            ),
+            "{held}"
+        );
         publish(&checkout, &multica, &work(true), at(1)).unwrap();
         let taken = published(root.path());
         assert_eq!(taken.checkout.as_str(), "desktop");
@@ -1272,6 +1293,15 @@ esac
         ));
     }
 
+    /// What `outcome` says, its times in UTC.
+    fn said(outcome: &Outcome) -> String {
+        InZone {
+            what: outcome,
+            zone: &jiff::tz::TimeZone::UTC,
+        }
+        .to_string()
+    }
+
     /// What publishing the worktree named `name` among `outcomes` did, as its sentence or, when it
     /// could not be published, why.
     fn in_worktree(outcomes: &WorktreeOutcomes, name: &str) -> String {
@@ -1281,7 +1311,7 @@ esac
             .find(|(root, _)| root.file_name() == Some(name.as_ref()))
             .unwrap();
         match outcome {
-            Ok(outcome) => outcome.to_string(),
+            Ok(outcome) => said(outcome),
             Err(error) => format!("refused: {error}"),
         }
     }
@@ -1327,7 +1357,7 @@ esac
         let calls = || fs::read_to_string(root.path().join("calls")).unwrap();
 
         let first = publish_all(&checkout, &multica, SignedDuration::from_mins(20), at(0)).unwrap();
-        assert_eq!(first.failed(), 1, "{first}");
+        assert_eq!(first.failed(), 1, "{first:?}");
         let no_notices = serde_json::json!({"sharing": [], "done": [], "failed": []});
         assert_eq!(
             reported(&first, "work"),
@@ -1349,23 +1379,23 @@ esac
         assert!(reported(&first, "broken")["error"].is_string());
         assert!(
             in_worktree(&first, "work").starts_with("Published the snapshot of APP-12"),
-            "{first}"
+            "{first:?}"
         );
         assert!(
             in_worktree(&first, "other").contains("no issue records the branch `plan/other`"),
-            "{first}"
+            "{first:?}"
         );
         assert!(
             in_worktree(&first, "detached").contains("HEAD is on no branch"),
-            "{first}"
+            "{first:?}"
         );
         assert!(
             in_worktree(&first, "gone").contains("directory is gone"),
-            "{first}"
+            "{first:?}"
         );
         assert!(
             in_worktree(&first, "broken").starts_with("refused: "),
-            "{first}"
+            "{first:?}"
         );
         assert_eq!(published(root.path()).paths, ["form.txt"]);
         let asked = calls();
@@ -1391,11 +1421,11 @@ esac
             publish_all(&checkout, &multica, SignedDuration::from_mins(20), at(1)).unwrap();
         assert!(
             in_worktree(&second, "work").starts_with("The snapshot of APP-12 is unchanged"),
-            "{second}"
+            "{second:?}"
         );
         assert!(
             in_worktree(&second, "other").starts_with("Another publish holds this worktree"),
-            "{second}"
+            "{second:?}"
         );
         assert_eq!(
             reported(&second, "other"),
@@ -1437,10 +1467,9 @@ esac
         other(Some("area:orders"));
         let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
         assert!(
-            outcome
-                .to_string()
+            said(&outcome)
                 .contains("\nTold APP-20 on its issue of the scopes it shares with this one."),
-            "{outcome}"
+            "{outcome:?}"
         );
         let report =
             serde_json::to_value(WorktreeOutcomes::one(work_tree.clone(), Ok(outcome)).report())
