@@ -22,6 +22,9 @@ Steprail은 저장소 계약 `steprail.toml`이 선언한 명령을 부를 뿐�
 - 자기 하네스로 플랜, 승인, 검토를 기록하는 저장소는 그것을 그대로 둔다. 무거운 검사는 풀 리퀘스트 때로 미루고, 자기 풀 리퀘스트 명령과
   커밋 트레일러를 저장소 계약으로 넘긴다. 그런 저장소가 Steprail에서 얻는 것은 clone과 사람을 넘는 일이다. 이 경계는
   [결정 기록](docs/decisions/steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md)이 정한다.
+- 커밋과 풀 리퀘스트까지 자기 도구로 만드는 저장소는 단계 도구 가운데 커밋하지 않는 것만 등록하고(`steprail mcp --without-steps`),
+  보드는 Multica의 명령으로, push 전의 작업은 `steprail publish`로 나눈다. 그 길은
+  [안내서](docs/guides/local-sessions.md#저장소의-도구가-커밋하는-흐름)에 있다.
 
 ## 필요한 것
 
