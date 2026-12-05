@@ -1,15 +1,21 @@
 //! The formats Steprail versions because something built apart from it reads or writes them: the
 //! repository contract, `steprail.toml` at a repository's root, which Steprail reads at the base
-//! commit; the trailers the step tools add to the commits they make; and the picture manifest a
-//! repository's pictures command writes. Each has a JSON Schema (`schemas`).
+//! commit; the trailers the step tools add to the commits they make; the picture manifest a
+//! repository's pictures command writes; and the report `steprail publish --format json` prints
+//! for the repository's tooling. Each has a JSON Schema (`schemas`).
 
 mod pictures;
+mod publish_report;
 mod repo_contract;
 mod schemas;
 mod trailers;
 mod values;
 
 pub use pictures::{ManifestError, Picture, PictureManifest};
+pub use publish_report::{
+    NoticeAct, NoticeDone, NoticeFailed, NoticeReport, PublishReport, PublishedPaths,
+    PublishedScopes, SharedScope, Sharing, Skip, WorktreeOutcome, WorktreeReport,
+};
 pub use repo_contract::{
     Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, PicturesCommand,
     PullRequestCommand, RepoContract, RequirementsCommand, ScopesCommand, SetupCommand,

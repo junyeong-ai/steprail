@@ -188,6 +188,19 @@ pub struct PublishArgs {
     /// share of Multica once. A worktree another publish holds is passed over this time.
     #[arg(long, conflicts_with_all = ["issue", "take_over", "clear"])]
     all: bool,
+    /// How to print what was done.
+    #[arg(long, value_enum, default_value_t = PublishFormat::Text)]
+    format: PublishFormat,
+}
+
+/// How `steprail publish` prints what it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum PublishFormat {
+    /// Sentences, for a person or a hook that hands them to a session.
+    Text,
+    /// The publish report on one line, for the repository's tooling: a public contract whose
+    /// schema is `contracts/steprail-publish.v0.schema.json`.
+    Json,
 }
 
 /// A positive duration with units, as the repository contract writes one.
@@ -208,16 +221,18 @@ pub struct PublishError(Box<dyn Error + Send + Sync>);
 
 /// Publishes the work of the checkout the current directory is in to the issue its branch
 /// records, as a snapshot in the issue's metadata, as `args` asks, or of every worktree of its
-/// clone with `--all`. Returns what it did, or why there was nothing to publish, a line for each
-/// worktree.
+/// clone with `--all`, and writes to `out` what it did, or why there was nothing to publish: a
+/// line for each worktree, or the publish report.
 ///
 /// # Errors
 ///
 /// Returns why it could not publish what it was asked to, such as another checkout's snapshot
 /// that still holds, or what it did when it published but could not bring a scope notice up to
 /// date. With `--all`, it returns every worktree's line when one of them failed so, after
-/// publishing the others.
-pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
+/// publishing the others. As JSON, it writes the report first and returns how many worktrees
+/// failed so; it writes none when it could try no worktree.
+pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishError> {
+    let failing = |error: Box<dyn Error + Send + Sync>| PublishError(error);
     let publishing = match args.valid_for {
         _ if args.clear => publish::Publishing::Clear,
         Some(valid_for) => publish::Publishing::Work {
@@ -227,27 +242,48 @@ pub fn publish(args: &PublishArgs) -> Result<String, PublishError> {
         },
         None => unreachable!("clap requires --valid-for unless --clear"),
     };
-    let dir = std::env::current_dir().map_err(|error| PublishError(error.into()))?;
-    let git = Git::discover(&dir).map_err(|error| PublishError(error.into()))?;
+    let dir = std::env::current_dir().map_err(|error| failing(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| failing(error.into()))?;
     let (multica, now) = (Multica::from_env(), jiff::Timestamp::now());
-    match publishing {
+    let outcomes = match publishing {
         publish::Publishing::Work { valid_for, .. } if args.all => {
-            let outcomes = publish::publish_all(&git, &multica, valid_for, now)
-                .map_err(|error| PublishError(error.into()))?;
-            match outcomes.failed() {
-                0 => Ok(outcomes.to_string()),
-                failed => Err(PublishError(
-                    format!("{failed} of these worktrees could not be published:\n{outcomes}")
-                        .into(),
-                )),
-            }
+            publish::publish_all(&git, &multica, valid_for, now)
+                .map_err(|error| failing(error.into()))?
         }
         publishing => {
-            let outcome = publish::publish(&git, &multica, &publishing, now)
-                .map_err(|error| PublishError(error.into()))?;
-            match outcome.failed_notices() {
-                0 => Ok(format!("{outcome}\n")),
-                _ => Err(PublishError(outcome.to_string().into())),
+            let outcome = publish::publish(&git, &multica, &publishing, now);
+            if args.format == PublishFormat::Text {
+                let outcome = outcome.map_err(|error| failing(error.into()))?;
+                return match outcome.failed_notices() {
+                    0 => writeln!(out, "{outcome}").map_err(|error| failing(error.into())),
+                    _ => Err(failing(outcome.to_string().into())),
+                };
+            }
+            publish::WorktreeOutcomes::one(git.root().to_path_buf(), outcome)
+        }
+    };
+    let failed = outcomes.failed();
+    match args.format {
+        PublishFormat::Text if failed == 0 => {
+            write!(out, "{outcomes}").map_err(|error| failing(error.into()))
+        }
+        PublishFormat::Text => Err(failing(
+            format!("{failed} of these worktrees could not be published:\n{outcomes}").into(),
+        )),
+        PublishFormat::Json => {
+            serde_json::to_writer(&mut *out, &outcomes.report())
+                .map_err(|error| failing(error.into()))?;
+            writeln!(out)
+                .and_then(|()| out.flush())
+                .map_err(|error| failing(error.into()))?;
+            match failed {
+                0 => Ok(()),
+                failed => Err(failing(
+                    format!(
+                        "{failed} of the worktrees reported could not be published, or left a scope notice out of date"
+                    )
+                    .into(),
+                )),
             }
         }
     }

@@ -7,8 +7,9 @@ paths:
 # Contracts
 
 The formats Steprail versions because something built apart from it reads or writes them: the
-repository contract `steprail.toml`, the commit trailers and the picture manifest `pictures.json`. `steprail-contract` owns them, and harness tools read the schemas
-under `contracts/`
+repository contract `steprail.toml`, the commit trailers, the picture manifest `pictures.json` and the
+publish report `steprail publish --format json` prints. `steprail-contract` owns them, and harness
+tools read the schemas under `contracts/`
 (`docs/decisions/steprail-is-a-standalone-project-that-harness-tools-integrate-with-one-way.md`).
 
 - **The Rust types are the source.** Change a type, run `mise run contracts`, and commit the files it
@@ -21,5 +22,6 @@ under `contracts/`
 - Every field and variant has a doc comment; it becomes the schema description editors show.
 - A value with its own format is a type that checks it as it is read (`Run`, `Timeout`, `WritablePath`),
   so the error carries its location. Rules across fields are checked after parsing and reported together.
-- Unknown keys are refused. `version` is read before anything else, so a newer file is reported as newer
-  rather than as unknown keys.
+- What Steprail reads refuses unknown keys. `version` is read before anything else, so a newer file is
+  reported as newer rather than as unknown keys. What it writes, the publish report, carries its
+  `version` for its readers.

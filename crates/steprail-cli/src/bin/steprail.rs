@@ -44,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Mcp(args) => steprail_cli::serve_step_tools(&args).await?,
         Command::WorkInFlight(args) => print!("{}", steprail_cli::work_in_flight(&args)?),
-        Command::Publish(args) => print!("{}", steprail_cli::publish(&args)?),
+        Command::Publish(args) => steprail_cli::publish(&args, &mut std::io::stdout().lock())?,
         Command::Ask(args) => print!("{}", steprail_cli::ask(&args)?),
         Command::NewComments(args) => {
             steprail_cli::new_comments(&args, &mut std::io::stdout().lock())?;

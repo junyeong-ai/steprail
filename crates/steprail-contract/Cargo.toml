@@ -1,6 +1,6 @@
 [package]
 name = "steprail-contract"
-description = "The formats Steprail versions because tools built apart from it read or write them: the repository contract steprail.toml and the commit trailers"
+description = "The formats Steprail versions because tools built apart from it read or write them: the repository contract steprail.toml, the commit trailers, the picture manifest and the publish report"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

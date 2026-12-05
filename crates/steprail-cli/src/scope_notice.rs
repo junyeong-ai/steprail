@@ -10,6 +10,7 @@ use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use steprail_contract as contract;
 use steprail_multica::{
     Comment, CommentId, Issue, IssueId, IssueKey, Multica, MulticaError, TimelineEntry,
 };
@@ -76,6 +77,55 @@ pub(crate) struct Notices {
     pub(crate) sharing: Vec<Sharing>,
     pub(crate) done: Vec<(IssueKey, Act)>,
     pub(crate) failed: Vec<(IssueKey, NoticeError)>,
+}
+
+impl Notices {
+    /// As the publish report tells them.
+    pub(crate) fn reported(&self) -> contract::NoticeReport {
+        contract::NoticeReport {
+            sharing: self
+                .sharing
+                .iter()
+                .map(|sharing| contract::Sharing {
+                    issue: sharing.key.to_string(),
+                    scopes: sharing
+                        .scopes
+                        .iter()
+                        .map(|shared| contract::SharedScope {
+                            scope: shared.scope.to_string(),
+                            here: shared.here,
+                            there: shared.there,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            done: self
+                .done
+                .iter()
+                .map(|(key, act)| contract::NoticeDone {
+                    issue: key.to_string(),
+                    act: match act {
+                        Act::Told => contract::NoticeAct::Told,
+                        Act::Found => contract::NoticeAct::Found,
+                        Act::Replied(scopes) => contract::NoticeAct::Replied {
+                            scopes: scopes.iter().map(ToString::to_string).collect(),
+                        },
+                        Act::Withdrew => contract::NoticeAct::Withdrew,
+                        Act::Forgot => contract::NoticeAct::Forgot,
+                        Act::Ended => contract::NoticeAct::Ended,
+                    },
+                })
+                .collect(),
+            failed: self
+                .failed
+                .iter()
+                .map(|(key, error)| contract::NoticeFailed {
+                    issue: key.to_string(),
+                    error: error.to_string(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// As a publish says it after what it published: a line for each issue that shares scopes and

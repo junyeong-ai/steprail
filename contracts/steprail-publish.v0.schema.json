@@ -1,0 +1,583 @@
+{
+  "$defs": {
+    "NoticeDone": {
+      "description": "What a publish did about its notice on one issue.",
+      "oneOf": [
+        {
+          "description": "Posted a notice of the scopes the two share.",
+          "properties": {
+            "act": {
+              "const": "told",
+              "type": "string"
+            }
+          },
+          "required": [
+            "act"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Found a notice an earlier publish posted without recording it, and recorded it.",
+          "properties": {
+            "act": {
+              "const": "found",
+              "type": "string"
+            }
+          },
+          "required": [
+            "act"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Replied in the notice's thread with the scopes the two newly share.",
+          "properties": {
+            "act": {
+              "const": "replied",
+              "type": "string"
+            },
+            "scopes": {
+              "description": "Those scopes.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "act",
+            "scopes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Withdrew the notice, since the two share no scope now.",
+          "properties": {
+            "act": {
+              "const": "withdrew",
+              "type": "string"
+            }
+          },
+          "required": [
+            "act"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Stopped following a notice that is gone, or is on an issue no longer compared.",
+          "properties": {
+            "act": {
+              "const": "forgot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "act"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Stopped following the notice on an issue no longer compared, and answered that issue's\nlive notice on this one that it holds no more.",
+          "properties": {
+            "act": {
+              "const": "ended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "act"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "issue": {
+          "description": "The issue the notice is on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "issue"
+      ],
+      "type": "object"
+    },
+    "NoticeFailed": {
+      "description": "A notice a publish could not bring up to date.",
+      "properties": {
+        "error": {
+          "description": "Why, as a person reads it.",
+          "type": "string"
+        },
+        "issue": {
+          "description": "The issue the notice is on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "issue",
+        "error"
+      ],
+      "type": "object"
+    },
+    "NoticeReport": {
+      "description": "What a publish found and did about the scopes its issue shares with other unfinished issues.",
+      "properties": {
+        "done": {
+          "description": "What the publish did about its notice on each issue it touched.",
+          "items": {
+            "$ref": "#/$defs/NoticeDone"
+          },
+          "type": "array"
+        },
+        "failed": {
+          "description": "The notices it could not bring up to date, which the next publish tries again.",
+          "items": {
+            "$ref": "#/$defs/NoticeFailed"
+          },
+          "type": "array"
+        },
+        "sharing": {
+          "description": "The issues whose current snapshots name scopes this issue's does, with those scopes.",
+          "items": {
+            "$ref": "#/$defs/Sharing"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sharing",
+        "done",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "PublishedPaths": {
+      "description": "The changed paths a snapshot holds, by `shown`.",
+      "oneOf": [
+        {
+          "description": "The snapshot lists them, the first `listed` of `total` that fit.",
+          "properties": {
+            "listed": {
+              "description": "How many of them the snapshot lists.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shown": {
+              "const": "listed",
+              "type": "string"
+            },
+            "total": {
+              "description": "How many paths changed.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "shown",
+            "total",
+            "listed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The repository's contract keeps them out of snapshots, which count them only.",
+          "properties": {
+            "shown": {
+              "const": "withheld",
+              "type": "string"
+            },
+            "total": {
+              "description": "How many paths changed.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "shown",
+            "total"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PublishedScopes": {
+      "description": "The scopes a snapshot names, by `from`.",
+      "oneOf": [
+        {
+          "description": "The repository's scopes command named them, none at all included.",
+          "properties": {
+            "from": {
+              "const": "command",
+              "type": "string"
+            },
+            "names": {
+              "description": "The scopes, in order.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "from",
+            "names"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The contract at the base commit declares no scopes command.",
+          "properties": {
+            "from": {
+              "const": "no_command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SharedScope": {
+      "description": "A scope two issues' snapshots both name.",
+      "properties": {
+        "here": {
+          "description": "When this issue's snapshot first named it, in RFC 3339.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "scope": {
+          "description": "The scope.",
+          "type": "string"
+        },
+        "there": {
+          "description": "When the other issue's snapshot first named it, in RFC 3339.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "here",
+        "there"
+      ],
+      "type": "object"
+    },
+    "Sharing": {
+      "description": "Another unfinished issue whose current snapshot names scopes this issue's does.",
+      "properties": {
+        "issue": {
+          "description": "Its key.",
+          "type": "string"
+        },
+        "scopes": {
+          "description": "The scopes both name.",
+          "items": {
+            "$ref": "#/$defs/SharedScope"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "issue",
+        "scopes"
+      ],
+      "type": "object"
+    },
+    "Skip": {
+      "description": "Why nothing was published in a worktree, by `reason`.",
+      "oneOf": [
+        {
+          "description": "Another publish holds the worktree.",
+          "properties": {
+            "reason": {
+              "const": "busy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "HEAD is on no branch.",
+          "properties": {
+            "reason": {
+              "const": "detached",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No issue records the branch in this repository. `--issue <key>` records it for one.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "type": "string"
+            },
+            "reason": {
+              "const": "no_issue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The branch is the base branch.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "type": "string"
+            },
+            "reason": {
+              "const": "base_branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The issue is finished.",
+          "properties": {
+            "issue": {
+              "description": "The issue's key.",
+              "type": "string"
+            },
+            "reason": {
+              "const": "finished",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "issue"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another clone took the issue over from this one. `--take-over` takes it back.",
+          "properties": {
+            "issue": {
+              "description": "The issue's key.",
+              "type": "string"
+            },
+            "reason": {
+              "const": "handed_over",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "issue"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The worktree's directory is gone, though git still lists it.",
+          "properties": {
+            "reason": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorktreeReport": {
+      "description": "What one publish did in one worktree.",
+      "oneOf": [
+        {
+          "description": "The issue's snapshot was written.",
+          "properties": {
+            "issue": {
+              "description": "The issue's key, such as `APP-12`.",
+              "type": "string"
+            },
+            "notices": {
+              "$ref": "#/$defs/NoticeReport",
+              "description": "What the publish did about the scopes the issue shares with others."
+            },
+            "outcome": {
+              "const": "published",
+              "type": "string"
+            },
+            "paths": {
+              "$ref": "#/$defs/PublishedPaths",
+              "description": "The paths the work changed since its base commit."
+            },
+            "paths_with_line_breaks": {
+              "description": "How many changed paths hold a line break in their names, which the scopes command,\nreading one path to a line, was not given.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "scopes": {
+              "$ref": "#/$defs/PublishedScopes",
+              "description": "The scopes the snapshot names."
+            },
+            "valid_until": {
+              "description": "When the snapshot stops holding, in RFC 3339.",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "issue",
+            "valid_until",
+            "paths",
+            "scopes",
+            "paths_with_line_breaks",
+            "notices"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The snapshot already says the same and holds long enough, so nothing was written.",
+          "properties": {
+            "issue": {
+              "description": "The issue's key.",
+              "type": "string"
+            },
+            "notices": {
+              "$ref": "#/$defs/NoticeReport",
+              "description": "As for `published`: the snapshots are compared on every publish, written or not."
+            },
+            "outcome": {
+              "const": "unchanged",
+              "type": "string"
+            },
+            "paths_with_line_breaks": {
+              "description": "As for `published`.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "valid_until": {
+              "description": "When the snapshot stops holding, in RFC 3339.",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "issue",
+            "valid_until",
+            "paths_with_line_breaks",
+            "notices"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The issue's snapshot was removed, with `--clear`.",
+          "properties": {
+            "issue": {
+              "description": "The issue's key.",
+              "type": "string"
+            },
+            "notices": {
+              "$ref": "#/$defs/NoticeReport",
+              "description": "The scope notices it withdrew."
+            },
+            "outcome": {
+              "const": "cleared",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "issue",
+            "notices"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Skip",
+          "description": "Nothing was published here, which a periodic publish meets on any branch.",
+          "properties": {
+            "outcome": {
+              "const": "skipped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The worktree could not be published.",
+          "properties": {
+            "error": {
+              "description": "Why, as a person reads it.",
+              "type": "string"
+            },
+            "outcome": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "error"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "root": {
+          "description": "The worktree's root, as an absolute path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What `steprail publish --format json` prints on its standard output: what one publish did in\neach worktree it was asked to publish. A publish that could try no worktree, such as one run\noutside a git repository, or one with `--all` that could not read Multica, prints nothing here\nand says why on its standard error. The exit status is not zero when a worktree failed or a\nscope notice could not be brought up to date.",
+  "properties": {
+    "version": {
+      "const": 0,
+      "description": "The version of this format.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "worktrees": {
+      "description": "Each worktree the publish was asked to publish: the current one, or with `--all` every\nworktree of the clone, in the order `git worktree list` gives them.",
+      "items": {
+        "$ref": "#/$defs/WorktreeReport"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "version",
+    "worktrees"
+  ],
+  "title": "Steprail publish report",
+  "type": "object"
+}

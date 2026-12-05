@@ -12,7 +12,10 @@ use std::process::Command;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use steprail_contract::{PullRequestCommand, ScopesCommand, SnapshotPaths};
+use steprail_contract::{
+    PublishReport, PublishedPaths, PublishedScopes, PullRequestCommand, ScopesCommand, Skip,
+    SnapshotPaths, WorktreeOutcome, WorktreeReport,
+};
 use steprail_multica::{
     Issue, IssueKey, IssueScope, Multica, MulticaError, ProjectId, Repository, RepositoryIdentity,
     StatusCatalog,
@@ -74,6 +77,70 @@ pub(crate) enum Outcome {
 }
 
 impl Outcome {
+    /// As the publish report tells it.
+    fn reported(&self) -> WorktreeOutcome {
+        match self {
+            Self::Busy => WorktreeOutcome::Skipped(Skip::Busy),
+            Self::Nothing(nothing) => WorktreeOutcome::Skipped(match nothing {
+                Nothing::Detached => Skip::Detached,
+                Nothing::NoIssue { branch } => Skip::NoIssue {
+                    branch: branch.clone(),
+                },
+                Nothing::BaseBranch { branch } => Skip::BaseBranch {
+                    branch: branch.clone(),
+                },
+                Nothing::Finished { key } => Skip::Finished {
+                    issue: key.to_string(),
+                },
+                Nothing::HandedOver { key } => Skip::HandedOver {
+                    issue: key.to_string(),
+                },
+                Nothing::Gone => Skip::Gone,
+            }),
+            Self::Cleared { key, notices } => WorktreeOutcome::Cleared {
+                issue: key.to_string(),
+                notices: notices.reported(),
+            },
+            Self::Unchanged {
+                key,
+                until,
+                notices,
+                unlisted,
+            } => WorktreeOutcome::Unchanged {
+                issue: key.to_string(),
+                valid_until: *until,
+                paths_with_line_breaks: *unlisted,
+                notices: notices.reported(),
+            },
+            Self::Published {
+                key,
+                snapshot,
+                notices,
+                unlisted,
+            } => WorktreeOutcome::Published {
+                issue: key.to_string(),
+                valid_until: snapshot.valid_until,
+                paths: match snapshot.paths_shown {
+                    PathsShown::Listed => PublishedPaths::Listed {
+                        total: snapshot.paths_total,
+                        listed: snapshot.paths.len(),
+                    },
+                    PathsShown::Withheld => PublishedPaths::Withheld {
+                        total: snapshot.paths_total,
+                    },
+                },
+                scopes: match snapshot.scopes_from {
+                    ScopesFrom::Command => PublishedScopes::Command {
+                        names: snapshot.scopes.keys().map(ToString::to_string).collect(),
+                    },
+                    ScopesFrom::NoCommand => PublishedScopes::NoCommand,
+                },
+                paths_with_line_breaks: *unlisted,
+                notices: notices.reported(),
+            },
+        }
+    }
+
     /// How many scope notices it could not bring up to date, which the next publish tries again.
     pub(crate) fn failed_notices(&self) -> usize {
         match self {
@@ -177,6 +244,29 @@ pub(crate) fn publish(
 pub(crate) struct WorktreeOutcomes(Vec<(PathBuf, Result<Outcome, PublishError>)>);
 
 impl WorktreeOutcomes {
+    /// What publishing the worktree at `root` alone did.
+    pub(crate) fn one(root: PathBuf, outcome: Result<Outcome, PublishError>) -> Self {
+        Self(vec![(root, outcome)])
+    }
+
+    /// As `steprail publish --format json` prints it.
+    pub(crate) fn report(&self) -> PublishReport {
+        PublishReport::new(
+            self.0
+                .iter()
+                .map(|(root, outcome)| WorktreeReport {
+                    root: root.display().to_string(),
+                    outcome: match outcome {
+                        Ok(outcome) => outcome.reported(),
+                        Err(error) => WorktreeOutcome::Failed {
+                            error: error.to_string(),
+                        },
+                    },
+                })
+                .collect(),
+        )
+    }
+
     /// How many worktrees could not be published, or published leaving a scope notice out of date.
     pub(crate) fn failed(&self) -> usize {
         self.0
@@ -1182,6 +1272,40 @@ esac
         ));
     }
 
+    /// What publishing the worktree named `name` among `outcomes` did, as its sentence or, when it
+    /// could not be published, why.
+    fn in_worktree(outcomes: &WorktreeOutcomes, name: &str) -> String {
+        let (_, outcome) = outcomes
+            .0
+            .iter()
+            .find(|(root, _)| root.file_name() == Some(name.as_ref()))
+            .unwrap();
+        match outcome {
+            Ok(outcome) => outcome.to_string(),
+            Err(error) => format!("refused: {error}"),
+        }
+    }
+
+    /// What the publish report of `outcomes` says of the worktree named `name`, without its root.
+    fn reported(outcomes: &WorktreeOutcomes, name: &str) -> serde_json::Value {
+        let report = serde_json::to_value(outcomes.report()).unwrap();
+        assert_eq!(report["version"], 0);
+        let mut found = report["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|worktree| {
+                worktree["root"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("/{name}"))
+            })
+            .unwrap()
+            .clone();
+        found.as_object_mut().unwrap().remove("root");
+        found
+    }
+
     #[test]
     fn publishing_every_worktree_reads_what_they_share_once_and_passes_over_what_it_cannot_publish()
     {
@@ -1200,21 +1324,29 @@ esac
         fs::remove_dir_all(add("gone", &["-b", "plan/gone"])).unwrap();
         fs::remove_file(add("broken", &["-b", "plan/broken"]).join(".git")).unwrap();
         fs::write(work_tree.join("form.txt"), "my form").unwrap();
-        let in_worktree = |outcomes: &WorktreeOutcomes, name: &str| {
-            let (_, outcome) = outcomes
-                .0
-                .iter()
-                .find(|(root, _)| root.file_name() == Some(name.as_ref()))
-                .unwrap();
-            match outcome {
-                Ok(outcome) => outcome.to_string(),
-                Err(error) => format!("refused: {error}"),
-            }
-        };
         let calls = || fs::read_to_string(root.path().join("calls")).unwrap();
 
         let first = publish_all(&checkout, &multica, SignedDuration::from_mins(20), at(0)).unwrap();
         assert_eq!(first.failed(), 1, "{first}");
+        let no_notices = serde_json::json!({"sharing": [], "done": [], "failed": []});
+        assert_eq!(
+            reported(&first, "work"),
+            serde_json::json!({"outcome": "published", "issue": "APP-12",
+                "valid_until": "2026-12-04T10:20:00Z",
+                "paths": {"shown": "listed", "total": 1, "listed": 1},
+                "scopes": {"from": "no_command"}, "paths_with_line_breaks": 0,
+                "notices": no_notices})
+        );
+        assert_eq!(
+            ["other", "detached", "gone"].map(|name| reported(&first, name)),
+            [
+                serde_json::json!({"outcome": "skipped", "reason": "no_issue", "branch": "plan/other"}),
+                serde_json::json!({"outcome": "skipped", "reason": "detached"}),
+                serde_json::json!({"outcome": "skipped", "reason": "gone"}),
+            ]
+        );
+        assert_eq!(reported(&first, "broken")["outcome"], "failed");
+        assert!(reported(&first, "broken")["error"].is_string());
         assert!(
             in_worktree(&first, "work").starts_with("Published the snapshot of APP-12"),
             "{first}"
@@ -1265,6 +1397,16 @@ esac
             in_worktree(&second, "other").starts_with("Another publish holds this worktree"),
             "{second}"
         );
+        assert_eq!(
+            reported(&second, "other"),
+            serde_json::json!({"outcome": "skipped", "reason": "busy"})
+        );
+        assert_eq!(
+            reported(&second, "work"),
+            serde_json::json!({"outcome": "unchanged", "issue": "APP-12",
+                "valid_until": "2026-12-04T10:20:00Z", "paths_with_line_breaks": 0,
+                "notices": no_notices})
+        );
         assert_eq!(calls().lines().count(), 6, "{}", calls());
     }
 
@@ -1299,6 +1441,27 @@ esac
                 .to_string()
                 .contains("\nTold APP-20 on its issue of the scopes it shares with this one."),
             "{outcome}"
+        );
+        let report =
+            serde_json::to_value(WorktreeOutcomes::one(work_tree.clone(), Ok(outcome)).report())
+                .unwrap();
+        assert_eq!(
+            report["worktrees"][0]["notices"],
+            serde_json::json!({
+                "sharing": [{"issue": "APP-20", "scopes": [{"scope": "area:orders",
+                    "here": "2026-12-04T10:00:00Z", "there": "2026-12-04T09:00:00Z"}]}],
+                "done": [{"issue": "APP-20", "act": "told"}],
+                "failed": []
+            })
+        );
+        let failed = WorktreeOutcomes::one(
+            work_tree.clone(),
+            Err(PublishError::TooLong(SignedDuration::from_hours(1))),
+        );
+        assert_eq!(
+            serde_json::to_value(failed.report()).unwrap()["worktrees"][0],
+            serde_json::json!({"root": work_tree.display().to_string(), "outcome": "failed",
+                "error": "a snapshot valid for 1h would hold past the last time Steprail can write"})
         );
         assert!(
             fs::read_to_string(root.path().join("calls"))

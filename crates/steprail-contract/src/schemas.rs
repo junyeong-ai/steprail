@@ -1,8 +1,9 @@
 //! The JSON Schemas of the public contracts, one per contract and major version: the files
 //! `contracts/` holds for tools built apart from Steprail, and the resources the step tools serve
-//! to the agent that writes a repository's contract or pictures command.
+//! to the agent that writes a repository's contract, its pictures command or a tool that reads
+//! what a publish did.
 
-use crate::{PictureManifest, RepoContract, StepTrailers};
+use crate::{PictureManifest, PublishReport, RepoContract, StepTrailers};
 
 /// A public contract's JSON Schema, with the file name it is published under.
 pub struct ContractSchema {
@@ -41,6 +42,10 @@ pub fn schemas() -> Vec<ContractSchema> {
         ContractSchema {
             file: PictureManifest::schema_file(),
             schema: PictureManifest::schema(),
+        },
+        ContractSchema {
+            file: PublishReport::schema_file(),
+            schema: PublishReport::schema(),
         },
     ]
 }
