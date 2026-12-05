@@ -6,7 +6,7 @@
 [people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md](../decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md)이고,
 에이전트 CLI가 단계 도구에 주는 것은 premises.md의 [MCP 서버와 안내](../premises.md#mcp-서버와-안내)에 있다.
 
-한 사람이 오케스트레이터 에이전트 하나로 로드맵을 조율하며, herdr 같은 터미널 도구로 Claude Code와 Codex 작업 세션 여럿을 나란히 돌린다.
+한 사람이 오케스트레이터 에이전트 하나로 로드맵을 조율하며, 터미널 멀티플렉서 같은 도구로 Claude Code와 Codex 작업 세션 여럿을 나란히 돌린다.
 단계 도구는 자기가 시작된 폴더의 checkout 하나만 다루므로, 작업 세션마다 checkout과 CLI 프로세스를 따로 두면 지금도 돈다. 그러나 그 운영법이
 어디에도 없고, worktree에서 확인한 적이 없다. 이슈에는 모든 단계가 그 사람의 이름으로만 남아, 어느 CLI의 어느 세션이 한 단계인지 알 수 없다.
 
@@ -49,7 +49,7 @@
 | 단계 도구가 부르는 쪽의 폴더를 인자로 받아 그 checkout을 다루기 | 도구마다 경로 인자가 붙고, 잘못 준 경로로 다른 이슈에 커밋할 수 있다. 작업 세션을 따로 띄우면 같은 일을 구조로 한다 |
 | 트레일러에 에이전트 CLI와 세션을 적기 | 공개 계약이 바뀐다. 누가 한 단계인지는 이슈의 단계 보고로 충분하다 |
 | 오케스트레이터용 이슈 만들기 도구 | Multica CLI의 사본이다 |
-| herdr 같은 도구를 Steprail이 다루기 | 특정 도구에 묶인다. 실행 플래그만 보이면 어느 도구에서도 쓴다 |
+| 터미널 멀티플렉서를 Steprail이 다루기 | 특정 도구에 묶인다. 실행 플래그만 보이면 어느 도구에서도 쓴다 |
 | 단계 보고에 사용량을 싣기 | 사용량은 모으지 않고 잇는 열쇠만 남긴다는 결정이 있다 |
 
 ## 결정과 계약에서 바뀌는 것
@@ -68,5 +68,5 @@
 dev 배포의 시험 이슈 둘에서, 한 저장소의 worktree 둘에 Claude Code와 Codex 작업 세션을 안내서의 실행 플래그로 하나씩 띄웠다. 두 세션 모두
 detached HEAD에서 이슈 브랜치로 옮겨 단계를 마쳤고, 단계 보고가 각자의 에이전트 CLI를 적었다. Claude Code 단계의 표지에는 그 세션의 id가
 붙었고, Codex 단계에는 없었다. 나중에 마친 단계는 먼저 push된 이슈와 함께 바꾼 경로를 보고했다(premises.md의 [로컬 세션](../premises.md#로컬-세션)). 세션 id가
-텔레메트리의 `session_id`와 같은 것은 이 기계의 대화형 세션으로 확인했다([MCP 서버와 안내](../premises.md#mcp-서버와-안내)). herdr로 띄운 창과, 서브에이전트가 부모 세션의 단계 도구를
+텔레메트리의 `session_id`와 같은 것은 이 기계의 대화형 세션으로 확인했다([MCP 서버와 안내](../premises.md#mcp-서버와-안내)). 터미널 멀티플렉서로 띄운 창과, 서브에이전트가 부모 세션의 단계 도구를
 함께 쓰는지는 확인하지 않았다.

@@ -42,7 +42,7 @@ Steprail은 저장소 계약 `steprail.toml`이 선언한 명령을 부를 뿐�
 
 2. 일할 저장소에 단계 도구를 등록한다: [저장소에 등록하기](docs/guides/local-sessions.md#저장소에-등록하기).
 3. Steprail을 들이는 일 자체를 이슈 하나로 한다. 에이전트가 저장소의 검사를 읽어 `steprail.toml`을 쓰고, 팀의 리뷰를 거쳐 들어간다:
-   [저장소에 들이기](docs/guides/local-sessions.md#저장소에-들이기).
+   [저장소에 들이기](docs/guides/repository-contract.md#저장소에-들이기).
 4. 그 뒤의 일은 세션에 말로 맡긴다: [일하는 흐름](docs/guides/local-sessions.md#일하는-흐름).
 
 사람 없이 맡기려면 [multica-runs.md](docs/guides/multica-runs.md), 워크스페이스에서 걸린 일을 한눈에 보려면

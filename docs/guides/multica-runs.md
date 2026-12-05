@@ -56,21 +56,8 @@ checkout한 자리, 곧 프로젝트가 고정한 ref나 원격의 기본 브랜
 
 ## 저장소 계약
 
-`steprail.toml`은 기준 커밋에서 읽는다. 실행이 고친 계약은 그 실행에 아무것도 넓히지 않는다. 검사와 사진 명령을 선언하는 법은
-[local-sessions.md](local-sessions.md)에 있다. 실행에는 다음 둘을 더할 수 있다.
-
-```toml
-version = 0
-
-# checkout의 루트에서 샌드박스 밖에서, 에이전트가 시작하기 전에 차례로 돈다.
-[[setup]]
-run = "npm ci"
-timeout = "15m"
-
-# 에이전트의 명령이 작업 폴더와 임시 폴더 밖에서 쓸 수 있는 경로. 도구의 캐시 같은 곳이다.
-[[writable]]
-path = "~/.npm"
-```
+`steprail.toml`은 기준 커밋에서 읽으므로, 실행이 고친 계약은 그 실행에 아무것도 넓히지 않는다. 검사, 사진, 풀 리퀘스트와
+실행의 준비 명령, 쓰기 경로를 선언하는 법은 [repository-contract.md](repository-contract.md)에 있다.
 
 ## 승인을 기다리는 실행
 
