@@ -177,6 +177,17 @@ pub enum Assignee {
     Other(String),
 }
 
+/// One who belongs to a squad: its leader agent, or a member agent or person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SquadMember {
+    /// A Multica agent.
+    Agent(AgentId),
+    /// A person.
+    Member(UserId),
+    /// A kind this Steprail does not know, by its name.
+    Other(String),
+}
+
 /// An issue another one waits on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocker {
@@ -1021,6 +1032,30 @@ impl Multica {
         let args = ["squad", "list", "--output", "json"];
         let stdout = self.call(&args, None, None)?.stdout;
         parse_named(&stdout, SquadId).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Who belongs to `squad`: its leader, then its members as Multica lists them.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn squad_members(&self, squad: &SquadId) -> Result<Vec<SquadMember>, MulticaError> {
+        let get = ["squad", "get", squad.as_ref(), "--output", "json"];
+        let leader = parse_squad_leader(&self.call(&get, None, None)?.stdout)
+            .map_err(|error| error.into_multica(&get))?;
+        let list = [
+            "squad",
+            "member",
+            "list",
+            squad.as_ref(),
+            "--output",
+            "json",
+        ];
+        let members = parse_squad_members(&self.call(&list, None, None)?.stdout)
+            .map_err(|error| error.into_multica(&list))?;
+        Ok(std::iter::once(SquadMember::Agent(leader))
+            .chain(members)
+            .collect())
     }
 
     /// The workspace's projects that are not archived, as far as the signed-in identity can see.
@@ -1885,6 +1920,36 @@ fn parse_user(text: &str) -> Result<User, ParseError> {
 }
 
 #[derive(Deserialize)]
+struct ListedSquad {
+    leader_id: Option<String>,
+}
+
+fn parse_squad_leader(text: &str) -> Result<AgentId, ParseError> {
+    let squad: ListedSquad = json(text)?;
+    present(squad.leader_id)
+        .map(AgentId)
+        .ok_or_else(|| ParseError("the squad has no `leader_id`".to_owned()))
+}
+
+#[derive(Deserialize)]
+struct ListedSquadMember {
+    member_type: String,
+    member_id: String,
+}
+
+fn parse_squad_members(text: &str) -> Result<Vec<SquadMember>, ParseError> {
+    let listed: Vec<ListedSquadMember> = json(text)?;
+    Ok(listed
+        .into_iter()
+        .map(|member| match member.member_type.as_str() {
+            "agent" => SquadMember::Agent(AgentId(member.member_id)),
+            "member" => SquadMember::Member(UserId(member.member_id)),
+            _ => SquadMember::Other(member.member_type),
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
 struct ListedPostedComment {
     id: String,
     revision: u64,
@@ -2488,6 +2553,27 @@ mod tests {
                 id: CommentId("c1".to_owned()),
                 revision: 1,
             })
+        );
+    }
+
+    #[test]
+    fn a_squad_s_leader_and_members_are_told_apart_by_kind() {
+        assert_eq!(
+            parse_squad_leader(r#"{"id": "squad-1", "name": "Web", "leader_id": "agent-1"}"#),
+            Ok(AgentId::from("agent-1"))
+        );
+        assert!(parse_squad_leader(r#"{"id": "squad-1", "leader_id": ""}"#).is_err());
+        assert_eq!(
+            parse_squad_members(
+                r#"[{"id": "m1", "squad_id": "squad-1", "member_type": "agent", "member_id": "agent-2", "role": "member"},
+                    {"id": "m2", "squad_id": "squad-1", "member_type": "member", "member_id": "lee", "role": "member"},
+                    {"id": "m3", "squad_id": "squad-1", "member_type": "team", "member_id": "t1", "role": "member"}]"#
+            ),
+            Ok(vec![
+                SquadMember::Agent(AgentId::from("agent-2")),
+                SquadMember::Member(UserId::from("lee")),
+                SquadMember::Other("team".to_owned()),
+            ])
         );
     }
 
