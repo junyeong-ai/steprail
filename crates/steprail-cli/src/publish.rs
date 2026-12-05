@@ -96,6 +96,10 @@ impl Outcome {
             Self::Busy => WorktreeOutcome::Skipped(Skip::Busy),
             Self::Nothing(nothing) => WorktreeOutcome::Skipped(match nothing {
                 Nothing::Detached => Skip::Detached,
+                Nothing::OtherBranch { expected, current } => Skip::OtherBranch {
+                    expected: expected.clone(),
+                    current: current.clone(),
+                },
                 Nothing::NoIssue { branch } => Skip::NoIssue {
                     branch: branch.clone(),
                 },
@@ -174,6 +178,11 @@ impl Outcome {
 #[derive(Debug)]
 pub(crate) enum Nothing {
     Detached,
+    /// HEAD is on another branch than the publish expects.
+    OtherBranch {
+        expected: String,
+        current: String,
+    },
     NoIssue {
         branch: String,
     },
@@ -278,14 +287,22 @@ fn outside(scopes: &[Scope], prefixes: &[ScopePrefix]) -> String {
     )
 }
 
-/// Publishes the work of the checkout `git` as `publishing` asks, at `now`.
+/// Publishes the work of the checkout `git` as `publishing` asks, at `now`, and only while it is on
+/// `expected_branch` when that names one.
 pub(crate) fn publish(
     git: &Git,
     multica: &Multica,
     publishing: &Publishing,
+    expected_branch: Option<&str>,
     now: Timestamp,
 ) -> Result<Outcome, PublishError> {
-    publish_worktree(git, &mut Reads::new(multica, git)?, publishing, now)
+    publish_worktree(
+        git,
+        &mut Reads::new(multica, git)?,
+        publishing,
+        expected_branch,
+        now,
+    )
 }
 
 /// What publishing every worktree of a clone did in each, in the order git lists them.
@@ -353,7 +370,7 @@ pub(crate) fn publish_all(
                     Git::discover(&root)
                         .map_err(PublishError::from)
                         .and_then(|worktree| {
-                            publish_worktree(&worktree, &mut reads, &publishing, now)
+                            publish_worktree(&worktree, &mut reads, &publishing, None, now)
                         })
                 } else {
                     Ok(Outcome::Nothing(Nothing::Gone))
@@ -444,27 +461,50 @@ impl<'a> Reads<'a> {
 }
 
 /// Publishes the work of the worktree `git` as `publishing` asks, at `now`, with what `reads`
-/// holds of Multica.
+/// holds of Multica, and only while it is on `expected_branch` when that names one. The branch is
+/// read once, so what is published is of the branch compared.
 fn publish_worktree(
     git: &Git,
     reads: &mut Reads<'_>,
     publishing: &Publishing,
+    expected_branch: Option<&str>,
     now: Timestamp,
 ) -> Result<Outcome, PublishError> {
     let Some(_held) = hold(git)? else {
         return Ok(Outcome::Busy);
     };
+    let branch = git.current_branch()?;
+    if let Some(expected) = expected_branch {
+        match &branch {
+            None => return Ok(Outcome::Nothing(Nothing::Detached)),
+            Some(current) if current != expected => {
+                return Ok(Outcome::Nothing(Nothing::OtherBranch {
+                    expected: expected.to_owned(),
+                    current: current.clone(),
+                }));
+            }
+            Some(_) => {}
+        }
+    }
     match publishing {
         Publishing::Work {
             valid_for,
             issue,
             take_over,
-        } => work(git, reads, *valid_for, issue.as_deref(), *take_over, now),
-        Publishing::Clear { issue } => match about(git, reads, issue.as_deref())? {
+        } => work(
+            git,
+            reads,
+            branch,
+            *valid_for,
+            issue.as_deref(),
+            *take_over,
+            now,
+        ),
+        Publishing::Clear { issue } => match about(reads, issue.as_deref(), branch)? {
             Ok(issue) => clear(reads, &issue, now),
             Err(nothing) => Ok(Outcome::Nothing(nothing)),
         },
-        Publishing::Planned { issue, scopes } => match about(git, reads, issue.as_deref())? {
+        Publishing::Planned { issue, scopes } => match about(reads, issue.as_deref(), branch)? {
             Ok(issue) => plan(git, reads, &issue, scopes, now),
             Err(nothing) => Ok(Outcome::Nothing(nothing)),
         },
@@ -472,18 +512,18 @@ fn publish_worktree(
 }
 
 /// The issue a clear or a declaration is about: `key`'s, from any checkout of the repository it
-/// records, or else the one the current branch records, or why there is none.
+/// records, or else the one `branch`, the worktree's, records, or why there is none.
 fn about(
-    git: &Git,
     reads: &Reads<'_>,
     key: Option<&str>,
+    branch: Option<String>,
 ) -> Result<Result<Issue, Nothing>, PublishError> {
     if let Some(key) = key {
         let issue = reads.multica.issue(key)?;
         issue_branch::in_repository(&issue, &reads.repository)?;
         return Ok(Ok(issue));
     }
-    let Some(branch) = git.current_branch()? else {
+    let Some(branch) = branch else {
         return Ok(Err(Nothing::Detached));
     };
     Ok(match reads.issue_on(&branch)? {
@@ -515,18 +555,19 @@ fn plan(
     Ok(Outcome::Planned { key, declared })
 }
 
-/// Publishes the work of the worktree `git` on the issue `asked` names, recording its branch for
-/// it, or else on the one its branch records, valid for `valid_for` from `now`, over another
-/// checkout's snapshot that still holds when `take_over`.
+/// Publishes the work of the worktree `git`, on `branch`, on the issue `asked` names, recording
+/// the branch for it, or else on the one the branch records, valid for `valid_for` from `now`, over
+/// another checkout's snapshot that still holds when `take_over`.
 fn work(
     git: &Git,
     reads: &mut Reads<'_>,
+    branch: Option<String>,
     valid_for: SignedDuration,
     asked: Option<&str>,
     take_over: bool,
     now: Timestamp,
 ) -> Result<Outcome, PublishError> {
-    let Some(branch) = git.current_branch()? else {
+    let Some(branch) = branch else {
         return Ok(Outcome::Nothing(Nothing::Detached));
     };
     let issue = match asked {
@@ -929,6 +970,31 @@ impl fmt::Display for Unlisted {
     }
 }
 
+/// Why there is nothing to publish, as a sentence after "Nothing to publish: ".
+impl fmt::Display for Nothing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Detached => f.write_str("HEAD is on no branch."),
+            Self::OtherBranch { expected, current } => {
+                write!(f, "HEAD is on `{current}`, not on `{expected}`.")
+            }
+            Self::NoIssue { branch } => write!(
+                f,
+                "no issue records the branch `{branch}` in this repository. Publish with --issue <key> to record it for one."
+            ),
+            Self::BaseBranch { branch } => write!(f, "`{branch}` is the base branch."),
+            Self::Finished { key } => write!(f, "{key} is finished."),
+            Self::HandedOver { key } => write!(
+                f,
+                "{key} was taken over from this checkout by another. Publish with --take-over to take it back."
+            ),
+            Self::Gone => {
+                f.write_str("the worktree's directory is gone; `git worktree prune` forgets it.")
+            }
+        }
+    }
+}
+
 /// As the person or the hook that called the publish reads it.
 impl fmt::Display for InZone<'_, Outcome> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -940,26 +1006,7 @@ impl fmt::Display for InZone<'_, Outcome> {
             Outcome::Busy => {
                 f.write_str("Another publish holds this worktree, so this one published nothing.")
             }
-            Outcome::Nothing(Nothing::Detached) => {
-                f.write_str("Nothing to publish: HEAD is on no branch.")
-            }
-            Outcome::Nothing(Nothing::NoIssue { branch }) => write!(
-                f,
-                "Nothing to publish: no issue records the branch `{branch}` in this repository. Publish with --issue <key> to record it for one."
-            ),
-            Outcome::Nothing(Nothing::BaseBranch { branch }) => {
-                write!(f, "Nothing to publish: `{branch}` is the base branch.")
-            }
-            Outcome::Nothing(Nothing::Finished { key }) => {
-                write!(f, "Nothing to publish: {key} is finished.")
-            }
-            Outcome::Nothing(Nothing::HandedOver { key }) => write!(
-                f,
-                "Nothing to publish: {key} was taken over from this checkout by another. Publish with --take-over to take it back."
-            ),
-            Outcome::Nothing(Nothing::Gone) => f.write_str(
-                "Nothing to publish: the worktree's directory is gone; `git worktree prune` forgets it.",
-            ),
+            Outcome::Nothing(nothing) => write!(f, "Nothing to publish: {nothing}"),
             Outcome::Cleared { key, notices: told } => {
                 write!(f, "Removed the snapshot of {key}.{}", notices(told))
             }
@@ -972,10 +1019,9 @@ impl fmt::Display for InZone<'_, Outcome> {
                         f,
                         "The planned scopes of {key} are unchanged: {scopes}; nothing was written."
                     ),
-                    (false, true) => write!(
-                        f,
-                        "{key} declares no planned scopes; nothing was written."
-                    ),
+                    (false, true) => {
+                        write!(f, "{key} declares no planned scopes; nothing was written.")
+                    }
                 }
             }
             Outcome::Unchanged {
@@ -1212,7 +1258,7 @@ esac
         fs::create_dir_all(work_tree.join("src/orders")).unwrap();
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
 
-        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        let outcome = publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         assert!(matches!(outcome, Outcome::Published { .. }), "{outcome:?}");
         let first = published(root.path());
         assert_eq!(first.paths, ["src/orders/create.rs"]);
@@ -1222,14 +1268,14 @@ esac
         assert_eq!(writes(root.path()), "set steprail.snapshot\n");
 
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(1)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(1)).unwrap(),
             Outcome::Unchanged { .. }
         ));
         assert_eq!(writes(root.path()), "set steprail.snapshot\n");
 
         fs::create_dir_all(work_tree.join("src/billing")).unwrap();
         fs::write(work_tree.join("src/billing/charge.rs"), "fn charge() {}").unwrap();
-        publish(&checkout, &multica, &work(false), at(2)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(2)).unwrap();
         let second = published(root.path());
         let billing = Scope::of_line("area:billing").unwrap().unwrap();
         assert_eq!(
@@ -1238,21 +1284,21 @@ esac
         );
 
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(12)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(12)).unwrap(),
             Outcome::Unchanged { .. }
         ));
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(13)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(13)).unwrap(),
             Outcome::Published { .. }
         ));
         assert_eq!(published(root.path()).valid_until, at(33));
 
         fs::remove_dir_all(work_tree.join("src/orders")).unwrap();
-        publish(&checkout, &multica, &work(false), at(14)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(14)).unwrap();
         assert_eq!(published(root.path()).scopes.get(&orders), None);
         fs::create_dir_all(work_tree.join("src/orders")).unwrap();
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
-        publish(&checkout, &multica, &work(false), at(15)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(15)).unwrap();
         assert_eq!(published(root.path()).scopes.get(&orders), Some(&at(15)));
     }
 
@@ -1262,7 +1308,7 @@ esac
         let (work_tree, undeclared, multica) = checkout(root.path(), "version = 0\n");
         fs::write(work_tree.join("form.txt"), "form").unwrap();
 
-        let outcome = publish(&undeclared, &multica, &work(false), at(0)).unwrap();
+        let outcome = publish(&undeclared, &multica, &work(false), None, at(0)).unwrap();
         assert!(
             said(&outcome).contains(
                 "no scopes, since the contract at its base commit declares no scopes command"
@@ -1280,7 +1326,7 @@ esac
         let (work_tree, declared, multica) =
             checkout(root.path(), "version = 0\n[scopes]\nrun = \"true\"\n");
         fs::write(work_tree.join("form.txt"), "form").unwrap();
-        publish(&declared, &multica, &work(false), at(0)).unwrap();
+        publish(&declared, &multica, &work(false), None, at(0)).unwrap();
         let snapshot = published(root.path());
         assert_eq!(
             (snapshot.scopes.len(), snapshot.scopes_from),
@@ -1305,7 +1351,7 @@ esac
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
         fs::write(work_tree.join("customer-acme.md"), "notes").unwrap();
 
-        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        let outcome = publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         assert!(
             said(&outcome).contains(
                 "2 changed paths, which the repository's contract keeps out of snapshots, scopes `area:orders`"
@@ -1337,7 +1383,7 @@ esac
         fs::create_dir_all(work_tree.join("draft-note\nsrc/payments")).unwrap();
         fs::write(work_tree.join(broken), "notes").unwrap();
 
-        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        let outcome = publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         assert!(
             said(&outcome).contains(
                 "1 changed paths have a line break in their names, so the scopes command, which reads one path to a line, was not given them."
@@ -1356,11 +1402,11 @@ esac
         let (work_tree, checkout, multica) = checkout(root.path(), "version = 0\n");
         let be = |id: &str| git(&work_tree, &["config", "--local", CheckoutId::CONFIG, id]);
         be("laptop");
-        publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
 
         be("desktop");
         let Err(held @ PublishError::HeldElsewhere { .. }) =
-            publish(&checkout, &multica, &work(false), at(1))
+            publish(&checkout, &multica, &work(false), None, at(1))
         else {
             panic!("a checkout published over another's snapshot that still holds");
         };
@@ -1370,7 +1416,7 @@ esac
             ),
             "{held}"
         );
-        publish(&checkout, &multica, &work(true), at(1)).unwrap();
+        publish(&checkout, &multica, &work(true), None, at(1)).unwrap();
         let taken = published(root.path());
         assert_eq!(taken.checkout.as_str(), "desktop");
         assert_eq!(
@@ -1385,11 +1431,11 @@ esac
         be("laptop");
         for later in [2, 60] {
             assert!(matches!(
-                publish(&checkout, &multica, &work(false), at(later)).unwrap(),
+                publish(&checkout, &multica, &work(false), None, at(later)).unwrap(),
                 Outcome::Nothing(Nothing::HandedOver { .. })
             ));
         }
-        publish(&checkout, &multica, &work(true), at(61)).unwrap();
+        publish(&checkout, &multica, &work(true), None, at(61)).unwrap();
         let back = published(root.path());
         assert_eq!(
             (
@@ -1403,12 +1449,12 @@ esac
         );
 
         assert!(matches!(
-            publish(&checkout, &multica, &clearing(None), at(62)).unwrap(),
+            publish(&checkout, &multica, &clearing(None), None, at(62)).unwrap(),
             Outcome::Cleared { .. }
         ));
         assert!(!root.path().join("meta-steprail.snapshot").exists());
         be("desktop");
-        publish(&checkout, &multica, &work(false), at(63)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(63)).unwrap();
         assert_eq!(published(root.path()).checkout.as_str(), "desktop");
     }
 
@@ -1420,7 +1466,7 @@ esac
             "version = 0\n[scopes]\nrun = \"echo broken >&2; exit 3\"\n",
         );
         let Err(PublishError::Scopes(ScopesUnread::Failed { output, .. })) =
-            publish(&checkout, &multica, &work(false), at(0))
+            publish(&checkout, &multica, &work(false), None, at(0))
         else {
             panic!("a failing scopes command published");
         };
@@ -1429,7 +1475,7 @@ esac
 
         fs::write(root.path().join("status"), "done").unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(0)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(0)).unwrap(),
             Outcome::Nothing(Nothing::Finished { .. })
         ));
         git(
@@ -1437,12 +1483,12 @@ esac
             &["switch", "--quiet", "--create", "worktree-other"],
         );
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(0)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(0)).unwrap(),
             Outcome::Nothing(Nothing::NoIssue { .. })
         ));
         git(&work_tree, &["switch", "--quiet", "--detach"]);
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(0)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(0)).unwrap(),
             Outcome::Nothing(Nothing::Detached)
         ));
         assert_eq!(writes(root.path()), "");
@@ -1475,7 +1521,7 @@ esac
             take_over: false,
         };
         let Err(refused @ PublishError::Scopes(ScopesUnread::Outside { .. })) =
-            publish(&checkout, &multica, &binding, at(0))
+            publish(&checkout, &multica, &binding, None, at(0))
         else {
             panic!("a scope outside the prefixes was published");
         };
@@ -1488,7 +1534,7 @@ esac
         fs::remove_file(work_tree.join("src/billing/charge.rs")).unwrap();
         fs::create_dir_all(work_tree.join("src/orders")).unwrap();
         fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
-        publish(&checkout, &multica, &binding, at(1)).unwrap();
+        publish(&checkout, &multica, &binding, None, at(1)).unwrap();
         assert_eq!(
             writes(root.path()),
             "set steprail.repository\nset steprail.branch\nset steprail.snapshot\n"
@@ -1509,20 +1555,20 @@ esac
         let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
         let snapshot = root.path().join("meta-steprail.snapshot");
 
-        publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         fs::write(root.path().join("status"), "done").unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &clearing(None), at(1)).unwrap(),
+            publish(&checkout, &multica, &clearing(None), None, at(1)).unwrap(),
             Outcome::Cleared { .. }
         ));
         assert!(!snapshot.exists());
 
         fs::write(root.path().join("status"), "todo").unwrap();
-        publish(&checkout, &multica, &work(false), at(2)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(2)).unwrap();
         fs::write(root.path().join("status"), "done").unwrap();
         git(&work_tree, &["switch", "--quiet", "--detach", "main"]);
         let Outcome::Cleared { key, .. } =
-            publish(&checkout, &multica, &clearing(Some("APP-12")), at(3)).unwrap()
+            publish(&checkout, &multica, &clearing(Some("APP-12")), None, at(3)).unwrap()
         else {
             panic!("the snapshot of a finished issue named from another branch stayed");
         };
@@ -1535,7 +1581,7 @@ esac
         )
         .unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &clearing(Some("APP-12")), at(4)),
+            publish(&checkout, &multica, &clearing(Some("APP-12")), None, at(4)),
             Err(PublishError::Branch(BranchError::OtherRepository { .. }))
         ));
     }
@@ -1555,6 +1601,7 @@ esac
             &checkout,
             &multica,
             &planning(Some("APP-12"), &["area:orders", "area:billing"]),
+            None,
             at(0),
         )
         .unwrap();
@@ -1576,6 +1623,7 @@ esac
             &checkout,
             &multica,
             &planning(Some("APP-12"), &["area:billing", "area:orders"]),
+            None,
             at(1),
         )
         .unwrap();
@@ -1585,6 +1633,7 @@ esac
                 &checkout,
                 &multica,
                 &planning(Some("APP-12"), &["api:orders"]),
+                None,
                 at(2)
             ),
             Err(PublishError::Planned(DeclareError::Outside { .. }))
@@ -1592,7 +1641,7 @@ esac
         assert_eq!(writes(root.path()), "set steprail.planned_scopes\n");
 
         git(&work_tree, &["switch", "--quiet", "steprail/APP-12"]);
-        let removed = publish(&checkout, &multica, &planning(None, &[]), at(3)).unwrap();
+        let removed = publish(&checkout, &multica, &planning(None, &[]), None, at(3)).unwrap();
         assert_eq!(said(&removed), "Removed the planned scopes of APP-12.");
         assert_eq!(
             writes(root.path()),
@@ -1606,6 +1655,7 @@ esac
                 &checkout,
                 &multica,
                 &planning(Some("APP-12"), &["area:x"]),
+                None,
                 at(4)
             )
             .unwrap(),
@@ -1619,7 +1669,7 @@ esac
         let (_work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
         fs::write(root.path().join("meta-steprail.planned_scopes"), "[1]").unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(0)),
+            publish(&checkout, &multica, &work(false), None, at(0)),
             Err(PublishError::PlannedUnreadable { .. })
         ));
         assert_eq!(writes(root.path()), "");
@@ -1632,7 +1682,7 @@ esac
             root.path(),
             "version = 0\n[scopes]\nrun = \"echo base:$STEPRAIL_BASE_COMMIT\"\n",
         );
-        publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         let snapshot = published(root.path());
         let scopes: Vec<&str> = snapshot.scopes.keys().map(Scope::as_str).collect();
         assert_eq!(scopes, [format!("base:{}", snapshot.base)]);
@@ -1653,7 +1703,7 @@ esac
             take_over: false,
         };
         assert!(matches!(
-            publish(&checkout, &multica, &naming, at(0)),
+            publish(&checkout, &multica, &naming, None, at(0)),
             Err(PublishError::Branch(BranchError::Shared { .. }))
         ));
         assert_eq!(writes(root.path()), "");
@@ -1674,7 +1724,7 @@ esac
             issue: Some("APP-12".to_owned()),
             take_over: false,
         };
-        publish(&checkout, &multica, &binding, at(0)).unwrap();
+        publish(&checkout, &multica, &binding, None, at(0)).unwrap();
         assert_eq!(
             writes(root.path()),
             "set steprail.repository\nset steprail.branch\nset steprail.snapshot\n"
@@ -1688,15 +1738,75 @@ esac
             Some("plan/sign-in")
         );
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(1)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(1)).unwrap(),
             Outcome::Unchanged { .. }
         ));
 
         git(&work_tree, &["switch", "--quiet", "--create", "plan/other"]);
         assert!(matches!(
-            publish(&checkout, &multica, &binding, at(2)),
+            publish(&checkout, &multica, &binding, None, at(2)),
             Err(PublishError::Branch(BranchError::Differs { .. }))
         ));
+    }
+
+    #[test]
+    fn a_publish_expecting_a_branch_writes_nothing_while_the_checkout_is_on_another_or_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        let expected = Some("steprail/APP-12");
+        assert!(matches!(
+            publish(&checkout, &multica, &work(false), expected, at(0)).unwrap(),
+            Outcome::Published { .. }
+        ));
+        let written = writes(root.path());
+
+        git(&work_tree, &["switch", "--quiet", "--create", "plan/other"]);
+        let naming = Publishing::Work {
+            valid_for: SignedDuration::from_mins(20),
+            issue: Some("APP-12".to_owned()),
+            take_over: false,
+        };
+        let planning = Publishing::Planned {
+            issue: Some("APP-12".to_owned()),
+            scopes: vec!["area:orders".to_owned()],
+        };
+        for publishing in [
+            work(false),
+            naming,
+            planning,
+            clearing(None),
+            clearing(Some("APP-12")),
+        ] {
+            let outcome = publish(&checkout, &multica, &publishing, expected, at(1)).unwrap();
+            assert_eq!(
+                said(&outcome),
+                "Nothing to publish: HEAD is on `plan/other`, not on `steprail/APP-12`.",
+                "{publishing:?}"
+            );
+        }
+        let outcomes = WorktreeOutcomes::one(
+            work_tree.clone(),
+            publish(&checkout, &multica, &work(false), expected, at(1)),
+        );
+        assert_eq!(
+            reported(&outcomes, "work"),
+            serde_json::json!({"outcome": "skipped", "reason": "other_branch",
+                "expected": "steprail/APP-12", "current": "plan/other"})
+        );
+
+        git(&work_tree, &["switch", "--quiet", "--detach"]);
+        assert!(matches!(
+            publish(
+                &checkout,
+                &multica,
+                &clearing(Some("APP-12")),
+                expected,
+                at(2)
+            )
+            .unwrap(),
+            Outcome::Nothing(Nothing::Detached)
+        ));
+        assert_eq!(writes(root.path()), written);
     }
 
     /// What `outcome` says, its times in UTC.
@@ -1874,7 +1984,7 @@ esac
         other_issue(root.path(), Some("area:orders"));
         fs::write(root.path().join("refuse-post"), "").unwrap();
 
-        let failed = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        let failed = publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         assert!(matches!(failed, Outcome::Published { .. }));
         assert_eq!(failed.failed_notices(), 1);
         assert_eq!(writes(root.path()), "set steprail.snapshot\n");
@@ -1888,7 +1998,7 @@ esac
         );
 
         fs::remove_file(root.path().join("refuse-post")).unwrap();
-        let told = publish(&checkout, &multica, &work(false), at(1)).unwrap();
+        let told = publish(&checkout, &multica, &work(false), None, at(1)).unwrap();
         assert!(
             said(&told).contains("\nTold APP-20 on its issue"),
             "{told:?}"
@@ -1914,7 +2024,7 @@ esac
         let told = || published(root.path()).told;
 
         other(Some("area:orders"));
-        let outcome = publish(&checkout, &multica, &work(false), at(0)).unwrap();
+        let outcome = publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
         assert!(
             said(&outcome)
                 .contains("\nTold APP-20 on its issue of the scopes it shares with this one."),
@@ -1958,32 +2068,32 @@ esac
         )
         .unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(1)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(1)).unwrap(),
             Outcome::Unchanged { .. }
         ));
 
         other(None);
         assert!(matches!(
-            publish(&checkout, &multica, &work(false), at(2)).unwrap(),
+            publish(&checkout, &multica, &work(false), None, at(2)).unwrap(),
             Outcome::Published { .. }
         ));
         assert!(root.path().join("resolved-c-1").exists());
         assert!(told().is_empty(), "the snapshot kept a withdrawn notice");
 
         other(Some("area:orders"));
-        publish(&checkout, &multica, &work(false), at(3)).unwrap();
+        publish(&checkout, &multica, &work(false), None, at(3)).unwrap();
         assert_eq!(told()["issue-20"].comment, "c-1");
         fs::remove_file(root.path().join("resolved-c-1")).unwrap();
         fs::write(root.path().join("refuse-resolve"), "").unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &clearing(None), at(4)),
+            publish(&checkout, &multica, &clearing(None), None, at(4)),
             Err(PublishError::Withdrawing { .. })
         ));
         assert_eq!(told()["issue-20"].comment, "c-1");
 
         fs::remove_file(root.path().join("refuse-resolve")).unwrap();
         assert!(matches!(
-            publish(&checkout, &multica, &clearing(None), at(5)).unwrap(),
+            publish(&checkout, &multica, &clearing(None), None, at(5)).unwrap(),
             Outcome::Cleared { .. }
         ));
         assert!(root.path().join("resolved-c-1").exists());

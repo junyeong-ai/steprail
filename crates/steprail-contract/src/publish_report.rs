@@ -121,6 +121,13 @@ pub enum Skip {
     Busy,
     /// HEAD is on no branch.
     Detached,
+    /// HEAD is on another branch than `--branch` names.
+    OtherBranch {
+        /// The branch `--branch` names.
+        expected: String,
+        /// The branch HEAD is on.
+        current: String,
+    },
     /// No issue records the branch in this repository. `--issue <key>` records it for one.
     NoIssue {
         /// The branch.

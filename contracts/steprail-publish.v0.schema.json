@@ -343,6 +343,29 @@
           "type": "object"
         },
         {
+          "description": "HEAD is on another branch than `--branch` names.",
+          "properties": {
+            "current": {
+              "description": "The branch HEAD is on.",
+              "type": "string"
+            },
+            "expected": {
+              "description": "The branch `--branch` names.",
+              "type": "string"
+            },
+            "reason": {
+              "const": "other_branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "expected",
+            "current"
+          ],
+          "type": "object"
+        },
+        {
           "description": "No issue records the branch in this repository. `--issue <key>` records it for one.",
           "properties": {
             "branch": {

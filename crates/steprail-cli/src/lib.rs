@@ -201,6 +201,11 @@ pub struct PublishArgs {
     /// share of Multica once. A worktree another publish holds is passed over this time.
     #[arg(long, conflicts_with_all = ["issue", "take_over", "clear"])]
     all: bool,
+    /// Write only while this checkout is on this branch, whatever else is asked. On another
+    /// branch or none, nothing is written and the publish says why. The branch is read once, so
+    /// what is written is of the branch compared.
+    #[arg(long, value_name = "BRANCH", conflicts_with = "all")]
+    branch: Option<String>,
     /// How to print what was done.
     #[arg(long, value_enum, default_value_t = PublishFormat::Text)]
     format: PublishFormat,
@@ -271,7 +276,8 @@ pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishErr
                 .map_err(|error| failing(error.into()))?
         }
         publishing => {
-            let outcome = publish::publish(&git, &multica, &publishing, now);
+            let outcome =
+                publish::publish(&git, &multica, &publishing, args.branch.as_deref(), now);
             if args.format == PublishFormat::Text {
                 let outcome = outcome.map_err(|error| failing(error.into()))?;
                 let said = InZone {
