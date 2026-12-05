@@ -196,6 +196,12 @@ pub(crate) fn prepare(
     issue_branch::in_repository(&issue, &identity)?;
     let recorded = issue_branch::recorded(&issue)?.map(str::to_owned);
     let branch = if let Some(branch) = &recorded {
+        let unfinished = multica.status_catalog()?.unfinished();
+        issue_branch::sole(
+            &issue,
+            branch,
+            &issue_branch::recording(multica, &identity, &unfinished)?,
+        )?;
         branch.clone()
     } else {
         let branch = issue_branch::default_name(&issue.key);

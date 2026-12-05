@@ -561,7 +561,12 @@ impl StepTools {
                     recorded: recorded.to_owned(),
                 }))
             }
-            (Some(recorded), _) => Ok(recorded.to_owned()),
+            (Some(recorded), _) => {
+                let unfinished = self.multica.status_catalog()?.unfinished();
+                let recording = issue_branch::recording(&self.multica, repository, &unfinished)?;
+                issue_branch::sole(issue, recorded, &recording)?;
+                Ok(recorded.to_owned())
+            }
             (None, asked) => {
                 let branch =
                     asked.map_or_else(|| issue_branch::default_name(&issue.key), str::to_owned);

@@ -90,7 +90,9 @@ pub(crate) fn in_repository(
 /// reads last sees both records, so whichever it is removes the record that lost, its own or the
 /// other's, and one record remains in either order. When `issue` lost, its record is removed and it
 /// is refused as [`BranchError::Taken`]. A losing record without a repository is left, since its
-/// branch may be another repository's.
+/// branch may be another repository's. When the other's losing record cannot be removed, `issue`
+/// withdraws its own, so the other's alone remains and keeps the branch; when neither can be, the
+/// two records stay and [`sole`] refuses both until a person removes one.
 pub(crate) fn record(
     multica: &Multica,
     issue: &Issue,
@@ -114,18 +116,62 @@ pub(crate) fn record(
         .filter(|other| other.number < issue.number)
         .min_by_key(|other| other.number)
     {
-        multica.delete_metadata(&issue.id, BRANCH_KEY)?;
-        return Err(BranchError::Taken {
-            branch: branch.to_owned(),
-            holder: holder.key.clone(),
+        return Err(match multica.delete_metadata(&issue.id, BRANCH_KEY) {
+            Ok(()) => BranchError::Taken {
+                branch: branch.to_owned(),
+                holder: holder.key.clone(),
+            },
+            Err(source) => BranchError::Unsettled {
+                branch: branch.to_owned(),
+                keys: vec![holder.key.clone(), issue.key.clone()],
+                source: Box::new(source),
+            },
         });
     }
     for lost in others.iter().filter(
         |other| matches!(recorded_repository(other), Ok(Some(recorded)) if recorded == *repository),
     ) {
-        multica.delete_metadata(&lost.id, BRANCH_KEY)?;
+        if let Err(source) = multica.delete_metadata(&lost.id, BRANCH_KEY) {
+            return Err(match multica.delete_metadata(&issue.id, BRANCH_KEY) {
+                Ok(()) => BranchError::Withdrawn {
+                    branch: branch.to_owned(),
+                    key: issue.key.clone(),
+                    holder: lost.key.clone(),
+                    source: Box::new(source),
+                },
+                Err(_) => BranchError::Unsettled {
+                    branch: branch.to_owned(),
+                    keys: vec![issue.key.clone(), lost.key.clone()],
+                    source: Box::new(source),
+                },
+            });
+        }
     }
     Ok(())
+}
+
+/// Refuses `issue`'s record of `branch` while another of `recording`, the unfinished issues that
+/// record the repository, records it too. Two such records are left by claims made at one moment
+/// whose losing record could not be removed, or by a finished issue opened again after another
+/// took its branch. Nothing tells the two apart, so neither issue is guessed to hold the branch: a
+/// person removes one record.
+pub(crate) fn sole(issue: &Issue, branch: &str, recording: &[Issue]) -> Result<(), BranchError> {
+    let mut keys: Vec<IssueKey> = recording
+        .iter()
+        .filter(|other| {
+            other.id != issue.id
+                && matches!(recorded(other), Ok(Some(recorded)) if recorded == branch)
+        })
+        .map(|other| other.key.clone())
+        .collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    keys.insert(0, issue.key.clone());
+    Err(BranchError::Shared {
+        branch: branch.to_owned(),
+        keys,
+    })
 }
 
 /// Refuses `branch` as the branch an issue is to record in `repository`: the base branch
@@ -317,6 +363,29 @@ pub(crate) enum BranchError {
     Differs { key: IssueKey, recorded: String },
     #[error("the issues {} all record `{branch}` as their branch, so this session cannot tell which it works on; open one of them with open_issue and a branch of its own", keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))]
     Several { branch: String, keys: Vec<IssueKey> },
+    #[error(
+        "`{branch}` was recorded for {key} at the same moment as for {holder}, whose record could not be removed ({source}), so {key}'s was withdrawn and {holder} keeps the branch; name another branch for {key}"
+    )]
+    Withdrawn {
+        branch: String,
+        key: IssueKey,
+        holder: IssueKey,
+        source: Box<MulticaError>,
+    },
+    #[error(
+        "{} recorded `{branch}` at the same moment, and the record that lost could not be removed ({source}); remove `steprail.branch` from all but one with `multica issue metadata delete <key> --key steprail.branch`",
+        keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")
+    )]
+    Unsettled {
+        branch: String,
+        keys: Vec<IssueKey>,
+        source: Box<MulticaError>,
+    },
+    #[error(
+        "the unfinished issues {} all record `{branch}` in this repository, and a branch holds the work of one issue; which holds it cannot be told, so remove `steprail.branch` from all but one with `multica issue metadata delete <key> --key steprail.branch`",
+        keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    Shared { branch: String, keys: Vec<IssueKey> },
 }
 
 /// Moves a person's checkout to `branch`: the remote's when someone pushed it, brought into the
@@ -468,13 +537,16 @@ mod tests {
     const BRANCH: &str = "steprail/APP-12";
 
     /// A `multica` that lists `listed.json` beside it as the issues recording a branch and appends
-    /// each metadata write to `writes` as its verb, issue and key.
+    /// each metadata write to `writes` as its verb, issue and key, refusing to delete from an
+    /// issue while `refuse-delete-<id>` is beside it.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 case "$1 $2" in
   "issue list") printf '{"issues": %s, "has_more": false}' "$(cat "$dir/listed.json")" ;;
   "issue-status list") printf '%s' '[{"key": "todo", "category": "todo"}, {"key": "done", "category": "done"}]' ;;
-  "issue metadata") echo "$3 $4 $6" >> "$dir/writes" ;;
+  "issue metadata")
+    [ "$3" = delete ] && [ -f "$dir/refuse-delete-$4" ] && { echo "refused" >&2; exit 1; }
+    echo "$3 $4 $6" >> "$dir/writes" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
@@ -488,12 +560,21 @@ esac
     }
 
     /// Records `steprail/shared` for APP-`number`, which records nothing yet, while `others` record
-    /// it too, and returns what that did and the metadata it wrote.
+    /// it too and the issues `refusing` numbers refuse deletes, and returns what that did and the
+    /// metadata it wrote.
     fn record_racing(
         number: u32,
         others: &[serde_json::Value],
+        refusing: &[u32],
     ) -> (Result<(), BranchError>, String) {
         let root = tempfile::tempdir().unwrap();
+        for refusing in refusing {
+            std::fs::write(
+                root.path().join(format!("refuse-delete-issue-{refusing}")),
+                "",
+            )
+            .unwrap();
+        }
         let multica = root.path().join("multica");
         std::fs::write(&multica, FAKE_MULTICA).unwrap();
         std::fs::set_permissions(
@@ -532,7 +613,7 @@ esac
     #[test]
     fn of_two_issues_recording_one_branch_at_once_the_lower_number_holds_it_whichever_reads_last() {
         let here = serde_json::json!({"steprail.branch": "steprail/shared", "steprail.repository": REPOSITORY});
-        let (lost, writes) = record_racing(13, &[listed(12, &here)]);
+        let (lost, writes) = record_racing(13, &[listed(12, &here)], &[]);
         let Err(BranchError::Taken { holder, .. }) = lost else {
             panic!("the later issue kept the branch: {lost:?}");
         };
@@ -551,6 +632,7 @@ esac
                 listed(14, &elsewhere),
                 listed(15, &unknown),
             ],
+            &[],
         );
         held.unwrap();
         assert_eq!(
@@ -558,8 +640,70 @@ esac
             "set issue-12 steprail.repository\nset issue-12 steprail.branch\ndelete issue-13 steprail.branch\n"
         );
 
-        let (lost, _) = record_racing(13, &[listed(12, &unknown)]);
+        let (lost, _) = record_racing(13, &[listed(12, &unknown)], &[]);
         assert!(matches!(lost, Err(BranchError::Taken { .. })));
+    }
+
+    #[test]
+    fn a_losing_record_that_cannot_be_removed_leaves_one_record_or_refuses_both() {
+        let here = serde_json::json!({"steprail.branch": "steprail/shared", "steprail.repository": REPOSITORY});
+        let (withdrawn, writes) = record_racing(12, &[listed(13, &here)], &[13]);
+        let Err(BranchError::Withdrawn { key, holder, .. }) = withdrawn else {
+            panic!("the winner kept its record beside one it could not remove: {withdrawn:?}");
+        };
+        assert_eq!((key.as_ref(), holder.as_ref()), ("APP-12", "APP-13"));
+        assert_eq!(
+            writes,
+            "set issue-12 steprail.repository\nset issue-12 steprail.branch\ndelete issue-12 steprail.branch\n"
+        );
+        let (stuck, _) = record_racing(12, &[listed(13, &here)], &[12, 13]);
+        assert!(
+            matches!(stuck, Err(BranchError::Unsettled { .. })),
+            "{stuck:?}"
+        );
+        let (stuck, _) = record_racing(13, &[listed(12, &here)], &[13]);
+        assert!(
+            matches!(stuck, Err(BranchError::Unsettled { .. })),
+            "{stuck:?}"
+        );
+    }
+
+    #[test]
+    fn a_branch_two_unfinished_issues_record_is_taken_as_neither_s() {
+        let root = tempfile::tempdir().unwrap();
+        let multica = root.path().join("multica");
+        std::fs::write(&multica, FAKE_MULTICA).unwrap();
+        std::fs::set_permissions(
+            &multica,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let recording = |number: u32, branch: &str| {
+            listed(
+                number,
+                &serde_json::json!({"steprail.branch": branch, "steprail.repository": REPOSITORY}),
+            )
+        };
+        let all = vec![
+            recording(5, "steprail/shared"),
+            recording(9, "steprail/shared"),
+            recording(7, "other"),
+        ];
+        std::fs::write(
+            root.path().join("listed.json"),
+            serde_json::Value::from(all).to_string(),
+        )
+        .unwrap();
+        let listed = Multica::new(multica)
+            .issues_with_metadata(BRANCH_KEY, "steprail/shared", &[StatusKey::todo()])
+            .unwrap();
+        let Err(BranchError::Shared { keys, .. }) = sole(&listed[1], "steprail/shared", &listed)
+        else {
+            panic!("a branch two unfinished issues record was taken as one's");
+        };
+        let keys: Vec<&str> = keys.iter().map(AsRef::as_ref).collect();
+        assert_eq!(keys, ["APP-9", "APP-5"]);
+        assert!(sole(&listed[2], "other", &listed).is_ok());
     }
 
     fn follow(git: &Git) -> Result<Followed, BranchError> {

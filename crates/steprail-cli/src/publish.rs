@@ -828,7 +828,10 @@ fn asked_issue(
     let issue = reads.multica.issue(key)?;
     issue_branch::in_repository(&issue, &reads.repository)?;
     match issue_branch::recorded(&issue)? {
-        Some(recorded) if recorded == branch => Ok(issue),
+        Some(recorded) if recorded == branch => {
+            issue_branch::sole(&issue, branch, &reads.recording)?;
+            Ok(issue)
+        }
         Some(recorded) => Err(BranchError::Differs {
             key: issue.key.clone(),
             recorded: recorded.to_owned(),
@@ -1615,6 +1618,27 @@ esac
         assert!(matches!(
             publish(&checkout, &multica, &work(false), at(0)),
             Err(PublishError::PlannedUnreadable { .. })
+        ));
+        assert_eq!(writes(root.path()), "");
+    }
+
+    #[test]
+    fn a_publish_naming_an_issue_whose_branch_another_unfinished_issue_records_writes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        let repository = fs::read_to_string(root.path().join("meta-steprail.repository")).unwrap();
+        let other = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "number": 20, "title": "Other",
+            "description": null, "status": "todo", "project_id": null,
+            "metadata": {"steprail.branch": "steprail/APP-12", "steprail.repository": repository}});
+        fs::write(root.path().join("others"), format!(", {other}")).unwrap();
+        let naming = Publishing::Work {
+            valid_for: SignedDuration::from_mins(20),
+            issue: Some("APP-12".to_owned()),
+            take_over: false,
+        };
+        assert!(matches!(
+            publish(&checkout, &multica, &naming, at(0)),
+            Err(PublishError::Branch(BranchError::Shared { .. }))
         ));
         assert_eq!(writes(root.path()), "");
     }
