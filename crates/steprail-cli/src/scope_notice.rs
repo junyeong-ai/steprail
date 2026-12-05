@@ -3,7 +3,8 @@
 //! two share. A publish posts only on the other issue, so the two publishes of a pair never post
 //! the same notice twice, and a person is notified of what the other issue's work does rather than
 //! of their own. A notice states when each issue first named each scope and claims nothing for
-//! either. It opens with `/note`, so neither it nor an edit of it starts an agent's run.
+//! either. It opens with `/note`, so it starts no agent's run, and it changes only by replies and by
+//! its thread's resolution, which any member may make.
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
