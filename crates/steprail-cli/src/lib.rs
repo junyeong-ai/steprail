@@ -20,6 +20,7 @@ mod new_comments;
 mod output;
 mod pictures;
 mod plan_revision;
+mod planned_scopes;
 mod publish;
 mod pull_request;
 mod question;
@@ -175,7 +176,7 @@ pub struct PublishArgs {
     /// How long the snapshot holds, such as `20m`: how long a publish that stopped is still
     /// believed. How soon a change is seen depends on how often you publish, not on this. Needed
     /// unless `--clear`.
-    #[arg(long, value_name = "DURATION", value_parser = positive_duration, required_unless_present = "clear")]
+    #[arg(long, value_name = "DURATION", value_parser = positive_duration, required_unless_present_any = ["clear", "planned"])]
     valid_for: Option<SignedDuration>,
     /// The issue to record the current branch for, when neither records anything yet; the
     /// checkout stays where it is. With `--clear`, the issue whose snapshot to remove, from any
@@ -190,6 +191,11 @@ pub struct PublishArgs {
     /// notices it put on other issues, even once the issue is finished.
     #[arg(long)]
     clear: bool,
+    /// Declare the scopes the issue's work plans to touch before it changes them, in place of
+    /// those declared before, and write no snapshot; with none, remove them. With `--issue`, from
+    /// any checkout of the issue's repository.
+    #[arg(long, value_name = "SCOPE", num_args = 0.., conflicts_with_all = ["valid_for", "take_over", "clear", "all"])]
+    planned: Option<Vec<String>>,
     /// Publish every worktree of this clone whose branch an issue records, reading what they
     /// share of Multica once. A worktree another publish holds is passed over this time.
     #[arg(long, conflicts_with_all = ["issue", "take_over", "clear"])]
@@ -239,16 +245,20 @@ pub struct PublishError(Box<dyn Error + Send + Sync>);
 /// failed so; it writes none when it could try no worktree.
 pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishError> {
     let failing = |error: Box<dyn Error + Send + Sync>| PublishError(error);
-    let publishing = match args.valid_for {
+    let publishing = match (&args.planned, args.valid_for) {
         _ if args.clear => publish::Publishing::Clear {
             issue: args.issue.clone(),
         },
-        Some(valid_for) => publish::Publishing::Work {
+        (Some(scopes), _) => publish::Publishing::Planned {
+            issue: args.issue.clone(),
+            scopes: scopes.clone(),
+        },
+        (None, Some(valid_for)) => publish::Publishing::Work {
             valid_for,
             issue: args.issue.clone(),
             take_over: args.take_over,
         },
-        None => unreachable!("clap requires --valid-for unless --clear"),
+        (None, None) => unreachable!("clap requires --valid-for unless --clear or --planned"),
     };
     let dir = std::env::current_dir().map_err(|error| failing(error.into()))?;
     let git = Git::discover(&dir).map_err(|error| failing(error.into()))?;

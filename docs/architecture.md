@@ -34,7 +34,7 @@ behaves.
 | `issue_branch.rs`, `base_branch.rs`, `base_commit.rs` | The branch an issue records, the branch it starts on and the commit it started from |
 | `issue_status.rs`, `issue_comment.rs`, `marker.rs` | The status a local session's issue moves to, the layout of every comment Steprail posts, and the markers it reads back |
 | `requirement_sources.rs`, `setup.rs` | The requirement sources with their digest, and the setup commands that prepare a checkout |
-| `publish.rs`, `snapshot.rs`, `scope_notice.rs` | `steprail publish`, the snapshot it writes and the scope notices it keeps |
+| `publish.rs`, `snapshot.rs`, `planned_scopes.rs`, `scope_notice.rs` | `steprail publish`, the snapshot it writes, the planned scopes it declares and the scope notices it keeps |
 | `new_comments.rs`, `question.rs` | The read position, the new comments and the questions between issues |
 | `work_in_flight.rs`, `work_in_flight/` | The work in flight beside an issue and across a workspace, and its Multica doc |
 | `wrapper.rs`, `wrapper/`, `hidden.rs` | The wrappers and the hidden identities their sandbox keeps from the agent CLI |

@@ -8,6 +8,7 @@ use std::fmt::{self, Write as _};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+use steprail_contract::{ScopePrefix, ScopesCommand};
 use steprail_multica::{Issue, MetadataValue};
 
 use crate::git::CommitSha;
@@ -39,6 +40,32 @@ impl Scope {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Of `scopes`, those that begin with none of the prefixes `command`, the scopes command of the
+/// contract at the base commit, declares, with those prefixes; `None` when it accepts them all, as
+/// it does when it declares none or there is no command.
+pub(crate) fn unaccepted(
+    scopes: &BTreeSet<Scope>,
+    command: Option<&ScopesCommand>,
+) -> Option<(Vec<Scope>, Vec<ScopePrefix>)> {
+    let command = command?;
+    let prefixes = command.prefixes.as_ref()?;
+    let outside: Vec<Scope> = scopes
+        .iter()
+        .filter(|scope| !command.accepts(scope.as_str()))
+        .cloned()
+        .collect();
+    (!outside.is_empty()).then(|| (outside, prefixes.clone()))
+}
+
+/// Scopes as a sentence names them: each in backticks, joined by commas.
+pub(crate) fn quoted<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    names
+        .into_iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl fmt::Display for Scope {

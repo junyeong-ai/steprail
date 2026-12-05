@@ -28,6 +28,7 @@ use crate::git::{CommitSha, Git, GitError};
 use crate::in_zone::{self, InZone};
 use crate::issue_branch::{self, BranchError};
 use crate::output;
+use crate::planned_scopes::{self, DeclareError, Declared};
 use crate::requirement_sources::Asked;
 use crate::scope_notice::{self, NoticeError, Notices};
 use crate::snapshot::{
@@ -50,6 +51,13 @@ pub(crate) enum Publishing {
     /// put on other issues, finished or not: `issue`'s, from any checkout of its repository, or
     /// else the one the current branch records.
     Clear { issue: Option<String> },
+    /// Declare `scopes` as the planned scopes of the issue, in place of those it declared before,
+    /// writing no snapshot: `issue`'s, from any checkout of its repository, or else the one the
+    /// current branch records.
+    Planned {
+        issue: Option<String>,
+        scopes: Vec<String>,
+    },
 }
 
 /// What a publish did.
@@ -61,6 +69,8 @@ pub(crate) enum Outcome {
     Nothing(Nothing),
     /// The snapshot was removed, and the scope notices it recorded withdrawn.
     Cleared { key: IssueKey, notices: Notices },
+    /// The issue's planned scopes were declared.
+    Planned { key: IssueKey, declared: Declared },
     /// The snapshot says the same and holds long enough, so nothing was written.
     Unchanged {
         key: IssueKey,
@@ -103,6 +113,11 @@ impl Outcome {
             Self::Cleared { key, notices } => WorktreeOutcome::Cleared {
                 issue: key.to_string(),
                 notices: notices.reported(),
+            },
+            Self::Planned { key, declared } => WorktreeOutcome::Planned {
+                issue: key.to_string(),
+                scopes: declared.scopes.keys().map(ToString::to_string).collect(),
+                changed: declared.changed,
             },
             Self::Unchanged {
                 key,
@@ -150,7 +165,7 @@ impl Outcome {
             Self::Cleared { notices, .. }
             | Self::Unchanged { notices, .. }
             | Self::Published { notices, .. } => notices.failed.len(),
-            Self::Busy | Self::Nothing(_) => 0,
+            Self::Busy | Self::Nothing(_) | Self::Planned { .. } => 0,
         }
     }
 }
@@ -195,6 +210,8 @@ pub(crate) enum PublishError {
     Id(#[source] getrandom::Error),
     #[error(transparent)]
     Scopes(#[from] ScopesUnread),
+    #[error(transparent)]
+    Planned(#[from] DeclareError),
     #[error(transparent)]
     Oversized(#[from] Oversized),
     #[error("a snapshot valid for {0:#} would hold past the last time Steprail can write")]
@@ -249,17 +266,10 @@ pub(crate) enum ScopesUnread {
 
 /// Why `scopes` were refused: they begin with none of `prefixes`.
 fn outside(scopes: &[Scope], prefixes: &[ScopePrefix]) -> String {
-    let quoted = |names: Vec<&str>| {
-        names
-            .into_iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     format!(
         "the scopes command printed {}, which the contract at the base commit does not accept: a scope must begin with one of {}",
-        quoted(scopes.iter().map(Scope::as_str).collect()),
-        quoted(prefixes.iter().map(AsRef::as_ref).collect()),
+        snapshot::quoted(scopes.iter().map(Scope::as_str)),
+        snapshot::quoted(prefixes.iter().map(AsRef::as_ref)),
     )
 }
 
@@ -439,26 +449,80 @@ fn publish_worktree(
     let Some(_held) = hold(git)? else {
         return Ok(Outcome::Busy);
     };
-    if let Publishing::Clear { issue: Some(key) } = publishing {
-        let issue = reads.multica.issue(key)?;
-        issue_branch::in_repository(&issue, &reads.repository)?;
-        return clear(reads, &issue, now);
-    }
-    let Some(branch) = git.current_branch()? else {
-        return Ok(Outcome::Nothing(Nothing::Detached));
-    };
-    let (valid_for, asked, take_over) = match publishing {
+    match publishing {
         Publishing::Work {
             valid_for,
             issue,
             take_over,
-        } => (valid_for, issue, take_over),
-        Publishing::Clear { .. } => {
-            return match reads.issue_on(&branch)? {
-                Some(issue) => clear(reads, &issue, now),
-                None => Ok(Outcome::Nothing(Nothing::NoIssue { branch })),
-            };
-        }
+        } => work(git, reads, *valid_for, issue.as_deref(), *take_over, now),
+        Publishing::Clear { issue } => match about(git, reads, issue.as_deref())? {
+            Ok(issue) => clear(reads, &issue, now),
+            Err(nothing) => Ok(Outcome::Nothing(nothing)),
+        },
+        Publishing::Planned { issue, scopes } => match about(git, reads, issue.as_deref())? {
+            Ok(issue) => plan(git, reads, &issue, scopes, now),
+            Err(nothing) => Ok(Outcome::Nothing(nothing)),
+        },
+    }
+}
+
+/// The issue a clear or a declaration is about: `key`'s, from any checkout of the repository it
+/// records, or else the one the current branch records, or why there is none.
+fn about(
+    git: &Git,
+    reads: &Reads<'_>,
+    key: Option<&str>,
+) -> Result<Result<Issue, Nothing>, PublishError> {
+    if let Some(key) = key {
+        let issue = reads.multica.issue(key)?;
+        issue_branch::in_repository(&issue, &reads.repository)?;
+        return Ok(Ok(issue));
+    }
+    let Some(branch) = git.current_branch()? else {
+        return Ok(Err(Nothing::Detached));
+    };
+    Ok(match reads.issue_on(&branch)? {
+        Some(issue) => Ok(issue),
+        None => Err(Nothing::NoIssue { branch }),
+    })
+}
+
+/// Declares the scopes `names` names as `issue`'s planned scopes at `now`, held to the prefixes of
+/// the contract at the base commit of the worktree `git`. A finished issue declares none.
+fn plan(
+    git: &Git,
+    reads: &mut Reads<'_>,
+    issue: &Issue,
+    names: &[String],
+    now: Timestamp,
+) -> Result<Outcome, PublishError> {
+    let key = issue.key.clone();
+    if !reads.catalog.unfinished().contains(&issue.status) {
+        return Ok(Outcome::Nothing(Nothing::Finished { key }));
+    }
+    let base = Base::read(git, reads.base_branch(git, issue)?)?;
+    let command = base
+        .contract
+        .as_ref()
+        .and_then(|contract| contract.scopes.as_ref());
+    let scopes = planned_scopes::scopes_of(names, command)?;
+    let declared = planned_scopes::declare(reads.multica, issue, scopes, now)?;
+    Ok(Outcome::Planned { key, declared })
+}
+
+/// Publishes the work of the worktree `git` on the issue `asked` names, recording its branch for
+/// it, or else on the one its branch records, valid for `valid_for` from `now`, over another
+/// checkout's snapshot that still holds when `take_over`.
+fn work(
+    git: &Git,
+    reads: &mut Reads<'_>,
+    valid_for: SignedDuration,
+    asked: Option<&str>,
+    take_over: bool,
+    now: Timestamp,
+) -> Result<Outcome, PublishError> {
+    let Some(branch) = git.current_branch()? else {
+        return Ok(Outcome::Nothing(Nothing::Detached));
     };
     let issue = match asked {
         Some(key) => asked_issue(git, reads, key, &branch)?,
@@ -494,14 +558,14 @@ fn publish_worktree(
     }
     let base = Base::read(git, base_branch)?;
     let valid_until = now
-        .checked_add(*valid_for)
-        .map_err(|_| PublishError::TooLong(*valid_for))?;
+        .checked_add(valid_for)
+        .map_err(|_| PublishError::TooLong(valid_for))?;
     let observed = observe(git, &base, &key, &branch)?;
     issue_branch::record(reads.multica, &issue, &branch, &reads.repository)?;
     let unlisted = observed.unlisted;
     let earlier = earlier.snapshot();
-    let snapshot = observed.snapshot(earlier, me, &base.commit, (now, valid_until), *take_over);
-    let (written, notices) = write(reads, &issue, snapshot, earlier, *valid_for, now)?;
+    let snapshot = observed.snapshot(earlier, me, &base.commit, (now, valid_until), take_over);
+    let (written, notices) = write(reads, &issue, snapshot, earlier, valid_for, now)?;
     Ok(match written {
         Written::Now(snapshot) => Outcome::Published {
             key,
@@ -816,17 +880,12 @@ fn scopes_of(
                     scopes.insert(scope);
                 }
             }
-            let outside: Vec<Scope> = scopes
-                .iter()
-                .filter(|scope| !command.accepts(scope.as_str()))
-                .cloned()
-                .collect();
-            match &command.prefixes {
-                Some(prefixes) if !outside.is_empty() => Err(ScopesUnread::Outside {
+            match snapshot::unaccepted(&scopes, Some(command)) {
+                Some((outside, prefixes)) => Err(ScopesUnread::Outside {
                     scopes: outside,
-                    prefixes: prefixes.clone(),
+                    prefixes,
                 }),
-                _ => Ok(scopes),
+                None => Ok(scopes),
             }
         }
         Captured::Exited(printed) => {
@@ -889,6 +948,21 @@ impl fmt::Display for InZone<'_, Outcome> {
             ),
             Outcome::Cleared { key, notices: told } => {
                 write!(f, "Removed the snapshot of {key}.{}", notices(told))
+            }
+            Outcome::Planned { key, declared } => {
+                let scopes = snapshot::quoted(declared.scopes.keys().map(Scope::as_str));
+                match (declared.changed, declared.scopes.is_empty()) {
+                    (true, false) => write!(f, "Declared the planned scopes of {key}: {scopes}."),
+                    (true, true) => write!(f, "Removed the planned scopes of {key}."),
+                    (false, false) => write!(
+                        f,
+                        "The planned scopes of {key} are unchanged: {scopes}; nothing was written."
+                    ),
+                    (false, true) => write!(
+                        f,
+                        "{key} declares no planned scopes; nothing was written."
+                    ),
+                }
             }
             Outcome::Unchanged {
                 key,
@@ -1449,6 +1523,79 @@ esac
         assert!(matches!(
             publish(&checkout, &multica, &clearing(Some("APP-12")), at(4)),
             Err(PublishError::Branch(BranchError::OtherRepository { .. }))
+        ));
+    }
+
+    #[test]
+    fn planned_scopes_are_declared_by_key_from_any_checkout_and_write_no_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) =
+            checkout(root.path(), &format!("{CONTRACT}prefixes = [\"area:\"]\n"));
+        let planning = |issue: Option<&str>, scopes: &[&str]| Publishing::Planned {
+            issue: issue.map(str::to_owned),
+            scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+        };
+        git(&work_tree, &["switch", "--quiet", "--detach", "main"]);
+
+        let declared = publish(
+            &checkout,
+            &multica,
+            &planning(Some("APP-12"), &["area:orders", "area:billing"]),
+            at(0),
+        )
+        .unwrap();
+        assert_eq!(
+            said(&declared),
+            "Declared the planned scopes of APP-12: `area:billing`, `area:orders`."
+        );
+        let report =
+            serde_json::to_value(WorktreeOutcomes::one(work_tree.clone(), Ok(declared)).report())
+                .unwrap();
+        assert_eq!(
+            report["worktrees"][0],
+            serde_json::json!({"root": work_tree.display().to_string(), "outcome": "planned",
+                "issue": "APP-12", "scopes": ["area:billing", "area:orders"], "changed": true})
+        );
+        assert_eq!(writes(root.path()), "set steprail.planned_scopes\n");
+
+        let again = publish(
+            &checkout,
+            &multica,
+            &planning(Some("APP-12"), &["area:billing", "area:orders"]),
+            at(1),
+        )
+        .unwrap();
+        assert!(matches!(again, Outcome::Planned { ref declared, .. } if !declared.changed));
+        assert!(matches!(
+            publish(
+                &checkout,
+                &multica,
+                &planning(Some("APP-12"), &["api:orders"]),
+                at(2)
+            ),
+            Err(PublishError::Planned(DeclareError::Outside { .. }))
+        ));
+        assert_eq!(writes(root.path()), "set steprail.planned_scopes\n");
+
+        git(&work_tree, &["switch", "--quiet", "steprail/APP-12"]);
+        let removed = publish(&checkout, &multica, &planning(None, &[]), at(3)).unwrap();
+        assert_eq!(said(&removed), "Removed the planned scopes of APP-12.");
+        assert_eq!(
+            writes(root.path()),
+            "set steprail.planned_scopes\ndelete steprail.planned_scopes\n"
+        );
+        assert!(!root.path().join("meta-steprail.snapshot").exists());
+
+        fs::write(root.path().join("status"), "done").unwrap();
+        assert!(matches!(
+            publish(
+                &checkout,
+                &multica,
+                &planning(Some("APP-12"), &["area:x"]),
+                at(4)
+            )
+            .unwrap(),
+            Outcome::Nothing(Nothing::Finished { .. })
         ));
     }
 

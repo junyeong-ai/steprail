@@ -513,6 +513,37 @@
           "type": "object"
         },
         {
+          "description": "The issue's planned scopes were declared, with `--planned`.",
+          "properties": {
+            "changed": {
+              "description": "Whether they changed. Declaring the same scopes again writes nothing.",
+              "type": "boolean"
+            },
+            "issue": {
+              "description": "The issue's key.",
+              "type": "string"
+            },
+            "outcome": {
+              "const": "planned",
+              "type": "string"
+            },
+            "scopes": {
+              "description": "Its planned scopes now, in order; none when the declaration removed them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "outcome",
+            "issue",
+            "scopes",
+            "changed"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/Skip",
           "description": "Nothing was published here, which a periodic publish meets on any branch.",
           "properties": {

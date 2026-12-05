@@ -95,6 +95,15 @@ pub enum WorktreeOutcome {
         /// The scope notices it withdrew.
         notices: NoticeReport,
     },
+    /// The issue's planned scopes were declared, with `--planned`.
+    Planned {
+        /// The issue's key.
+        issue: String,
+        /// Its planned scopes now, in order; none when the declaration removed them.
+        scopes: Vec<String>,
+        /// Whether they changed. Declaring the same scopes again writes nothing.
+        changed: bool,
+    },
     /// Nothing was published here, which a periodic publish meets on any branch.
     Skipped(Skip),
     /// The worktree could not be published.
