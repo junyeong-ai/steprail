@@ -75,6 +75,10 @@ pub(crate) struct LoggedCommit {
     /// The value of its `Steprail-Plan-Revision` trailer: the id of the comment holding the plan
     /// revision a step commit was made under.
     pub(crate) plan_revision: Option<String>,
+    /// The value of its `Steprail-Run` trailer: the Multica run whose step tools made it.
+    pub(crate) run: Option<String>,
+    /// Its author's name.
+    pub(crate) author: String,
 }
 
 /// A step commit's message as `finish_step` wrote it: the title, the summary, and the trailers as
@@ -99,6 +103,16 @@ pub(crate) enum Standing {
     Behind,
     /// Each holds commits the other lacks.
     Diverged,
+}
+
+/// What became of rebasing the commits the remote's branch lacks onto it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stacking {
+    /// They follow the remote's commits now.
+    Stacked,
+    /// They change these paths where the remote's commits do too, so the rebase was undone and
+    /// the branch is as it was.
+    Conflicted(Vec<String>),
 }
 
 /// Why a `git` call gave no answer the step tools can use.
@@ -282,21 +296,35 @@ impl Git {
 
     /// The commits HEAD has that `base` does not, newest first.
     pub(crate) fn commits_since(&self, base: &CommitSha) -> Result<Vec<LoggedCommit>, GitError> {
-        let range = format!("{base}..HEAD");
+        self.logged(&format!("{base}..HEAD"))
+    }
+
+    /// The commits the remote's `branch`, as last fetched, has that HEAD does not, newest first.
+    pub(crate) fn lacked_commits(&self, branch: &str) -> Result<Vec<LoggedCommit>, GitError> {
+        self.logged(&format!("HEAD..{}", remote_ref(branch)))
+    }
+
+    /// The commits HEAD has that the remote's `branch`, as last fetched, does not, newest first.
+    pub(crate) fn unpushed_commits(&self, branch: &str) -> Result<Vec<LoggedCommit>, GitError> {
+        self.logged(&format!("{}..HEAD", remote_ref(branch)))
+    }
+
+    /// The commits `range` names, newest first.
+    fn logged(&self, range: &str) -> Result<Vec<LoggedCommit>, GitError> {
         // Records end with NUL, which no commit message holds; the subject comes last, so
         // whatever it holds stays in it.
-        let format = "--format=%H%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Plan-Revision,valueonly,separator=%x1d)%x1f%s";
-        let args = ["log", "-z", format, &range];
+        let format = "--format=%H%x1f%(trailers:key=Steprail-Issue,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Plan-Revision,valueonly,separator=%x1d)%x1f%(trailers:key=Steprail-Run,valueonly,separator=%x1d)%x1f%an%x1f%s";
+        let args = ["log", "-z", format, range];
         let listing = text(&args, self.success(&args)?)?;
         listing
             .split('\0')
             .filter(|record| !record.is_empty())
             .map(|record| {
-                let fields: Vec<&str> = record.splitn(4, '\x1f').collect();
-                let [sha, issues, plan_revisions, subject] = fields.as_slice() else {
+                let fields: Vec<&str> = record.splitn(6, '\x1f').collect();
+                let [sha, issues, plan_revisions, runs, author, subject] = fields.as_slice() else {
                     return Err(GitError::Output {
                         command: args.join(" "),
-                        reason: format!("printed a record without its four fields: {record:?}"),
+                        reason: format!("printed a record without its six fields: {record:?}"),
                     });
                 };
                 let values = |listed: &str| -> Vec<String> {
@@ -312,6 +340,8 @@ impl Git {
                     subject: (*subject).to_owned(),
                     issues: values(issues),
                     plan_revision: values(plan_revisions).into_iter().next(),
+                    run: values(runs).into_iter().next(),
+                    author: (*author).to_owned(),
                 })
             })
             .collect()
@@ -594,6 +624,60 @@ impl Git {
     /// uncommitted changes; git refuses when they would be overwritten.
     pub(crate) fn fast_forward(&self, branch: &str) -> Result<(), GitError> {
         self.success(&["merge", "--quiet", "--ff-only", &remote_ref(branch)])
+            .map(drop)
+    }
+
+    /// Rebases the current branch's commits that the remote's `branch`, as last fetched, lacks onto
+    /// it, through the repository's hooks, keeping merges and commits that become empty. A rebase
+    /// that stops, on a conflict or otherwise, is undone, so the branch is as it was unless it
+    /// stacked.
+    pub(crate) fn stack_on_remote(&self, branch: &str) -> Result<Stacking, GitError> {
+        let onto = remote_ref(branch);
+        let args = [
+            "rebase",
+            "--quiet",
+            "--rebase-merges",
+            "--empty=keep",
+            "--no-autostash",
+            onto.as_str(),
+        ];
+        let output = self.call(&args, None)?;
+        if output.status.success() {
+            return Ok(Stacking::Stacked);
+        }
+        let conflicted =
+            listed_paths(&self.success(&["diff", "--name-only", "--diff-filter=U", "-z"])?);
+        if self.is_rebasing()? {
+            self.success(&["rebase", "--abort"])?;
+        }
+        if conflicted.is_empty() {
+            Err(failed(&args, &output))
+        } else {
+            Ok(Stacking::Conflicted(conflicted))
+        }
+    }
+
+    /// Whether a rebase stopped in this checkout and waits to go on or be undone.
+    fn is_rebasing(&self) -> Result<bool, GitError> {
+        for state in ["rebase-merge", "rebase-apply"] {
+            let args = ["rev-parse", "--path-format=absolute", "--git-path", state];
+            if Path::new(text(&args, self.success(&args)?)?.trim()).exists() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Moves the current branch back to HEAD's first parent, leaving what HEAD changed in the
+    /// working tree, uncommitted and unstaged.
+    pub(crate) fn uncommit_head(&self) -> Result<(), GitError> {
+        self.success(&["reset", "--quiet", "HEAD^"]).map(drop)
+    }
+
+    /// Moves the current branch and the working tree to the remote's `branch`, as last fetched.
+    /// Uncommitted changes to tracked files are lost; untracked and ignored files stay.
+    pub(crate) fn move_to_remote(&self, branch: &str) -> Result<(), GitError> {
+        self.success(&["reset", "--quiet", "--hard", &remote_ref(branch)])
             .map(drop)
     }
 

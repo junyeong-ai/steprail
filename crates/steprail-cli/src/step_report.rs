@@ -571,6 +571,8 @@ mod tests {
             subject: subject.to_owned(),
             issues: Vec::new(),
             plan_revision: None,
+            run: None,
+            author: "Someone".to_owned(),
         }
     }
 

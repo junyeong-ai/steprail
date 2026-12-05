@@ -652,6 +652,8 @@ printf 'https://example.com/app/pull/7\n\n'"#,
             subject: subject.to_owned(),
             issues: issues.iter().map(|issue| (*issue).to_owned()).collect(),
             plan_revision: plan.map(str::to_owned),
+            run: None,
+            author: "Someone".to_owned(),
         }
     }
 

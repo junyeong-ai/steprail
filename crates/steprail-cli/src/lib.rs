@@ -29,6 +29,7 @@ mod setup;
 mod sha256;
 mod smoke;
 mod snapshot;
+mod stacking;
 mod step_report;
 mod step_tools;
 mod timeout;

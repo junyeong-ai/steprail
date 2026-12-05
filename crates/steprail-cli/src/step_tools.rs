@@ -37,6 +37,7 @@ use crate::pull_request::{
 };
 use crate::question::{self, AskError, Question};
 use crate::requirement_sources::{self, Asked, Drift, Unread};
+use crate::stacking::{self, Commits, Refused, Unstacked};
 use crate::step_report::{self, Overlaps, Pictures, Plan, StepReport};
 use crate::work_in_flight::workspace::{self, Scope};
 use crate::work_in_flight::{self, GatherError, Plans, WorkInFlight};
@@ -239,6 +240,33 @@ pub(crate) enum StepError {
         "the checks passed, but `{branch}` could not be pushed, so no pull request was opened or updated: {source}"
     )]
     PushRefused { branch: String, source: GitError },
+    #[error(
+        "`{branch}` on the remote held {}, which this checkout lacked. This checkout's unpushed commits follow them now, and this step's changes are left uncommitted on top, so nothing was committed, pushed or reported: read what those commits changed, then call finish_step again, which checks the combined work",
+        Commits(received)
+    )]
+    StackedStep {
+        branch: String,
+        received: Vec<LoggedCommit>,
+    },
+    #[error(
+        "`{branch}` on the remote held {}, which this checkout lacked. This checkout's unpushed commits follow them now, so nothing was pushed and no pull request was opened or updated: call open_pull_request again, which checks the combined work",
+        Commits(received)
+    )]
+    StackedReview {
+        branch: String,
+        received: Vec<LoggedCommit>,
+    },
+    #[error(
+        "`{branch}` on the remote held {}, which this checkout lacked. This checkout's unpushed commits follow them now, but the combined work fails the checks, so nothing was pushed: {failure}\nFix what fails and end the step with finish_step, which pushes them with it",
+        Commits(received)
+    )]
+    StackedCheckFailed {
+        branch: String,
+        received: Vec<LoggedCommit>,
+        failure: Box<Failure>,
+    },
+    #[error("{0}")]
+    NotStacked(Box<Unstacked>),
     #[error(transparent)]
     PullRequest(#[from] Unopened),
     #[error("cannot run the checks: {0}")]
@@ -1136,7 +1164,7 @@ impl StepTools {
             .git
             .commit_all(&message, &trailers)
             .map_err(StepError::CommitRefused)?;
-        let pushed = self.git.push(&branch);
+        let pushed = self.push_step(&branch, &commit)?;
         let pictured = base
             .contract
             .as_ref()
@@ -1185,6 +1213,36 @@ impl StepTools {
         ) + &self.keep_status(&linked.issue, &StatusKey::in_progress()))
     }
 
+    /// Pushes `branch` up to `commit`, the step commit this call made: whether the push went
+    /// through. When the remote holds commits this checkout lacks, the step is stacked on them and
+    /// its commit undone, so the call that commits it again checks the combined work first.
+    fn push_step(
+        &self,
+        branch: &str,
+        commit: &CommitSha,
+    ) -> Result<Result<(), GitError>, StepError> {
+        let Err(refused) = self.git.push(branch) else {
+            return Ok(Ok(()));
+        };
+        match stacking::after_refusal(
+            &self.git,
+            branch,
+            Some(commit),
+            self.run.is_some(),
+            "finish_step",
+        )? {
+            Refused::Unexplained => Ok(Err(refused)),
+            Refused::Stacked(received) => {
+                self.git.uncommit_head()?;
+                Err(StepError::StackedStep {
+                    branch: branch.to_owned(),
+                    received,
+                })
+            }
+            Refused::Unstacked(unstacked) => Err(StepError::NotStacked(unstacked)),
+        }
+    }
+
     /// Finishes what earlier calls of `finish_step` left when no file changed since: pushes
     /// `branch` when the remote lacks its commits, and posts a step report of each step commit of
     /// the issue since the base commit that no step report on the issue names, oldest first. The
@@ -1199,29 +1257,30 @@ impl StepTools {
     ) -> Result<String, StepError> {
         let issue = linked.issue.id.as_ref();
         let key = &linked.issue.key;
-        let commits = self.git.commits_since(&base.commit)?;
-        let steps = || {
-            commits
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, commit)| commit.issues.iter().any(|value| value == issue))
-        };
-        if steps().next().is_none() {
+        let step_of = |commit: &LoggedCommit| commit.issues.iter().any(|value| value == issue);
+        let mut commits = self.git.commits_since(&base.commit)?;
+        if !commits.iter().any(step_of) {
             return Err(StepError::NothingChanged);
         }
+        let unpushed = !self.git.is_pushed(branch)?;
+        let mut told = String::new();
+        let pushed = !unpushed || self.push_lacking(&linked.issue, base, branch, &mut told)?;
+        if unpushed {
+            // A push that stacked on the remote's commits rewrote this checkout's.
+            commits = self.git.commits_since(&base.commit)?;
+        }
         let timeline = self.multica.timeline(&linked.issue.id)?;
-        let unreported = steps()
-            .filter(|(_, commit)| !step_report::reported(&timeline, &commit.sha))
+        let unreported = commits
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, commit)| step_of(commit) && !step_report::reported(&timeline, &commit.sha))
             .map(|(at, commit)| Ok((at, commit, self.git.step_message(&commit.sha)?)))
             .collect::<Result<Vec<_>, GitError>>()?;
-        let unpushed = !self.git.is_pushed(branch)?;
         if unreported.is_empty() && !unpushed {
             return Err(StepError::NothingChanged);
         }
 
-        let mut told = String::new();
-        let pushed = !unpushed || self.push_lacking(&linked.issue, branch, &mut told)?;
         let mut left = !pushed;
         let in_flight = (!unreported.is_empty()).then(|| {
             work_in_flight::gather(
@@ -1300,31 +1359,70 @@ impl StepTools {
     }
 
     /// Pushes `branch`, whose commits the remote lacks, unless the step tools may no longer write
-    /// `issue`'s branch, and says in `told` how it went; whether the push went through.
+    /// `issue`'s branch, and says in `told` how it went; whether the push went through. When the
+    /// remote holds commits this checkout lacks, the unpushed commits are stacked on them and
+    /// pushed once the step's checks, as `base` declares them, pass on the combined work: the
+    /// commits were each checked before, but never with the remote's.
     fn push_lacking(
         &self,
         issue: &Issue,
+        base: &Base,
         branch: &str,
         told: &mut String,
     ) -> Result<bool, StepError> {
         self.ensure_writer_still(issue)?;
-        match self.git.push(branch) {
-            Ok(()) => {
-                let _ = write!(
-                    told,
-                    "Pushed `{branch}` up to {}, which the remote lacked.",
-                    self.git.head()?.short()
-                );
-                Ok(true)
+        let Err(refused) = self.git.push(branch) else {
+            let _ = write!(
+                told,
+                "Pushed `{branch}` up to {}, which the remote lacked.",
+                self.git.head()?.short()
+            );
+            return Ok(true);
+        };
+        let error = match stacking::after_refusal(
+            &self.git,
+            branch,
+            None,
+            self.run.is_some(),
+            "finish_step",
+        )? {
+            Refused::Unexplained => refused,
+            Refused::Unstacked(unstacked) => return Err(StepError::NotStacked(unstacked)),
+            Refused::Stacked(received) => {
+                let declared = base
+                    .contract
+                    .as_ref()
+                    .map_or(&[][..], |contract| &contract.checks);
+                if let Checked::Failed(failure) =
+                    checks::run(self.git.root(), declared, CheckWhen::Step)
+                        .map_err(StepError::Checks)?
+                {
+                    return Err(StepError::StackedCheckFailed {
+                        branch: branch.to_owned(),
+                        received,
+                        failure: Box::new(failure),
+                    });
+                }
+                self.ensure_writer_still(issue)?;
+                match self.git.push(branch) {
+                    Ok(()) => {
+                        let _ = write!(
+                            told,
+                            "`{branch}` on the remote held {}, which this checkout lacked; its unpushed commits follow them now, passed the checks on the combined work, and were pushed up to {}.",
+                            Commits(&received),
+                            self.git.head()?.short()
+                        );
+                        return Ok(true);
+                    }
+                    Err(error) => error,
+                }
             }
-            Err(error) => {
-                let _ = write!(
-                    told,
-                    "Could not push `{branch}`, so the remote may still lack its commits:\n{error}\n"
-                );
-                Ok(false)
-            }
-        }
+        };
+        let _ = write!(
+            told,
+            "Could not push `{branch}`, so the remote may still lack its commits:\n{error}\n"
+        );
+        Ok(false)
     }
 
     /// Hands the issue's work over for review: runs every check, pushes the branch, opens or
@@ -1367,9 +1465,7 @@ impl StepTools {
             }
         };
         self.ensure_writer_still(&linked.issue)?;
-        if let Err(source) = self.git.push(&branch) {
-            return Err(StepError::PushRefused { branch, source });
-        }
+        self.push_for_review(&branch)?;
         let base_branch = base.branch.name();
         let url = pull_request::open(
             self.git.root(),
@@ -1420,6 +1516,34 @@ impl StepTools {
         );
         told.push_str(&self.keep_status(&linked.issue, &StatusKey::in_review()));
         Ok(told)
+    }
+
+    /// Pushes `branch` for its pull request. When the remote holds commits this checkout lacks,
+    /// the unpushed commits are stacked on them and nothing is pushed, so the call that hands the
+    /// work over again checks the combined work first.
+    fn push_for_review(&self, branch: &str) -> Result<(), StepError> {
+        let Err(source) = self.git.push(branch) else {
+            return Ok(());
+        };
+        Err(
+            match stacking::after_refusal(
+                &self.git,
+                branch,
+                None,
+                self.run.is_some(),
+                "open_pull_request",
+            )? {
+                Refused::Unexplained => StepError::PushRefused {
+                    branch: branch.to_owned(),
+                    source,
+                },
+                Refused::Stacked(received) => StepError::StackedReview {
+                    branch: branch.to_owned(),
+                    received,
+                },
+                Refused::Unstacked(unstacked) => StepError::NotStacked(unstacked),
+            },
+        )
     }
 
     /// What the issue's timeline holds for a review summary, judging the latest plan revision when
@@ -4113,6 +4237,177 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             tools.finish_step("Add sign-in", "", &[], None),
             Err(StepError::NothingChanged)
         ));
+    }
+
+    /// A second clone of the remote `checkout` made, as another writer's, on the issue branch
+    /// as the remote holds it, with step tools reading the same fake `multica`.
+    fn second_clone(root: &Path) -> (PathBuf, StepTools) {
+        let other = root.join("other");
+        git(
+            root,
+            &[
+                "clone",
+                "--quiet",
+                root.join("remote.git").to_str().unwrap(),
+                "other",
+            ],
+        );
+        for setting in [
+            ["user.name", "Other"],
+            ["user.email", "other@example.com"],
+            ["commit.gpgsign", "false"],
+        ] {
+            git(&other, &["config", setting[0], setting[1]]);
+        }
+        git(&other, &["switch", "--quiet", "steprail/APP-12"]);
+        let tools = StepTools::new(
+            Git::discover(&other).unwrap(),
+            Multica::new(root.join("multica")),
+            None,
+        );
+        (other, tools)
+    }
+
+    fn remote_head(work: &Path) -> String {
+        git(work, &["ls-remote", "origin", "refs/heads/steprail/APP-12"])[..40].to_owned()
+    }
+
+    #[test]
+    fn a_step_the_remote_moved_past_is_stacked_on_its_commits_and_committed_once_called_again() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        fs::write(work.join("form.txt"), "form").unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
+        let (other, other_tools) = second_clone(root.path());
+        fs::write(work.join("label.txt"), "label").unwrap();
+        tools.finish_step("Add the label", "", &[], None).unwrap();
+        let theirs = git(&work, &["rev-parse", "HEAD"]).trim().to_owned();
+        fs::remove_file(root.path().join("comment.md")).unwrap();
+
+        fs::write(other.join("button.txt"), "button").unwrap();
+        let Err(StepError::StackedStep { received, .. }) =
+            other_tools.finish_step("Add the button", "", &[], None)
+        else {
+            panic!("a step behind the remote was not stacked");
+        };
+        assert_eq!(
+            received
+                .iter()
+                .map(|commit| (commit.subject.as_str(), commit.author.as_str()))
+                .collect::<Vec<_>>(),
+            [("Add the label", "Someone")]
+        );
+        assert_eq!(git(&other, &["rev-parse", "HEAD"]).trim(), theirs);
+        assert_eq!(
+            git(&other, &["status", "--porcelain=v1"]),
+            "?? button.txt\n"
+        );
+        assert_eq!(remote_head(&work), theirs);
+        assert!(!root.path().join("comment.md").exists());
+
+        other_tools
+            .finish_step("Add the button", "", &[], None)
+            .unwrap();
+        assert_eq!(git(&other, &["rev-parse", "HEAD^"]).trim(), theirs);
+        assert_eq!(
+            remote_head(&work),
+            git(&other, &["rev-parse", "HEAD"]).trim()
+        );
+        assert!(root.path().join("comment.md").exists());
+    }
+
+    #[test]
+    fn a_step_that_conflicts_with_the_remote_pushes_nothing_and_a_run_sets_its_commits_aside() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(root.path(), "version = 0\n");
+        fs::write(work.join("form.txt"), "form").unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
+        let (other, other_tools) = second_clone(root.path());
+        fs::write(work.join("form.txt"), "form with a label").unwrap();
+        tools.finish_step("Label the form", "", &[], None).unwrap();
+        let theirs = git(&work, &["rev-parse", "HEAD"]).trim().to_owned();
+        let before = git(&other, &["rev-parse", "HEAD"]);
+
+        fs::write(other.join("form.txt"), "form with a button").unwrap();
+        let Err(StepError::NotStacked(unstacked)) =
+            other_tools.finish_step("Add a button", "", &[], None)
+        else {
+            panic!("a conflicting step was not refused");
+        };
+        let told = unstacked.to_string();
+        assert!(told.contains("conflict with them in form.txt"), "{told}");
+        assert!(told.contains("\"Label the form\" by Someone"), "{told}");
+        assert!(told.contains("call finish_step again"), "{told}");
+        assert_eq!(git(&other, &["rev-parse", "HEAD"]), before);
+        assert_eq!(git(&other, &["status", "--porcelain=v1"]), " M form.txt\n");
+        assert_eq!(remote_head(&work), theirs);
+
+        fs::write(root.path().join("assigned-to-agent"), "").unwrap();
+        fs::write(
+            root.path().join("tasks.json"),
+            r#"[{"id": "run-1", "issue_id": "issue-9", "trigger_comment_id": null, "status": "running"}]"#,
+        )
+        .unwrap();
+        let run = StepTools::new(
+            Git::discover(&other).unwrap(),
+            Multica::new(root.path().join("multica")),
+            Some(RunContext {
+                run: RunId::from("run-1"),
+                agent: steprail_multica::AgentId::from("agent-1"),
+            }),
+        );
+        let Err(StepError::NotStacked(unstacked)) = run.finish_step("Add a button", "", &[], None)
+        else {
+            panic!("a run's conflicting step was not refused");
+        };
+        let told = unstacked.to_string();
+        let set_aside = git(&other, &["rev-parse", "HEAD@{1}"]);
+        assert!(told.contains(&set_aside[..12]), "{told}");
+        assert_eq!(
+            git(&other, &["show", &format!("{}:form.txt", set_aside.trim())]),
+            "form with a button"
+        );
+        assert_eq!(git(&other, &["rev-parse", "HEAD"]).trim(), theirs);
+        assert_eq!(git(&other, &["status", "--porcelain=v1"]), "");
+        assert_eq!(remote_head(&work), theirs);
+    }
+
+    #[test]
+    fn unpushed_steps_stacked_on_the_remote_are_pushed_only_once_the_combined_work_passes() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, tools) = checkout(
+            root.path(),
+            "version = 0\n[[checks]]\nname = \"apart\"\nrun = \"! test -e form.txt -a -e button.txt\"\n",
+        );
+        fs::write(work.join("start.txt"), "start").unwrap();
+        tools.finish_step("Start", "", &[], None).unwrap();
+        let (other, other_tools) = second_clone(root.path());
+        git(
+            &other,
+            &[
+                "config",
+                "remote.origin.pushurl",
+                root.path().join("gone.git").to_str().unwrap(),
+            ],
+        );
+        fs::write(other.join("button.txt"), "button").unwrap();
+        let told = other_tools
+            .finish_step("Add the button", "", &[], None)
+            .unwrap();
+        assert!(told.contains("the push did not succeed"), "{told}");
+        git(&other, &["config", "--unset", "remote.origin.pushurl"]);
+        fs::write(work.join("form.txt"), "form").unwrap();
+        tools.finish_step("Add the form", "", &[], None).unwrap();
+        let theirs = git(&work, &["rev-parse", "HEAD"]).trim().to_owned();
+
+        let Err(StepError::StackedCheckFailed { failure, .. }) =
+            other_tools.finish_step("Add the button", "", &[], None)
+        else {
+            panic!("stacked steps were pushed although the combined work fails its checks");
+        };
+        assert_eq!(failure.name.as_ref(), "apart");
+        assert_eq!(git(&other, &["rev-parse", "HEAD^"]).trim(), theirs);
+        assert_eq!(remote_head(&work), theirs);
     }
 
     #[test]
