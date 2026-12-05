@@ -1,13 +1,14 @@
 //! Repository checks that no linter covers, run as `cargo xtask <command>`.
 //!
-//! - `check`: crate boundaries (`boundaries.rs`), glossary words (`glossary.rs`) and contract freshness
-//!   (`contracts.rs`).
+//! - `check`: crate boundaries (`boundaries.rs`), glossary words (`glossary.rs`), the length of the
+//!   documents whose role is short (`documents.rs`) and contract freshness (`contracts.rs`).
 //! - `contracts`: render the contracts into `contracts/` (`contracts.rs`).
 //! - `commit-msg <file>`: the commit message form (`commit_msg.rs`), run by `.githooks/commit-msg`.
 
 mod boundaries;
 mod commit_msg;
 mod contracts;
+mod documents;
 mod glossary;
 
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
         Some("check") => {
             let mut findings = boundaries::check(&root);
             findings.extend(glossary::check(&root));
+            findings.extend(documents::check(&root));
             findings.extend(contracts::check(&root));
             findings
         }

@@ -28,3 +28,5 @@ fact in its home and point to it from anywhere else.
   lives, and what it left to check moves to the unverified list of its topic in `docs/premises.md`.
 - A document says what the code cannot: why, the constraints, what upstream does, the words, the map and
   what a person does. It does not restate how a part behaves.
+- A meaning in `docs/glossary.md` is a definition of at most 300 characters; `cargo xtask check` refuses
+  a longer one.
