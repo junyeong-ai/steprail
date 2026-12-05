@@ -565,3 +565,16 @@ Codex 0.174.0(`codex exec`, `workspace-write`, 안내서의 `-c` 플래그)이 �
 
 확인하지 않은 것: 자기 workflow를 둔 프로젝트(시험에 workflow를 만들지 않았다). 승인을 선언한 저장소에서 승인 뒤의 이동. 에이전트가 이 답을
 받고 하는 일.
+
+## 21. 댓글의 길이와 시각, 풀 리퀘스트의 연결, git의 index 잠금
+
+2026-12-05, Multica v0.14.1 태그 소스를 읽고, 도입 저장소들이 dev 배포(v0.14.0)에서 보고한 것과 이 기계의 git 2.56.1에서 돌린 것을 함께 적는다.
+
+| 확인한 것 | 방법 | 결과 |
+| --- | --- | --- |
+| 댓글의 길이 | 코드 | v0.14.1부터 댓글 본문은 65,536 code point까지다(`server/internal/fieldlimit/fieldlimit.go`의 `CommentContentMaxChars`). member나 API가 쓴 더 긴 댓글은 거절하고, 시스템이 쓴 댓글만 잘라 `… (truncated)`을 붙인다. v0.14.0에는 이 상한이 없다 |
+| 댓글의 작성 시각 | 코드 | `created_at`은 기본값 `now()`, 곧 댓글을 쓴 트랜잭션이 시작한 때다. 같은 이슈의 댓글 쓰기는 이슈 행을 갱신하며 차례로 커밋되므로, 먼저 시작한 쓰기가 나중에 보일 수 있다. `--since`는 `created_at`이 그 시각보다 늦은 것만 준다 |
+| 풀 리퀘스트의 연결 | 코드, 실행 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 미러하고, 미러한 것만 이슈에 연결한다. 제목이나 브랜치의 이슈 키, 본문의 닫기 키워드(`Closes APP-12`)가 자동으로 연결하고, `multica issue pull-requests link`가 손으로 연결한다. 미러하지 않은 풀 리퀘스트의 link는 CLI가 404를 "is not in this workspace yet"로 알린다(`server/cmd/multica/cmd_issue.go`). App을 연결하지 않은 워크스페이스에서 연 풀 리퀘스트는 20분 뒤에도 그렇게 거절되었다(도입 저장소의 보고). 이슈 JSON과 타임라인은 연결한 풀 리퀘스트를 싣지 않는다 |
+| git이 읽기로 index를 쓰는 때 | 실행 | 내용은 그대로이고 시각만 바뀐 파일이 있으면, `git status`와 커밋과 작업 트리를 비교하는 `git diff <commit>`은 index를 새로 쓰며 `index.lock`을 잡는다. `GIT_OPTIONAL_LOCKS=0`은 `status`의 쓰기만 막고, `diff`는 그 값과 `--no-optional-locks`를 주어도 썼다. `diff.autoRefreshIndex=false`와 `diff-index`는 index를 쓰지 않지만 그 파일을 바뀐 것으로 냈다. index의 사본을 `GIT_INDEX_FILE`로 준 `diff`는 결과가 같았고 checkout의 index는 그대로였다. `ls-files --others`는 index를 쓰지 않았다 |
+
+확인하지 않은 것: v0.14.1 배포에서 상한을 넘는 댓글의 실제 거절. GitHub App을 연결한 워크스페이스에서의 연결과 병합 뒤의 종료.
