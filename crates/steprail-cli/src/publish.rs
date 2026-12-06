@@ -382,7 +382,7 @@ pub(crate) fn publish_all(
 }
 
 /// What a publish reads of Multica once, however many worktrees of the clone it publishes.
-struct Reads<'a> {
+pub(crate) struct Reads<'a> {
     multica: &'a Multica,
     repository: RepositoryIdentity,
     catalog: StatusCatalog,
@@ -396,7 +396,7 @@ struct Reads<'a> {
 }
 
 impl<'a> Reads<'a> {
-    fn new(multica: &'a Multica, git: &Git) -> Result<Self, PublishError> {
+    pub(crate) fn new(multica: &'a Multica, git: &Git) -> Result<Self, PublishError> {
         let repository = git.repository()?;
         let catalog = multica.status_catalog()?;
         let recording = issue_branch::recording(multica, &repository, &catalog.unfinished())?;
@@ -408,6 +408,16 @@ impl<'a> Reads<'a> {
             repositories: HashMap::new(),
             project_issues: HashMap::new(),
         })
+    }
+
+    /// The repository of the checkout the reads were made for.
+    pub(crate) fn repository(&self) -> &RepositoryIdentity {
+        &self.repository
+    }
+
+    /// The workspace's statuses.
+    pub(crate) fn catalog(&self) -> &StatusCatalog {
+        &self.catalog
     }
 
     /// The unfinished issues other than `issue` that its scopes are compared with: those of its
@@ -435,7 +445,7 @@ impl<'a> Reads<'a> {
     }
 
     /// The issue that records `branch` in the repository, or `None` when none does.
-    fn issue_on(&self, branch: &str) -> Result<Option<Issue>, BranchError> {
+    pub(crate) fn issue_on(&self, branch: &str) -> Result<Option<Issue>, BranchError> {
         issue_branch::issue_on_listed(
             self.multica,
             &self.catalog,
@@ -683,7 +693,11 @@ fn write(
 /// Withdraws the scope notices `issue` keeps live on the issues it is compared with, recorded or
 /// not, and then removes its snapshot. While a notice could not be withdrawn, the snapshot stays,
 /// naming the issues it is on.
-fn clear(reads: &mut Reads<'_>, issue: &Issue, now: Timestamp) -> Result<Outcome, PublishError> {
+pub(crate) fn clear(
+    reads: &mut Reads<'_>,
+    issue: &Issue,
+    now: Timestamp,
+) -> Result<Outcome, PublishError> {
     let key = issue.key.clone();
     let published = Published::of(issue, now);
     let mut kept = published.snapshot().cloned();
@@ -832,9 +846,9 @@ fn handed_over(
     handed_over
 }
 
-/// Holds this worktree for one publish, or `None` while another publish holds it. The lock goes
-/// with the process, so a publish that dies holds nothing.
-fn hold(git: &Git) -> Result<Option<File>, PublishError> {
+/// Holds this worktree for one publish or work call, or `None` while another holds it. The lock
+/// goes with the process, so a call that dies holds nothing.
+pub(crate) fn hold(git: &Git) -> Result<Option<File>, PublishError> {
     let path = git.git_dir()?.join("steprail-publish.lock");
     let file = OpenOptions::new()
         .create(true)

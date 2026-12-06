@@ -123,6 +123,18 @@ impl StatusKey {
         Self("in_review".to_owned())
     }
 
+    /// The built-in status of work that waits on another issue or a person.
+    #[must_use]
+    pub fn blocked() -> Self {
+        Self("blocked".to_owned())
+    }
+
+    /// The built-in status of work that landed.
+    #[must_use]
+    pub fn done() -> Self {
+        Self("done".to_owned())
+    }
+
     /// The built-in status of work that was dropped.
     #[must_use]
     pub fn cancelled() -> Self {

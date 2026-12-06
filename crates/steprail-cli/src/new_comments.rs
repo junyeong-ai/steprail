@@ -24,6 +24,7 @@ use crate::plan_revision;
 use crate::pull_request;
 use crate::question::{self, Question};
 use crate::step_report;
+use crate::work;
 
 /// Where a checkout has read an issue's conversation up to: the issue's own comments by when the
 /// latest read was written, and each thread its questions started by how far it was read. The
@@ -169,12 +170,18 @@ impl Activity {
     }
 }
 
-/// Whether `comment` reports the issue's work, as a plan revision, a step report or a review summary
-/// does, rather than saying something to the people and sessions following it.
+/// Whether `comment` reports the issue's work, as a plan revision, a step report, a review summary
+/// or a work verb's comment does, rather than saying something to the people and sessions
+/// following it.
 pub(crate) fn reports_work(comment: &Comment) -> bool {
-    [plan_revision::KIND, step_report::KIND, pull_request::KIND]
-        .into_iter()
-        .any(|kind| marker::last(&comment.content, kind).is_some())
+    [
+        plan_revision::KIND,
+        step_report::KIND,
+        pull_request::KIND,
+        work::KIND,
+    ]
+    .into_iter()
+    .any(|kind| marker::last(&comment.content, kind).is_some())
 }
 
 /// Makes sure the checkout `git` keeps a read position of `issue`: for one that has none, just after

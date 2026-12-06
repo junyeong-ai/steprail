@@ -491,6 +491,7 @@ impl StepTools {
             project: project.id.as_ref(),
             assignee: Some(NewAssignee::Member(&person.id)),
             status: None,
+            on_pull_request_merge: None,
         })?;
         let not_made = |source| StepError::BranchNotMade {
             key: issue.key.clone(),

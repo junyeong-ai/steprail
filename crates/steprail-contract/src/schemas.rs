@@ -3,7 +3,7 @@
 //! to the agent that writes a repository's contract, its pictures command or a tool that reads
 //! what a publish did.
 
-use crate::{PictureManifest, PublishReport, RepoContract, StepTrailers};
+use crate::{PictureManifest, PublishReport, RepoContract, StepTrailers, WorkReport};
 
 /// A public contract's JSON Schema, with the file name it is published under.
 pub struct ContractSchema {
@@ -46,6 +46,10 @@ pub fn schemas() -> Vec<ContractSchema> {
         ContractSchema {
             file: PublishReport::schema_file(),
             schema: PublishReport::schema(),
+        },
+        ContractSchema {
+            file: WorkReport::schema_file(),
+            schema: WorkReport::schema(),
         },
     ]
 }

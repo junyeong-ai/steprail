@@ -69,6 +69,38 @@ pub struct NewIssue<'a> {
     pub assignee: Option<NewAssignee<'a>>,
     /// The status it starts in, or Multica's default when `None`.
     pub status: Option<&'a StatusKey>,
+    /// What its status does when its linked pull requests merge, or Multica's default when `None`.
+    pub on_pull_request_merge: Option<OnMerge>,
+}
+
+/// What an issue's status does when the pull requests linked to it merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnMerge {
+    /// Multica moves it (`--pr-auto-complete on`).
+    MoveStatus,
+    /// It stays where it is until someone moves it (`--pr-auto-complete off`).
+    LeaveStatus,
+}
+
+impl OnMerge {
+    /// As `--pr-auto-complete` takes it.
+    fn flag(self) -> &'static str {
+        match self {
+            Self::MoveStatus => "on",
+            Self::LeaveStatus => "off",
+        }
+    }
+}
+
+/// What to change of an issue; `None` leaves that field as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IssueUpdate<'a> {
+    /// Its new title.
+    pub title: Option<&'a str>,
+    /// Its new description, in Markdown.
+    pub description: Option<&'a str>,
+    /// What its status does when its linked pull requests merge.
+    pub on_pull_request_merge: Option<OnMerge>,
 }
 
 /// Whom a new issue is assigned to.
@@ -724,8 +756,37 @@ impl Multica {
         if let Some(status) = issue.status {
             args.extend(["--status", status.as_ref()]);
         }
+        if let Some(on_merge) = issue.on_pull_request_merge {
+            args.extend(["--pr-auto-complete", on_merge.flag()]);
+        }
         let stdout = self.call(&args, None, Some(issue.description))?.stdout;
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
+    /// Changes of `issue` what `update` names, and nothing when it names nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI did not change it.
+    pub fn update_issue(
+        &self,
+        issue: &IssueId,
+        update: &IssueUpdate<'_>,
+    ) -> Result<(), MulticaError> {
+        let mut args = vec!["issue", "update", issue.as_ref()];
+        if let Some(title) = update.title {
+            args.extend(["--title", title]);
+        }
+        if update.description.is_some() {
+            args.push("--description-stdin");
+        }
+        if let Some(on_merge) = update.on_pull_request_merge {
+            args.extend(["--pr-auto-complete", on_merge.flag()]);
+        }
+        if args.len() == 3 {
+            return Ok(());
+        }
+        self.call(&args, None, update.description).map(drop)
     }
 
     /// The issues within `scope` in one of `statuses`, in Multica's board order. No status lists

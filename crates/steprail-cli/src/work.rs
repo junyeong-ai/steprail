@@ -1,0 +1,1384 @@
+//! `steprail work`: the verbs a repository's tooling calls as the work on a branch starts, goes to
+//! review, waits on other issues, is noted, lands or is dropped. Each finds the issue the branch
+//! records, keeps it in the status the stage asks for by the rule the step tools keep
+//! ([`issue_status::keep`]), and leaves at most one comment for the people following it, so a
+//! repository that commits with its own tooling keeps its board without code of its own. A call
+//! writes only what is not there yet: called again with the same values, it writes nothing.
+
+use std::fmt::{self, Write as _};
+
+use jiff::Timestamp;
+use steprail_contract::{LeftReason, WorkOutcome, WorkSkip, WorkedIssue};
+use steprail_multica::{
+    Issue, IssueKey, IssueUpdate, Multica, MulticaError, NewIssue, OnMerge, Project, ProjectId,
+    RepositoryIdentity, RunStart, StatusCatalog, StatusKey,
+};
+
+use crate::base_branch::{self, BaseBranch, BaseBranchError};
+use crate::git::{Git, GitError};
+use crate::issue_branch::{self, BranchError};
+use crate::issue_comment;
+use crate::issue_status::{self, Keep, Left};
+use crate::marker;
+use crate::publish::{self, PublishError, Reads};
+use crate::sha256;
+
+/// The marker kind of the comments the verbs leave, by which reading new comments passes over them.
+pub(crate) const KIND: &str = "work";
+
+/// One call of a verb on the branch the checkout is on.
+#[derive(Debug, Clone)]
+pub(crate) struct Call {
+    pub(crate) verb: Verb,
+    /// The branch the checkout must be on for the call to write anything.
+    pub(crate) expected_branch: Option<String>,
+    /// One line for the people following the issue.
+    pub(crate) message: Option<String>,
+    /// The commit the work is at.
+    pub(crate) commit: Option<String>,
+}
+
+/// What a call asks of the issue.
+#[derive(Debug, Clone)]
+pub(crate) enum Verb {
+    /// The work is under way: `in_progress`.
+    Start(Start),
+    /// The work is handed over for review: `in_review`.
+    Review {
+        round: Option<u32>,
+        pull_request: Option<String>,
+    },
+    /// The work waits on the issues `on`, or on what the message says: `blocked`.
+    Wait { on: Vec<IssueKey> },
+    /// Something to record that moves no status, such as a pause or a hand-over.
+    Note,
+    /// The work landed: `done`, once its snapshot and scope notices are withdrawn.
+    Land,
+    /// The work was dropped: `cancelled`, once its snapshot and scope notices are withdrawn.
+    Drop,
+}
+
+/// How `start` chooses the issue when no unfinished issue records the branch.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Start {
+    /// The issue to link, by key or id.
+    pub(crate) issue: Option<String>,
+    /// Move the named issue's record from the branch it records to this one.
+    pub(crate) rebind: bool,
+    /// The title of the issue to create, which an issue linked already is brought to.
+    pub(crate) title: Option<String>,
+    /// The description of the issue to create, which an issue linked already is brought to.
+    pub(crate) description: Option<String>,
+    /// The project the issue must be in, and a new one is created in.
+    pub(crate) project: Option<String>,
+}
+
+impl Verb {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Start(_) => "start",
+            Self::Review { .. } => "review",
+            Self::Wait { .. } => "wait",
+            Self::Note => "note",
+            Self::Land => "land",
+            Self::Drop => "drop",
+        }
+    }
+
+    /// The status the verb keeps the issue in, or `None` for one that moves none.
+    fn wanted(&self) -> Option<StatusKey> {
+        match self {
+            Self::Start(_) => Some(StatusKey::in_progress()),
+            Self::Review { .. } => Some(StatusKey::in_review()),
+            Self::Wait { .. } => Some(StatusKey::blocked()),
+            Self::Note => None,
+            Self::Land => Some(StatusKey::done()),
+            Self::Drop => Some(StatusKey::cancelled()),
+        }
+    }
+}
+
+/// What a call did.
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    /// It wrote nothing.
+    Skipped(Skip),
+    /// It worked on an issue.
+    Worked(Worked),
+}
+
+/// Why a call wrote nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Skip {
+    Busy,
+    Detached,
+    OtherBranch { expected: String, current: String },
+    NoIssue { branch: String },
+}
+
+/// The issue a call worked on, as it left it.
+#[derive(Debug)]
+pub(crate) struct Worked {
+    pub(crate) key: IssueKey,
+    pub(crate) project: Option<ProjectId>,
+    pub(crate) status: StatusKey,
+    pub(crate) change: Change,
+    /// The branch record it moved, from and to.
+    pub(crate) rebound: Option<(String, String)>,
+    /// Whether the issue holds the call's comment, left by it or by an earlier call with the same
+    /// values, since Multica keeps one comment for one idempotency key.
+    pub(crate) commented: bool,
+}
+
+/// What became of the issue's status.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// The issue was created in it.
+    Created,
+    Moved {
+        from: StatusKey,
+    },
+    /// It was there already, or the verb moves none.
+    Unchanged,
+    /// It stays where it is, which the verb does not move it out of.
+    Left {
+        wanted: StatusKey,
+        left: Left,
+    },
+}
+
+/// Why a call could not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum WorkError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Multica(#[from] MulticaError),
+    #[error(transparent)]
+    Branch(#[from] BranchError),
+    #[error(transparent)]
+    BaseBranch(#[from] BaseBranchError),
+    #[error(transparent)]
+    Publish(#[from] PublishError),
+    #[error(
+        "no unfinished issue records the branch `{0}`: name one with --issue <key>, or create one with --title <title>"
+    )]
+    NothingToStart(String),
+    #[error("the branch `{branch}` is recorded by {recorded}, not by the issue --issue names")]
+    BranchRecordedByAnother { branch: String, recorded: IssueKey },
+    #[error("{key} is in {}, not in the project --project names", in_project.as_ref().map_or("no project", AsRef::as_ref))]
+    OtherProject {
+        key: IssueKey,
+        in_project: Option<ProjectId>,
+    },
+    #[error("no project lists this repository: pass --project <id>")]
+    NoProject,
+    #[error("several projects list this repository ({0}): pass --project <id>")]
+    SeveralProjects(String),
+}
+
+/// Does what `call` asks of the issue the checkout `git` is on the branch of, at `now`.
+pub(crate) fn run(
+    git: &Git,
+    multica: &Multica,
+    call: &Call,
+    now: Timestamp,
+) -> Result<Outcome, WorkError> {
+    let Some(_held) = publish::hold(git)? else {
+        return Ok(Outcome::Skipped(Skip::Busy));
+    };
+    let Some(branch) = git.current_branch()? else {
+        return Ok(Outcome::Skipped(Skip::Detached));
+    };
+    if let Some(expected) = &call.expected_branch
+        && *expected != branch
+    {
+        return Ok(Outcome::Skipped(Skip::OtherBranch {
+            expected: expected.clone(),
+            current: branch,
+        }));
+    }
+    let mut reads = Reads::new(multica, git)?;
+    let on_branch = reads.issue_on(&branch)?;
+    let (issue, linked) = match &call.verb {
+        Verb::Start(start) => started(git, multica, &mut reads, start, &branch, on_branch, now)?,
+        _ => match on_branch {
+            Some(issue) => (issue, Linked::Already),
+            None => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
+        },
+    };
+    if matches!(call.verb, Verb::Land | Verb::Drop) {
+        publish::clear(&mut reads, &issue, now)?;
+    }
+    if let Verb::Wait { on } = &call.verb {
+        for blocker in on {
+            if !issue.blockers.iter().any(|known| known.key == *blocker) {
+                multica.add_blocker(&issue.id, blocker)?;
+            }
+        }
+    }
+    let (change, status) = match (&linked, call.verb.wanted()) {
+        (Linked::Created, _) => (Change::Created, issue.status.clone()),
+        (_, None) => (Change::Unchanged, issue.status.clone()),
+        (_, Some(wanted)) => {
+            let change = status_change(multica, reads.catalog(), &issue, wanted.clone())?;
+            let status = match change {
+                Change::Moved { .. } => wanted,
+                Change::Created | Change::Unchanged | Change::Left { .. } => issue.status.clone(),
+            };
+            (change, status)
+        }
+    };
+    let rebound = match linked {
+        Linked::Rebound { from } => Some((from, branch)),
+        Linked::Created | Linked::Already | Linked::Bound => None,
+    };
+    let said = Said {
+        call,
+        rebound: rebound.as_ref(),
+    };
+    // The comment goes before the move, so a call retried after either failed finds the status
+    // where it was and leaves the comment once, under the same key.
+    let commented = if matches!(change, Change::Created | Change::Moved { .. }) || said.has_values()
+    {
+        multica.comment_once(
+            &issue.id,
+            None,
+            &said.to_string(),
+            &said.key(&issue, &status),
+        )?;
+        true
+    } else {
+        false
+    };
+    if matches!(change, Change::Moved { .. }) {
+        multica.set_status(&issue.id, &status, RunStart::Suppressed)?;
+    }
+    Ok(Outcome::Worked(Worked {
+        key: issue.key,
+        project: issue.project,
+        status,
+        change,
+        rebound,
+        commented,
+    }))
+}
+
+/// How `start` came to the issue.
+enum Linked {
+    /// An issue recorded the branch already.
+    Already,
+    /// It created the issue, recording the branch.
+    Created,
+    /// The issue it named recorded no branch and records this one now.
+    Bound,
+    /// The issue it named recorded the branch `from` and records this one now.
+    Rebound { from: String },
+}
+
+/// The issue `start` works on, on `branch`: the unfinished one recording the branch, else the one
+/// it names, else one it creates; brought to the title and description it gives, and refused when
+/// not in the project it names.
+fn started(
+    git: &Git,
+    multica: &Multica,
+    reads: &mut Reads<'_>,
+    start: &Start,
+    branch: &str,
+    on_branch: Option<Issue>,
+    now: Timestamp,
+) -> Result<(Issue, Linked), WorkError> {
+    let unfinished = reads.catalog().unfinished();
+    let recording = on_branch.filter(|issue| unfinished.contains(&issue.status));
+    let project = start
+        .project
+        .as_deref()
+        .map(|name| multica.project(name))
+        .transpose()?;
+    let (issue, linked) = match (recording, &start.issue) {
+        (Some(recording), Some(named)) => {
+            let named = multica.issue(named)?;
+            if named.id != recording.id {
+                return Err(WorkError::BranchRecordedByAnother {
+                    branch: branch.to_owned(),
+                    recorded: recording.key,
+                });
+            }
+            (recording, Linked::Already)
+        }
+        (Some(recording), None) => (recording, Linked::Already),
+        (None, Some(named)) => {
+            let named = multica.issue(named)?;
+            in_project(&named, project.as_ref())?;
+            linked(git, multica, reads, start, branch, named, now)?
+        }
+        (None, None) => match &start.title {
+            Some(title) => created(git, multica, reads, start, title, project.as_ref(), branch)?,
+            None => return Err(WorkError::NothingToStart(branch.to_owned())),
+        },
+    };
+    in_project(&issue, project.as_ref())?;
+    let update = IssueUpdate {
+        title: start.title.as_deref().filter(|title| *title != issue.title),
+        description: start
+            .description
+            .as_deref()
+            .filter(|description| *description != issue.description),
+        on_pull_request_merge: matches!(linked, Linked::Bound | Linked::Rebound { .. })
+            .then_some(OnMerge::LeaveStatus),
+    };
+    multica.update_issue(&issue.id, &update)?;
+    Ok((issue, linked))
+}
+
+/// Refuses `issue` when `project` names a project it is not in.
+fn in_project(issue: &Issue, project: Option<&Project>) -> Result<(), WorkError> {
+    match project {
+        Some(project) if issue.project.as_ref() != Some(&project.id) => {
+            Err(WorkError::OtherProject {
+                key: issue.key.clone(),
+                in_project: issue.project.clone(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Links `issue` to `branch`: recording it when the issue records no branch, or moving the record
+/// to it when `start.rebind` asks and the issue records another, after withdrawing the snapshot and
+/// scope notices published from that branch.
+fn linked(
+    git: &Git,
+    multica: &Multica,
+    reads: &mut Reads<'_>,
+    start: &Start,
+    branch: &str,
+    issue: Issue,
+    now: Timestamp,
+) -> Result<(Issue, Linked), WorkError> {
+    issue_branch::in_repository(&issue, reads.repository())?;
+    let recorded = issue_branch::recorded(&issue)?.map(str::to_owned);
+    if recorded.as_deref() == Some(branch) {
+        return Ok((issue, Linked::Already));
+    }
+    if let Some(recorded) = &recorded
+        && !start.rebind
+    {
+        return Err(BranchError::Differs {
+            key: issue.key.clone(),
+            recorded: recorded.clone(),
+        }
+        .into());
+    }
+    let base_branch = BaseBranch::of_issue(multica, git, &issue)?;
+    issue_branch::claim(
+        multica,
+        reads.catalog(),
+        Some(&issue.id),
+        branch,
+        base_branch.name(),
+        reads.repository(),
+    )?;
+    Ok(if let Some(from) = recorded {
+        publish::clear(reads, &issue, now)?;
+        issue_branch::rebind(multica, &issue, branch, reads.repository())?;
+        (issue, Linked::Rebound { from })
+    } else {
+        issue_branch::record(multica, &issue, branch, reads.repository())?;
+        (issue, Linked::Bound)
+    })
+}
+
+/// Creates the issue `title` names in `project`, or else the one project that lists the
+/// repository, in `in_progress`, and records `branch` for it. When another issue recorded the
+/// branch at the same moment with a lower number, that one keeps it: the issue made here is
+/// cancelled and the other is worked on, as one that recorded the branch already.
+fn created(
+    git: &Git,
+    multica: &Multica,
+    reads: &Reads<'_>,
+    start: &Start,
+    title: &str,
+    project: Option<&Project>,
+    branch: &str,
+) -> Result<(Issue, Linked), WorkError> {
+    let project = match project {
+        Some(project) => project.clone(),
+        None => sole_project(multica, reads.repository())?,
+    };
+    let base_branch = BaseBranch::of_project(multica, git, Some(&project.id))?;
+    issue_branch::claim(
+        multica,
+        reads.catalog(),
+        None,
+        branch,
+        base_branch.name(),
+        reads.repository(),
+    )?;
+    let issue = multica.create_issue(&NewIssue {
+        title,
+        description: start.description.as_deref().unwrap_or_default(),
+        project: project.id.as_ref(),
+        assignee: None,
+        status: Some(&StatusKey::in_progress()),
+        on_pull_request_merge: Some(OnMerge::LeaveStatus),
+    })?;
+    match issue_branch::record(multica, &issue, branch, reads.repository()) {
+        Ok(()) => Ok((issue, Linked::Created)),
+        Err(BranchError::Taken { holder, .. }) => {
+            multica.set_status(&issue.id, &StatusKey::cancelled(), RunStart::Suppressed)?;
+            Ok((multica.issue(holder.as_ref())?, Linked::Already))
+        }
+        Err(refused) => Err(refused.into()),
+    }
+}
+
+/// The one project that lists `repository`.
+fn sole_project(multica: &Multica, repository: &RepositoryIdentity) -> Result<Project, WorkError> {
+    let mut listing = Vec::new();
+    for project in multica.projects()? {
+        if base_branch::repositories_of(multica, &project.id)?
+            .iter()
+            .any(|listed| listed.identity() == *repository)
+        {
+            listing.push(project);
+        }
+    }
+    match listing.len() {
+        0 => Err(WorkError::NoProject),
+        1 => Ok(listing.remove(0)),
+        _ => Err(WorkError::SeveralProjects(
+            listing
+                .iter()
+                .map(|project| format!("{} `{}`", project.title, project.id))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )),
+    }
+}
+
+/// What keeping `issue` in `wanted` asks for, as [`issue_status::keep`] says; a move is the
+/// caller's to make.
+fn status_change(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    issue: &Issue,
+    wanted: StatusKey,
+) -> Result<Change, WorkError> {
+    let follows_workflow = match &issue.project {
+        Some(project) => multica
+            .projects()?
+            .iter()
+            .any(|listed| listed.id == *project && listed.workflow.is_some()),
+        None => false,
+    };
+    Ok(
+        match issue_status::keep(&issue.status, &wanted, catalog, follows_workflow) {
+            Keep::Already => Change::Unchanged,
+            Keep::Left(left) => Change::Left { wanted, left },
+            Keep::Move => Change::Moved {
+                from: issue.status.clone(),
+            },
+        },
+    )
+}
+
+/// The comment a call leaves: what the stage is, then the values it was given.
+struct Said<'a> {
+    call: &'a Call,
+    rebound: Option<&'a (String, String)>,
+}
+
+impl Said<'_> {
+    /// Whether the call was given anything to record beyond its stage.
+    fn has_values(&self) -> bool {
+        let call = self.call;
+        call.message.is_some()
+            || call.commit.is_some()
+            || self.rebound.is_some()
+            || match &call.verb {
+                Verb::Review {
+                    round,
+                    pull_request,
+                } => round.is_some() || pull_request.is_some(),
+                Verb::Wait { on } => !on.is_empty(),
+                Verb::Start(_) | Verb::Note | Verb::Land | Verb::Drop => false,
+            }
+    }
+
+    /// The idempotency key of the comment on `issue`, left in `status`: the same call with the
+    /// same values leaves it once.
+    fn key(&self, issue: &Issue, status: &StatusKey) -> String {
+        let call = self.call;
+        let mut material = format!(
+            "{}\n{}\n{status}\n{}\n{}\n",
+            issue.id.as_ref(),
+            call.verb.name(),
+            call.message.as_deref().unwrap_or_default(),
+            call.commit.as_deref().unwrap_or_default(),
+        );
+        match &call.verb {
+            Verb::Review {
+                round,
+                pull_request,
+            } => {
+                let _ = write!(
+                    material,
+                    "{}\n{}",
+                    round.map_or_default(|round| round.to_string()),
+                    pull_request.as_deref().unwrap_or_default()
+                );
+            }
+            Verb::Wait { on } => {
+                for blocker in on {
+                    let _ = writeln!(material, "{blocker}");
+                }
+            }
+            Verb::Start(_) | Verb::Note | Verb::Land | Verb::Drop => {}
+        }
+        if let Some((from, to)) = self.rebound {
+            let _ = write!(material, "\n{from}\n{to}");
+        }
+        format!("steprail-work-{}", sha256::hex(material.as_bytes()))
+    }
+
+    fn headline(&self) -> String {
+        let message = self.call.message.as_deref();
+        match &self.call.verb {
+            Verb::Start(_) => "작업을 진행합니다.".to_owned(),
+            Verb::Review {
+                round: Some(round), ..
+            } => format!("{round}차 리뷰를 기다립니다."),
+            Verb::Review { round: None, .. } => "리뷰를 기다립니다.".to_owned(),
+            Verb::Wait { .. } => {
+                format!("기다립니다: {}", message.unwrap_or("다른 이슈"))
+            }
+            Verb::Note => message.unwrap_or("작업을 기록합니다.").to_owned(),
+            Verb::Land => "착지했습니다.".to_owned(),
+            Verb::Drop => "철회했습니다.".to_owned(),
+        }
+    }
+}
+
+/// As Multica shows it to the people following the issue.
+impl fmt::Display for Said<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let call = self.call;
+        f.write_str(&issue_comment::opening(&self.headline(), &[]))?;
+        if let Some(message) = &call.message
+            && !matches!(call.verb, Verb::Wait { .. } | Verb::Note)
+        {
+            writeln!(f, "{message}\n")?;
+        }
+        if let Some((from, to)) = self.rebound {
+            writeln!(f, "- 브랜치: `{from}`에서 `{to}`로 옮겼습니다.")?;
+        }
+        if let Some(commit) = &call.commit {
+            writeln!(f, "- 커밋: `{commit}`")?;
+        }
+        match &call.verb {
+            Verb::Review {
+                pull_request: Some(url),
+                ..
+            } => writeln!(f, "- 풀 리퀘스트: {url}")?,
+            Verb::Wait { on } if !on.is_empty() => {
+                let keys: Vec<String> = on.iter().map(ToString::to_string).collect();
+                writeln!(f, "- 기다리는 이슈: {}", keys.join(", "))?;
+            }
+            _ => {}
+        }
+        write!(f, "\n{}", marker::block(KIND, "version=0"))
+    }
+}
+
+impl Outcome {
+    /// As `steprail work --format json` reports it.
+    pub(crate) fn reported(&self) -> WorkOutcome {
+        match self {
+            Self::Skipped(skip) => WorkOutcome::Skipped(match skip {
+                Skip::Busy => WorkSkip::Busy,
+                Skip::Detached => WorkSkip::Detached,
+                Skip::OtherBranch { expected, current } => WorkSkip::OtherBranch {
+                    expected: expected.clone(),
+                    current: current.clone(),
+                },
+                Skip::NoIssue { branch } => WorkSkip::NoIssue {
+                    branch: branch.clone(),
+                },
+            }),
+            Self::Worked(worked) => {
+                let issue = WorkedIssue {
+                    issue: worked.key.to_string(),
+                    project: worked.project.as_ref().map(ToString::to_string),
+                    status: worked.status.to_string(),
+                    commented: worked.commented,
+                };
+                match &worked.change {
+                    Change::Created => WorkOutcome::Created { issue },
+                    Change::Moved { from } => WorkOutcome::Moved {
+                        issue,
+                        from: from.to_string(),
+                    },
+                    Change::Unchanged => WorkOutcome::Unchanged { issue },
+                    Change::Left { wanted, left } => WorkOutcome::Left {
+                        issue,
+                        wanted: wanted.to_string(),
+                        reason: match left {
+                            Left::Backlog => LeftReason::Backlog,
+                            Left::Workflow(_) => LeftReason::Workflow,
+                            Left::Ended(_) => LeftReason::Ended,
+                            Left::Unknown(_) => LeftReason::Unknown,
+                        },
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// As the person or the tool that called the verb reads it.
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let worked = match self {
+            Self::Skipped(Skip::Busy) => {
+                return f.write_str(
+                    "Nothing written: another publish or work call holds this worktree.",
+                );
+            }
+            Self::Skipped(Skip::Detached) => {
+                return f.write_str("Nothing written: HEAD is on no branch.");
+            }
+            Self::Skipped(Skip::OtherBranch { expected, current }) => {
+                return write!(
+                    f,
+                    "Nothing written: HEAD is on `{current}`, not on `{expected}`."
+                );
+            }
+            Self::Skipped(Skip::NoIssue { branch }) => {
+                return write!(
+                    f,
+                    "Nothing written: no issue records the branch `{branch}` in this repository; `steprail work start` links one."
+                );
+            }
+            Self::Worked(worked) => worked,
+        };
+        let key = &worked.key;
+        if let Some((from, to)) = &worked.rebound {
+            write!(
+                f,
+                "{key} records the branch `{to}` now, in place of `{from}`. "
+            )?;
+        }
+        match &worked.change {
+            Change::Created => write!(f, "Created {key} in `{}`.", worked.status)?,
+            Change::Moved { from } => {
+                write!(f, "Moved {key} from `{from}` to `{}`.", worked.status)?;
+            }
+            Change::Unchanged => write!(f, "{key} stays in `{}`.", worked.status)?,
+            Change::Left { left, .. } => f.write_str(left.told(key).trim_start())?,
+        }
+        if worked.commented {
+            f.write_str(" Its comment is on the issue.")?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use jiff::SignedDuration;
+    use steprail_contract::{WorkOutcome, WorkedIssue};
+
+    use super::*;
+    use crate::publish::Publishing;
+
+    /// A `multica` whose issues are the folders `issues/<id>`, each holding its `key`, `number`,
+    /// `title`, `status` and, when it has them, `description`, `project`, `blocked-by` (a key to a
+    /// line), `pr-auto-complete` and its metadata as `meta-<key>`. A listing filters them by the
+    /// statuses, project and metadata it names. A comment is saved as the issue's `comment-<n>`
+    /// unless its idempotency key was given before, and refused once while `refuse-comment` is there. Each call is appended to `calls`; each metadata
+    /// write and status move to `writes`, and a status move that would start a run is refused.
+    /// When `race` names an issue, the first branch recorded is recorded for that issue at the same
+    /// moment, as another checkout claiming it would.
+    const FAKE_MULTICA: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+echo "$*" >> "$dir/calls"
+esc() { sed 's/\\/\\\\/g; s/"/\\"/g' "$1"; }
+meta() {
+  sep=''
+  printf '{'
+  for file in "$1"/meta-*; do
+    [ -f "$file" ] || continue
+    printf '%s"%s": "%s"' "$sep" "${file##*/meta-}" "$(esc "$file")"
+    sep=', '
+  done
+  printf '}'
+}
+blockers() {
+  sep=''
+  printf '['
+  [ -f "$1/blocked-by" ] && while read -r key; do
+    printf '%s{"id": "id-%s", "identifier": "%s", "closed": false}' "$sep" "$key" "$key"
+    sep=', '
+  done < "$1/blocked-by"
+  printf ']'
+}
+json() {
+  description=null; [ -f "$1/description" ] && description="\"$(esc "$1/description")\""
+  project=null; [ -f "$1/project" ] && project="\"$(cat "$1/project")\""
+  printf '{"id": "%s", "identifier": "%s", "number": %s, "title": "%s", "description": %s, "status": "%s", "project_id": %s, "metadata": %s, "blocked_by": %s}' \
+    "${1##*/}" "$(cat "$1/key")" "$(cat "$1/number")" "$(esc "$1/title")" "$description" "$(cat "$1/status")" "$project" "$(meta "$1")" "$(blockers "$1")"
+}
+find_issue() {
+  for i in "$dir"/issues/*; do
+    if [ "${i##*/}" = "$1" ] || [ "$(cat "$i/key")" = "$1" ]; then echo "$i"; return 0; fi
+  done
+  echo "no issue $1" >&2
+  return 1
+}
+case "$1 $2" in
+  "issue list")
+    shift 2
+    statuses='' project='' key='' value=''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --status) statuses=",$2,"; shift 2 ;;
+        --project) project="$2"; shift 2 ;;
+        --metadata)
+          pair="$(printf '%s' "$2" | sed 's/^"//; s/"$//; s/""/"/g')"
+          key="${pair%%=*}"; value="${pair#*=}"; value="${value#\"}"; value="${value%\"}"
+          shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    sep=''
+    printf '{"issues": ['
+    for i in "$dir"/issues/*; do
+      [ -d "$i" ] || continue
+      case "$statuses" in *",$(cat "$i/status"),"*) ;; *) continue ;; esac
+      [ -z "$project" ] || [ "$(cat "$i/project" 2>/dev/null)" = "$project" ] || continue
+      [ -z "$key" ] || [ "$(cat "$i/meta-$key" 2>/dev/null)" = "$value" ] || continue
+      printf '%s%s' "$sep" "$(json "$i")"
+      sep=', '
+    done
+    printf '], "has_more": false}' ;;
+  "issue get") i="$(find_issue "$3")" || exit 1; json "$i" ;;
+  "issue create")
+    n="$(cat "$dir/next" 2>/dev/null || echo 20)"
+    echo $((n + 1)) > "$dir/next"
+    i="$dir/issues/issue-$n"
+    mkdir -p "$i"
+    printf 'APP-%s' "$n" > "$i/key"
+    printf '%s' "$n" > "$i/number"
+    printf 'todo' > "$i/status"
+    shift 2
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --title) printf '%s' "$2" > "$i/title"; shift 2 ;;
+        --description-stdin) cat > "$i/description"; shift ;;
+        --project) printf '%s' "$2" > "$i/project"; shift 2 ;;
+        --status) printf '%s' "$2" > "$i/status"; shift 2 ;;
+        --pr-auto-complete) printf '%s' "$2" > "$i/pr-auto-complete"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    json "$i" ;;
+  "issue update")
+    i="$(find_issue "$3")" || exit 1
+    shift 3
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --title) printf '%s' "$2" > "$i/title"; shift 2 ;;
+        --description-stdin) cat > "$i/description"; shift ;;
+        --pr-auto-complete) printf '%s' "$2" > "$i/pr-auto-complete"; shift 2 ;;
+        --blocked-by) echo "$2" >> "$i/blocked-by"; shift 2 ;;
+        *) echo "unexpected: $1" >&2; exit 1 ;;
+      esac
+    done ;;
+  "issue status")
+    [ "$5" = --no-start ] || { echo "a run would start" >&2; exit 1; }
+    i="$(find_issue "$3")" || exit 1
+    echo "status ${i##*/} $4" >> "$dir/writes"
+    printf '%s' "$4" > "$i/status" ;;
+  "issue metadata")
+    i="$(find_issue "$4")" || exit 1
+    echo "$3 ${i##*/} $6" >> "$dir/writes"
+    case "$3" in
+      set)
+        printf '%s' "$8" > "$i/meta-$6"
+        if [ "$6" = steprail.branch ] && [ -f "$dir/race" ]; then
+          other="$dir/issues/$(cat "$dir/race")"
+          rm "$dir/race"
+          printf '%s' "$8" > "$other/meta-steprail.branch"
+          cp "$i/meta-steprail.repository" "$other/"
+        fi ;;
+      delete) rm -f "$i/meta-$6" ;;
+    esac ;;
+  "issue comment")
+    [ "$3" = add ] || { echo "unexpected: $*" >&2; exit 1; }
+    if [ -f "$dir/refuse-comment" ]; then
+      rm "$dir/refuse-comment"; cat > /dev/null; echo "refused" >&2; exit 1
+    fi
+    i="$(find_issue "$4")" || exit 1
+    if grep -qx -- "$7" "$dir/keys" 2>/dev/null; then
+      cat > /dev/null
+    else
+      echo "$7" >> "$dir/keys"
+      n=$(( $(ls "$i" | grep -c '^comment-') + 1 ))
+      cat > "$i/comment-$n"
+    fi
+    printf '{"id": "c-1", "revision": 1}' ;;
+  "issue timeline") echo '[]' ;;
+  "issue-status list")
+    printf '['
+    sep=''
+    for status in backlog todo in_progress in_review blocked done cancelled; do
+      printf '%s{"key": "%s", "category": "%s"}' "$sep" "$status" "$status"
+      sep=', '
+    done
+    printf ']' ;;
+  "project list") cat "$dir/projects" ;;
+  "project resource") cat "$dir/resources-$4" 2>/dev/null || echo '[]' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"#;
+
+    const BRANCH: &str = "feature/sign-in";
+
+    /// A checkout on [`BRANCH`] cloned from a remote whose default branch is `main`, and the fake
+    /// `multica` beside it, whose project `project-3` lists the remote and `project-4` does not.
+    struct Board {
+        root: tempfile::TempDir,
+        work: PathBuf,
+        git: Git,
+        multica: Multica,
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    impl Board {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path();
+            git(
+                dir,
+                &[
+                    "init",
+                    "--quiet",
+                    "--bare",
+                    "--initial-branch=main",
+                    "remote.git",
+                ],
+            );
+            git(dir, &["clone", "--quiet", "remote.git", "work"]);
+            let work = dir.join("work");
+            fs::write(work.join("steprail.toml"), "version = 0\n").unwrap();
+            git(&work, &["add", "--all"]);
+            git(
+                &work,
+                &[
+                    "-c",
+                    "user.name=Someone",
+                    "-c",
+                    "user.email=someone@example.com",
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    "start",
+                ],
+            );
+            git(&work, &["push", "--quiet", "origin", "main"]);
+            git(&work, &["remote", "set-head", "origin", "--auto"]);
+            git(&work, &["switch", "--quiet", "--create", BRANCH]);
+            let url = git(&work, &["remote", "get-url", "origin"]);
+            fs::write(
+                dir.join("projects"),
+                r#"[{"id": "project-3", "title": "App", "visibility": "workspace"}, {"id": "project-4", "title": "Billing", "visibility": "workspace"}]"#,
+            )
+            .unwrap();
+            fs::write(
+                dir.join("resources-project-3"),
+                format!(
+                    r#"[{{"resource_type": "github_repo", "resource_ref": {{"url": "{url}"}}}}]"#
+                ),
+            )
+            .unwrap();
+            fs::create_dir(dir.join("issues")).unwrap();
+            let multica = dir.join("multica");
+            fs::write(&multica, FAKE_MULTICA).unwrap();
+            fs::set_permissions(&multica, fs::Permissions::from_mode(0o755)).unwrap();
+            Self {
+                git: Git::discover(&work).unwrap(),
+                multica: Multica::new(multica),
+                work,
+                root,
+            }
+        }
+
+        /// Adds the issue `APP-<number>` of `project-3` in `status`, recording `branch` in the
+        /// checkout's repository when one is given.
+        fn issue(&self, number: u32, status: &str, branch: Option<&str>) {
+            let issue = self.root.path().join(format!("issues/issue-{number}"));
+            fs::create_dir(&issue).unwrap();
+            fs::write(issue.join("key"), format!("APP-{number}")).unwrap();
+            fs::write(issue.join("number"), number.to_string()).unwrap();
+            fs::write(issue.join("title"), "Sign-in").unwrap();
+            fs::write(issue.join("status"), status).unwrap();
+            fs::write(issue.join("project"), "project-3").unwrap();
+            if let Some(branch) = branch {
+                fs::write(issue.join("meta-steprail.branch"), branch).unwrap();
+                fs::write(
+                    issue.join("meta-steprail.repository"),
+                    self.git.repository().unwrap().as_str(),
+                )
+                .unwrap();
+            }
+        }
+
+        /// What the issue `APP-<number>` keeps in `file`, if anything.
+        fn read(&self, number: u32, file: &str) -> Option<String> {
+            fs::read_to_string(
+                self.root
+                    .path()
+                    .join(format!("issues/issue-{number}/{file}")),
+            )
+            .ok()
+        }
+
+        fn comments(&self, number: u32) -> Vec<String> {
+            (1..)
+                .map_while(|n| self.read(number, &format!("comment-{n}")))
+                .collect()
+        }
+
+        fn writes(&self) -> String {
+            fs::read_to_string(self.root.path().join("writes")).unwrap_or_default()
+        }
+
+        fn calls(&self) -> String {
+            fs::read_to_string(self.root.path().join("calls")).unwrap_or_default()
+        }
+
+        fn run(&self, call: &Call) -> Result<Outcome, WorkError> {
+            run(&self.git, &self.multica, call, now())
+        }
+
+        fn worked(&self, call: &Call) -> Worked {
+            match self.run(call).unwrap() {
+                Outcome::Worked(worked) => worked,
+                skipped @ Outcome::Skipped(_) => panic!("{skipped}"),
+            }
+        }
+    }
+
+    fn now() -> Timestamp {
+        "2026-12-06T10:00:00Z".parse().unwrap()
+    }
+
+    fn call(verb: Verb) -> Call {
+        Call {
+            verb,
+            expected_branch: None,
+            message: None,
+            commit: None,
+        }
+    }
+
+    fn start(start: Start) -> Call {
+        call(Verb::Start(start))
+    }
+
+    fn status(key: &str) -> StatusKey {
+        StatusKey::from(key)
+    }
+
+    #[test]
+    fn start_creates_the_issue_of_a_branch_once_in_the_one_project_listing_the_repository() {
+        let board = Board::new();
+        let starting = start(Start {
+            title: Some("Sign-in".to_owned()),
+            description: Some("People sign in with a passkey.".to_owned()),
+            ..Start::default()
+        });
+
+        let outcome = board.run(&starting).unwrap();
+        assert_eq!(
+            outcome.to_string(),
+            "Created APP-20 in `in_progress`. Its comment is on the issue."
+        );
+        assert_eq!(
+            outcome.reported(),
+            WorkOutcome::Created {
+                issue: WorkedIssue {
+                    issue: "APP-20".to_owned(),
+                    project: Some("project-3".to_owned()),
+                    status: "in_progress".to_owned(),
+                    commented: true,
+                }
+            }
+        );
+        assert_eq!(
+            [
+                "status",
+                "project",
+                "description",
+                "pr-auto-complete",
+                "meta-steprail.branch"
+            ]
+            .map(|file| board.read(20, file)),
+            [
+                "in_progress",
+                "project-3",
+                "People sign in with a passkey.",
+                "off",
+                BRANCH
+            ]
+            .map(|text| Some(text.to_owned()))
+        );
+        let comments = board.comments(20);
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0].contains("작업을 진행합니다."), "{comments:?}");
+        assert!(
+            comments[0].ends_with(&marker::block(KIND, "version=0")),
+            "{comments:?}"
+        );
+
+        let writes = board.writes();
+        let again = board.worked(&starting);
+        assert_eq!(
+            (again.key.as_ref(), again.change, again.commented),
+            ("APP-20", Change::Unchanged, false)
+        );
+        assert_eq!(board.writes(), writes);
+        assert_eq!(board.comments(20).len(), 1);
+        assert!(!board.calls().contains("issue update"), "{}", board.calls());
+    }
+
+    fn headlines(comments: &[String]) -> Vec<&str> {
+        comments
+            .iter()
+            .map(|comment| comment.lines().next().unwrap())
+            .collect()
+    }
+
+    fn moves(statuses: &[&str]) -> String {
+        statuses.iter().fold(String::new(), |mut moves, status| {
+            let _ = writeln!(moves, "status issue-7 {status}");
+            moves
+        })
+    }
+
+    #[test]
+    fn a_stage_moves_the_status_once_and_leaves_its_comment_once_for_the_same_values() {
+        let board = Board::new();
+        board.issue(7, "todo", Some(BRANCH));
+        fs::write(board.root.path().join("refuse-comment"), "").unwrap();
+        assert!(board.run(&start(Start::default())).is_err());
+        assert_eq!(board.read(7, "status").as_deref(), Some("todo"));
+
+        let started = board.worked(&start(Start::default()));
+        assert_eq!(
+            started.change,
+            Change::Moved {
+                from: status("todo")
+            }
+        );
+        let review = Call {
+            commit: Some("abc1234".to_owned()),
+            ..call(Verb::Review {
+                round: Some(1),
+                pull_request: None,
+            })
+        };
+        let reviewed = board.worked(&review);
+        assert_eq!(
+            (reviewed.change, reviewed.status),
+            (
+                Change::Moved {
+                    from: status("in_progress")
+                },
+                status("in_review")
+            )
+        );
+        board.worked(&review);
+        let linked = board.worked(&call(Verb::Review {
+            round: Some(1),
+            pull_request: Some("https://git.example.com/app/pull/7".to_owned()),
+        }));
+        assert_eq!(linked.change, Change::Unchanged);
+        let fixing = board.worked(&Call {
+            message: Some("리뷰가 요청한 대로 오류 문구를 고칩니다.".to_owned()),
+            ..start(Start::default())
+        });
+        assert_eq!(
+            fixing.change,
+            Change::Moved {
+                from: status("in_review")
+            }
+        );
+
+        let comments = board.comments(7);
+        assert_eq!(
+            headlines(&comments),
+            [
+                "작업을 진행합니다.",
+                "1차 리뷰를 기다립니다.",
+                "1차 리뷰를 기다립니다.",
+                "작업을 진행합니다.",
+            ],
+            "{comments:#?}"
+        );
+        assert!(comments[1].contains("- 커밋: `abc1234`"), "{comments:#?}");
+        assert!(
+            comments[2].contains("- 풀 리퀘스트: https://git.example.com/app/pull/7"),
+            "{comments:#?}"
+        );
+        assert!(
+            comments[3].contains("리뷰가 요청한 대로 오류 문구를 고칩니다."),
+            "{comments:#?}"
+        );
+        assert_eq!(
+            board.writes(),
+            moves(&["in_progress", "in_review", "in_progress"])
+        );
+    }
+
+    #[test]
+    fn a_wait_adds_its_blocker_once_and_a_return_with_nothing_new_moves_without_a_second_comment() {
+        let board = Board::new();
+        board.issue(7, "todo", Some(BRANCH));
+        board.worked(&start(Start::default()));
+
+        let wait = Call {
+            message: Some("결제 API 계약이 확정되기를".to_owned()),
+            ..call(Verb::Wait {
+                on: vec![IssueKey::from("APP-5")],
+            })
+        };
+        board.worked(&wait);
+        board.worked(&wait);
+        assert_eq!(board.read(7, "blocked-by").as_deref(), Some("APP-5\n"));
+        let noted = board.worked(&Call {
+            message: Some("결제 팀과 범위를 다시 맞췄습니다.".to_owned()),
+            ..call(Verb::Note)
+        });
+        assert_eq!(
+            (noted.change, noted.status),
+            (Change::Unchanged, status("blocked"))
+        );
+        // The status moves, and the comment is the first start's, which the issue holds already.
+        let resumed = board.worked(&start(Start::default()));
+        assert_eq!(
+            (resumed.change, resumed.commented),
+            (
+                Change::Moved {
+                    from: status("blocked")
+                },
+                true
+            )
+        );
+
+        let comments = board.comments(7);
+        assert_eq!(
+            headlines(&comments),
+            [
+                "작업을 진행합니다.",
+                "기다립니다: 결제 API 계약이 확정되기를",
+                "결제 팀과 범위를 다시 맞췄습니다.",
+            ],
+            "{comments:#?}"
+        );
+        assert!(
+            comments[1].contains("- 기다리는 이슈: APP-5"),
+            "{comments:#?}"
+        );
+        assert_eq!(
+            board.writes(),
+            moves(&["in_progress", "blocked", "in_progress"])
+        );
+    }
+
+    #[test]
+    fn land_withdraws_the_snapshot_before_the_issue_is_done_and_landing_again_writes_nothing() {
+        let board = Board::new();
+        board.issue(7, "in_review", Some(BRANCH));
+        fs::write(board.work.join("form.txt"), "form").unwrap();
+        publish::publish(
+            &board.git,
+            &board.multica,
+            &Publishing::Work {
+                valid_for: SignedDuration::from_mins(20),
+                issue: None,
+                take_over: false,
+            },
+            None,
+            now(),
+        )
+        .unwrap();
+        assert!(board.read(7, "meta-steprail.snapshot").is_some());
+        let published = board.writes();
+
+        let landed = board.worked(&call(Verb::Land));
+        assert_eq!(
+            (landed.change, landed.commented),
+            (
+                Change::Moved {
+                    from: status("in_review")
+                },
+                true
+            )
+        );
+        assert_eq!(
+            board.writes().strip_prefix(&published),
+            Some("delete issue-7 steprail.snapshot\nstatus issue-7 done\n")
+        );
+        assert_eq!(board.comments(7).len(), 1);
+
+        let landed_again = board.worked(&call(Verb::Land));
+        assert_eq!(
+            (landed_again.change, landed_again.commented),
+            (Change::Unchanged, false)
+        );
+        assert_eq!(
+            board.writes().strip_prefix(&published),
+            Some("delete issue-7 steprail.snapshot\nstatus issue-7 done\n")
+        );
+    }
+
+    #[test]
+    fn a_verb_leaves_an_issue_a_person_parked_in_backlog_where_it_is_and_says_so() {
+        let board = Board::new();
+        board.issue(7, "backlog", Some(BRANCH));
+
+        let outcome = board.run(&call(Verb::Review {
+            round: None,
+            pull_request: None,
+        }));
+        assert_eq!(
+            outcome.unwrap().to_string(),
+            "APP-7 stays in `backlog`: moving it out is a member's to make."
+        );
+        assert_eq!(board.writes(), "");
+        assert_eq!(board.comments(7).len(), 0);
+    }
+
+    #[test]
+    fn start_moves_a_named_issue_from_another_branch_only_when_asked_and_never_out_of_its_project()
+    {
+        let board = Board::new();
+        board.issue(7, "todo", Some("feature/old"));
+        let named = |rebind, project: Option<&str>| {
+            start(Start {
+                issue: Some("APP-7".to_owned()),
+                rebind,
+                project: project.map(str::to_owned),
+                ..Start::default()
+            })
+        };
+
+        assert!(matches!(
+            board.run(&named(false, None)),
+            Err(WorkError::Branch(BranchError::Differs { .. }))
+        ));
+        assert!(matches!(
+            board.run(&named(true, Some("Billing"))),
+            Err(WorkError::OtherProject { .. })
+        ));
+        assert_eq!(board.writes(), "");
+
+        let outcome = board.run(&named(true, Some("App"))).unwrap();
+        assert_eq!(
+            outcome.to_string(),
+            "APP-7 records the branch `feature/sign-in` now, in place of `feature/old`. Moved APP-7 from `todo` to `in_progress`. Its comment is on the issue."
+        );
+        assert_eq!(
+            ["meta-steprail.branch", "pr-auto-complete"].map(|file| board.read(7, file)),
+            [Some(BRANCH.to_owned()), Some("off".to_owned())]
+        );
+        let comments = board.comments(7);
+        assert!(
+            comments[0].contains("- 브랜치: `feature/old`에서 `feature/sign-in`로 옮겼습니다."),
+            "{comments:#?}"
+        );
+    }
+
+    #[test]
+    fn a_start_that_loses_the_branch_to_an_issue_recording_it_at_once_cancels_the_issue_it_made() {
+        let board = Board::new();
+        board.issue(3, "in_progress", None);
+        fs::write(board.root.path().join("race"), "issue-3").unwrap();
+
+        let worked = board.worked(&start(Start {
+            title: Some("Sign-in".to_owned()),
+            ..Start::default()
+        }));
+        assert_eq!(
+            (worked.key.as_ref(), worked.change),
+            ("APP-3", Change::Unchanged)
+        );
+        assert_eq!(
+            [
+                board.read(20, "status"),
+                board.read(20, "meta-steprail.branch"),
+                board.read(3, "meta-steprail.branch"),
+            ],
+            [Some("cancelled".to_owned()), None, Some(BRANCH.to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_call_writes_nothing_off_the_branch_it_expects_on_no_branch_or_while_another_holds_the_worktree()
+     {
+        let board = Board::new();
+        board.issue(7, "todo", Some(BRANCH));
+        let review = |expected: Option<&str>| Call {
+            expected_branch: expected.map(str::to_owned),
+            ..call(Verb::Review {
+                round: None,
+                pull_request: None,
+            })
+        };
+        let skipped = |call: &Call| match board.run(call).unwrap() {
+            Outcome::Skipped(skip) => skip,
+            Outcome::Worked(worked) => panic!("{worked:?}"),
+        };
+
+        assert_eq!(
+            skipped(&review(Some("feature/other"))),
+            Skip::OtherBranch {
+                expected: "feature/other".to_owned(),
+                current: BRANCH.to_owned()
+            }
+        );
+        let held = publish::hold(&board.git).unwrap();
+        assert_eq!(skipped(&review(None)), Skip::Busy);
+        drop(held);
+        git(
+            &board.work,
+            &["switch", "--quiet", "--create", "feature/unlinked"],
+        );
+        assert_eq!(
+            skipped(&review(None)),
+            Skip::NoIssue {
+                branch: "feature/unlinked".to_owned()
+            }
+        );
+        git(&board.work, &["switch", "--quiet", "--detach"]);
+        assert_eq!(skipped(&review(None)), Skip::Detached);
+        assert_eq!(board.writes(), "");
+        assert_eq!(board.read(7, "status").as_deref(), Some("todo"));
+    }
+}

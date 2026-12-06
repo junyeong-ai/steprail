@@ -1,0 +1,323 @@
+{
+  "$defs": {
+    "LeftReason": {
+      "description": "Why an issue stays in its status, by `reason`.",
+      "oneOf": [
+        {
+          "const": "backlog",
+          "description": "It is in backlog: a member's move out of it is an approval.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Its project follows a workflow of its own, whose statuses mean what that workflow says.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "It is finished or dropped.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "It is in a status the workspace's catalog does not hold.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkSkip": {
+      "description": "Why a call wrote nothing, by `reason`.",
+      "oneOf": [
+        {
+          "description": "A publish or another call holds the worktree.",
+          "properties": {
+            "reason": {
+              "const": "busy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "HEAD is on no branch.",
+          "properties": {
+            "reason": {
+              "const": "detached",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "HEAD is on another branch than `--branch` names.",
+          "properties": {
+            "current": {
+              "description": "The branch HEAD is on.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "expected": {
+              "description": "The branch `--branch` names.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "reason": {
+              "const": "other_branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "expected",
+            "current"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No issue records the branch in this repository; `steprail work start` links one.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "reason": {
+              "const": "no_issue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "branch"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What `steprail work <verb> --format json` prints on its standard output: what one call did to\nthe issue the checkout's branch records. A call that could not read the checkout prints nothing\nhere and says why on its standard error. The exit status is not zero when the call failed.",
+  "oneOf": [
+    {
+      "description": "`steprail work start` created the issue, in the status it asks for, and recorded the branch.",
+      "properties": {
+        "commented": {
+          "description": "Whether it holds the call's comment, left by the call or by an earlier one with the same\nvalues, since Multica keeps one comment for one idempotency key.",
+          "type": "boolean"
+        },
+        "issue": {
+          "description": "Its key, such as `APP-12`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "outcome": {
+          "const": "created",
+          "type": "string"
+        },
+        "project": {
+          "description": "The id of its project, or `null` when it has none.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Its status once the call ended.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "issue",
+        "status",
+        "commented"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The issue moved from `from` to the status the verb asks for.",
+      "properties": {
+        "commented": {
+          "description": "Whether it holds the call's comment, left by the call or by an earlier one with the same\nvalues, since Multica keeps one comment for one idempotency key.",
+          "type": "boolean"
+        },
+        "from": {
+          "description": "The status it was in.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "issue": {
+          "description": "Its key, such as `APP-12`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "outcome": {
+          "const": "moved",
+          "type": "string"
+        },
+        "project": {
+          "description": "The id of its project, or `null` when it has none.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Its status once the call ended.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "issue",
+        "status",
+        "commented",
+        "from"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The issue was in the status the verb asks for already, or the verb moves no status.",
+      "properties": {
+        "commented": {
+          "description": "Whether it holds the call's comment, left by the call or by an earlier one with the same\nvalues, since Multica keeps one comment for one idempotency key.",
+          "type": "boolean"
+        },
+        "issue": {
+          "description": "Its key, such as `APP-12`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "outcome": {
+          "const": "unchanged",
+          "type": "string"
+        },
+        "project": {
+          "description": "The id of its project, or `null` when it has none.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Its status once the call ended.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "issue",
+        "status",
+        "commented"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The issue stays in its status, which the verb does not move it out of.",
+      "properties": {
+        "commented": {
+          "description": "Whether it holds the call's comment, left by the call or by an earlier one with the same\nvalues, since Multica keeps one comment for one idempotency key.",
+          "type": "boolean"
+        },
+        "issue": {
+          "description": "Its key, such as `APP-12`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "outcome": {
+          "const": "left",
+          "type": "string"
+        },
+        "project": {
+          "description": "The id of its project, or `null` when it has none.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/LeftReason",
+          "description": "Why it stays."
+        },
+        "status": {
+          "description": "Its status once the call ended.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "wanted": {
+          "description": "The status the verb asks for.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "issue",
+        "status",
+        "commented",
+        "wanted",
+        "reason"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/WorkSkip",
+      "description": "The call wrote nothing.",
+      "properties": {
+        "outcome": {
+          "const": "skipped",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The call could not do what it was asked; what it wrote before is in Multica.",
+      "properties": {
+        "error": {
+          "description": "Why.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "outcome": {
+          "const": "failed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "error"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "version": {
+      "const": 0,
+      "description": "The version of this format.",
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "title": "Steprail work report",
+  "type": "object"
+}

@@ -150,6 +150,21 @@ pub(crate) fn record(
     Ok(())
 }
 
+/// Moves `issue`'s record from the branch it records to `branch`, as [`record`] records a first
+/// one: an issue that recorded `branch` at the same moment with a lower number keeps it, and `issue`
+/// is then left recording no branch.
+pub(crate) fn rebind(
+    multica: &Multica,
+    issue: &Issue,
+    branch: &str,
+    repository: &RepositoryIdentity,
+) -> Result<(), BranchError> {
+    multica.delete_metadata(&issue.id, BRANCH_KEY)?;
+    let mut unbound = issue.clone();
+    unbound.metadata.remove(BRANCH_KEY);
+    record(multica, &unbound, branch, repository)
+}
+
 /// Refuses `issue`'s record of `branch` while another of `recording`, the unfinished issues that
 /// record the repository, records it too. Two such records are left by claims made at one moment
 /// whose losing record could not be removed, or by a finished issue opened again after another

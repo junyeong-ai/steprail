@@ -51,7 +51,8 @@
   - 이름 붙인 이슈가 다른 브랜치를 기록하고 있으면 거절하고, `--rebind`를 주면 기록을 지금 브랜치로 옮긴다.
   - 새 이슈의 프로젝트는 `--parent`의 프로젝트, `--project`, 또는 저장소를 나열한 유일한 프로젝트이고, 셋 다 아니면 거절한다. `--project`는
     쓰는 이슈가 그 프로젝트에 있어야 한다는 조건이기도 하다.
-  - `--title`은 새 이슈의 제목이고, 이미 있는 이슈의 제목도 그것에 맞춘다. 담당은 `--assignee`를 줄 때 새 이슈에만 둔다.
+  - `--title`과 `--description`은 새 이슈의 제목과 설명이고, 이미 있는 이슈도 그것에 맞춘다. 담당은 두지 않는다. 누가 하는지는 Multica의
+    담당이 정한다.
   - 처음 만들거나 잇는 이슈는 Multica의 풀 리퀘스트 자동 완료를 끈다. 스냅숏과 알림을 거둔 뒤 닫도록, 이슈를 닫는 것은 `land`와 `drop`뿐이다.
 - **status는 `issue_status::keep`의 규칙으로 부를 때마다 옮긴다.** backlog, 자체 workflow, 끝난 이슈는 옮기지 않고 그 사유를 낸다. `note`는
   옮기지 않는다.
@@ -59,8 +60,8 @@
   그 값을 합니다체 한두 줄로 쓰고, 이슈와 동사와 옮긴 status와 값으로 만든 멱등 키를 써서 같은 내용은 다시 달리지 않는다. 그래서 회차나
   커밋이 다르면 회차마다 남는다. 댓글에는 Steprail의 표지를 달아 새 댓글을 읽는 세션에는 다시 보이지 않는다.
 - **결과는 `publish`와 같은 꼴이다.** 문장으로 내고, `--format json`이면 공개 계약 `steprail-work.v0`이다. 이슈 키와 프로젝트, 그리고
-  `moved`(전후 status), `unchanged`, `left`(옮기지 않은 사유), `skipped`(`other_branch`, `detached`, `no_issue`), `failed`(진단)
-  가운데 하나다. `failed`면 0이 아닌 종료 상태로 끝난다. 스키마는 `steprail schema`가 내고, 값의 형식은 주석이 아니라 검증기가 판정하는
+  `created`, `moved`(전후 status), `unchanged`, `left`(옮기지 않은 사유), `skipped`(`busy`, `other_branch`, `detached`, `no_issue`),
+  `failed`(진단) 가운데 하나다. `failed`면 0이 아닌 종료 상태로 끝난다. 스키마는 `steprail schema`가 내고, 값의 형식은 주석이 아니라 검증기가 판정하는
   제약(`minLength`, `pattern`)으로 적는다.
 
 ### 로드맵 항목

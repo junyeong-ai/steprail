@@ -206,6 +206,7 @@ fn observe(
         project,
         assignee: Some(NewAssignee::Agent(agent)),
         status: Some(&StatusKey::backlog()),
+        on_pull_request_merge: None,
     })?;
     let mut beside = Vec::new();
     let judged = make_beside(multica, project, &issue, &mut beside)
@@ -252,6 +253,7 @@ fn make_beside(
         project,
         assignee: None,
         status: Some(&StatusKey::backlog()),
+        on_pull_request_merge: None,
     })?;
     made.push(related.id.clone());
     let finished = multica.create_issue(&NewIssue {
@@ -260,6 +262,7 @@ fn make_beside(
         project,
         assignee: None,
         status: Some(&StatusKey::cancelled()),
+        on_pull_request_merge: None,
     })?;
     if finished.status != StatusKey::cancelled() {
         made.push(finished.id.clone());

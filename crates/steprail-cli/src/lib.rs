@@ -35,6 +35,7 @@ mod stacking;
 mod step_report;
 mod step_tools;
 mod timeout;
+mod work;
 mod work_in_flight;
 mod wrapper;
 mod writer;
@@ -47,7 +48,7 @@ use std::process::ExitCode;
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use rmcp::ServiceExt;
-use steprail_multica::{DocId, MissingVariable, Multica, RunContext};
+use steprail_multica::{DocId, IssueKey, MissingVariable, Multica, RunContext};
 
 use crate::git::Git;
 use crate::in_zone::InZone;
@@ -207,17 +208,17 @@ pub struct PublishArgs {
     #[arg(long, value_name = "BRANCH", conflicts_with = "all")]
     branch: Option<String>,
     /// How to print what was done.
-    #[arg(long, value_enum, default_value_t = PublishFormat::Text)]
-    format: PublishFormat,
+    #[arg(long, value_enum, default_value_t = ReportFormat::Text)]
+    format: ReportFormat,
 }
 
-/// How `steprail publish` prints what it did.
+/// How `steprail publish` and `steprail work` print what they did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum PublishFormat {
+enum ReportFormat {
     /// Sentences, for a person or a hook that hands them to a session.
     Text,
-    /// The publish report on one line, for the repository's tooling: a public contract whose
-    /// schema is `contracts/steprail-publish.v0.schema.json`.
+    /// The report on one line, for the repository's tooling: a public contract whose schema
+    /// `steprail schema` prints (`steprail-publish.v0.schema.json`, `steprail-work.v0.schema.json`).
     Json,
 }
 
@@ -278,7 +279,7 @@ pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishErr
         publishing => {
             let outcome =
                 publish::publish(&git, &multica, &publishing, args.branch.as_deref(), now);
-            if args.format == PublishFormat::Text {
+            if args.format == ReportFormat::Text {
                 let outcome = outcome.map_err(|error| failing(error.into()))?;
                 let said = InZone {
                     what: &outcome,
@@ -298,13 +299,13 @@ pub fn publish(args: &PublishArgs, out: &mut dyn Write) -> Result<(), PublishErr
         zone: &zone,
     };
     match args.format {
-        PublishFormat::Text if failed == 0 => {
+        ReportFormat::Text if failed == 0 => {
             write!(out, "{said}").map_err(|error| failing(error.into()))
         }
-        PublishFormat::Text => Err(failing(
+        ReportFormat::Text => Err(failing(
             format!("{failed} of these worktrees could not be published:\n{said}").into(),
         )),
-        PublishFormat::Json => {
+        ReportFormat::Json => {
             serde_json::to_writer(&mut *out, &outcomes.report())
                 .map_err(|error| failing(error.into()))?;
             writeln!(out)
@@ -395,6 +396,198 @@ pub fn new_comments(args: &NewCommentsArgs, out: &mut dyn Write) -> Result<(), N
         .map_err(|error| NewCommentsError(error.into()))?;
     read.mark_read()
         .map_err(|failed| NewCommentsError(failed.into()))
+}
+
+/// What `steprail work` is asked to do to the issue the checkout's branch records.
+#[derive(Debug, clap::Args)]
+pub struct WorkArgs {
+    #[command(subcommand)]
+    verb: WorkVerb,
+    /// Write only while this checkout is on this branch. On another branch or none, nothing is
+    /// written and the call says why. The branch is read once.
+    #[arg(long, value_name = "BRANCH", global = true)]
+    branch: Option<String>,
+    /// The commit the work is at, recorded in the comment.
+    #[arg(long, value_name = "COMMIT", global = true)]
+    commit: Option<String>,
+    /// How to print what was done.
+    #[arg(long, value_enum, default_value_t = ReportFormat::Text, global = true)]
+    format: ReportFormat,
+}
+
+/// The stage the work on the branch reaches.
+#[derive(Debug, clap::Subcommand)]
+enum WorkVerb {
+    /// The work is under way: link the branch to an issue, creating it when none records the
+    /// branch, and keep it in `in_progress`. Called again, it links the same issue.
+    Start {
+        /// The issue to link when none records the branch, by key or id.
+        #[arg(long, value_name = "KEY")]
+        issue: Option<String>,
+        /// Move the record of the issue --issue names from the branch it records to this one,
+        /// withdrawing what was published from that branch.
+        #[arg(long, requires = "issue")]
+        rebind: bool,
+        /// The title of the issue to create, which an issue linked already is brought to.
+        #[arg(long, value_name = "TITLE")]
+        title: Option<String>,
+        /// The description of the issue to create, in Markdown, which an issue linked already is
+        /// brought to.
+        #[arg(long, value_name = "TEXT")]
+        description: Option<String>,
+        /// The project the issue must be in, and a new one is created in. Without it, a new issue
+        /// goes to the one project that lists the repository.
+        #[arg(long, value_name = "PROJECT")]
+        project: Option<String>,
+        /// One line for the people following the issue, such as what a review round asked for.
+        #[arg(long, value_name = "LINE", value_parser = one_line)]
+        message: Option<String>,
+    },
+    /// The work is handed over for review: `in_review`.
+    Review {
+        /// The review round, from 1.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        round: Option<u32>,
+        /// The pull request under review, once there is one.
+        #[arg(long, value_name = "URL")]
+        pull_request: Option<String>,
+        /// One line for the people following the issue.
+        #[arg(long, value_name = "LINE", value_parser = one_line)]
+        message: Option<String>,
+    },
+    /// The work waits on other issues or on what the message says: `blocked`.
+    Wait {
+        /// What it waits on, in one line.
+        #[arg(long, value_name = "LINE", value_parser = one_line)]
+        message: String,
+        /// An issue it waits on, by key; repeat for several.
+        #[arg(long, value_name = "KEY")]
+        on: Vec<String>,
+    },
+    /// Record a pause or a hand-over, such as the head commit and what comes next, moving no
+    /// status.
+    Note {
+        /// What to record, in one line.
+        #[arg(long, value_name = "LINE", value_parser = one_line)]
+        message: String,
+    },
+    /// The work landed: withdraw its snapshot and scope notices, then `done`.
+    Land {
+        /// One line for the people following the issue.
+        #[arg(long, value_name = "LINE", value_parser = one_line)]
+        message: Option<String>,
+    },
+    /// The work was dropped: withdraw its snapshot and scope notices, then `cancelled`.
+    Drop {
+        /// One line for the people following the issue.
+        #[arg(long, value_name = "LINE", value_parser = one_line)]
+        message: Option<String>,
+    },
+}
+
+/// A non-empty line: what a comment's first line, which notifications show alone, can hold.
+fn one_line(text: &str) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("it is empty".to_owned());
+    }
+    if text.contains(['\n', '\r']) {
+        return Err("it holds a line break; give one line".to_owned());
+    }
+    Ok(text.to_owned())
+}
+
+impl WorkArgs {
+    fn call(&self) -> work::Call {
+        let (verb, message) = match &self.verb {
+            WorkVerb::Start {
+                issue,
+                rebind,
+                title,
+                description,
+                project,
+                message,
+            } => (
+                work::Verb::Start(work::Start {
+                    issue: issue.clone(),
+                    rebind: *rebind,
+                    title: title.clone(),
+                    description: description.clone(),
+                    project: project.clone(),
+                }),
+                message.clone(),
+            ),
+            WorkVerb::Review {
+                round,
+                pull_request,
+                message,
+            } => (
+                work::Verb::Review {
+                    round: *round,
+                    pull_request: pull_request.clone(),
+                },
+                message.clone(),
+            ),
+            WorkVerb::Wait { message, on } => (
+                work::Verb::Wait {
+                    on: on.iter().map(|key| IssueKey::from(key.as_str())).collect(),
+                },
+                Some(message.clone()),
+            ),
+            WorkVerb::Note { message } => (work::Verb::Note, Some(message.clone())),
+            WorkVerb::Land { message } => (work::Verb::Land, message.clone()),
+            WorkVerb::Drop { message } => (work::Verb::Drop, message.clone()),
+        };
+        work::Call {
+            verb,
+            expected_branch: self.branch.clone(),
+            message,
+            commit: self.commit.clone(),
+        }
+    }
+}
+
+/// Why `steprail work` could not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct WorkError(Box<dyn Error + Send + Sync>);
+
+/// Does what `args` asks to the issue the branch of the checkout the current directory is in
+/// records, and writes to `out` what it did, as a sentence or the work report.
+///
+/// # Errors
+///
+/// Returns why it could not do it. As JSON, it writes the report, failed, first; it writes none
+/// when it could not read the checkout.
+pub fn work(args: &WorkArgs, out: &mut dyn Write) -> Result<(), WorkError> {
+    let failing = |error: Box<dyn Error + Send + Sync>| WorkError(error);
+    let dir = std::env::current_dir().map_err(|error| failing(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| failing(error.into()))?;
+    let outcome = work::run(
+        &git,
+        &Multica::from_env(),
+        &args.call(),
+        jiff::Timestamp::now(),
+    );
+    match args.format {
+        ReportFormat::Text => {
+            let outcome = outcome.map_err(|error| failing(error.into()))?;
+            writeln!(out, "{outcome}").map_err(|error| failing(error.into()))
+        }
+        ReportFormat::Json => {
+            let reported = match &outcome {
+                Ok(outcome) => outcome.reported(),
+                Err(error) => steprail_contract::WorkOutcome::Failed {
+                    error: error.to_string(),
+                },
+            };
+            serde_json::to_writer(&mut *out, &steprail_contract::WorkReport::new(reported))
+                .map_err(|error| failing(error.into()))?;
+            writeln!(out)
+                .and_then(|()| out.flush())
+                .map_err(|error| failing(error.into()))?;
+            outcome.map(drop).map_err(|error| failing(error.into()))
+        }
+    }
 }
 
 /// What `steprail schema` is asked to print.
