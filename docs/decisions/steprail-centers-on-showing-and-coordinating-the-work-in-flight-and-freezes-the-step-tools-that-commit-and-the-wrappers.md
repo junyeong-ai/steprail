@@ -48,10 +48,16 @@ created: 2026-12-06
 [steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md](steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md)의
 결정 1번과 2번을 고쳤다.
 
+같은 날
+[roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md](roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md)와
+[repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md](repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md)의
+결정으로, 1번의 중심에 로드맵 항목과 일의 단계 전환이 더해졌다.
+
 ## Decision
 
-1. **Steprail의 중심은 진행 중인 일을 보이고 조정하는 것이다.** 이슈와 브랜치를 잇는 일, push 전 작업의 게시, 진행 중인 작업과 겹침,
-   범위와 범위 알림, 이슈 사이의 문의와 새 댓글, 그리고 이것들의 공개 계약이 여기에 든다. 다음 마일스톤은 이 안에서 고른다.
+1. **Steprail의 중심은 진행 중인 일을 보이고 조정하는 것이다.** 이슈와 브랜치를 잇는 일, 일의 단계 전환, push 전 작업의 게시, 진행 중인
+   작업과 겹침, 범위와 범위 알림, 로드맵 항목, 이슈 사이의 문의와 새 댓글, 그리고 이것들의 공개 계약이 여기에 든다. 다음 마일스톤은 이
+   안에서 고른다.
 2. **커밋하는 단계 도구와 래퍼는 동결한다.** `finish_step`, 플랜 리비전과 승인, 단계 보고, `open_pull_request`와 검토 요약, 쌓기,
    증거와 사진이 커밋하는 단계 도구 쪽이다. 맡긴 실행의 래퍼, 샌드박스, 준비 명령, 쓰기 경로, 호스트 명령, `steprail-smoke`가 래퍼
    쪽이다. 동결한 것은 지우지 않고 지금처럼 동작하게 둔다. 새 기능은 더하지 않고, Multica나 에이전트 CLI가 바뀌어 깨지는 것과 보안
