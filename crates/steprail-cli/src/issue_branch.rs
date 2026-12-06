@@ -99,9 +99,7 @@ pub(crate) fn record(
     branch: &str,
     repository: &RepositoryIdentity,
 ) -> Result<(), BranchError> {
-    if !issue.metadata.contains_key(REPOSITORY_KEY) {
-        multica.set_metadata(&issue.id, REPOSITORY_KEY, repository.as_str())?;
-    }
+    record_repository(multica, issue, repository)?;
     if issue.metadata.contains_key(BRANCH_KEY) {
         return Ok(());
     }
@@ -148,6 +146,19 @@ pub(crate) fn record(
         }
     }
     Ok(())
+}
+
+/// Records `repository` on `issue` when it records none, so that the issue is read among those of
+/// the repository ([`recording`]).
+pub(crate) fn record_repository(
+    multica: &Multica,
+    issue: &Issue,
+    repository: &RepositoryIdentity,
+) -> Result<(), MulticaError> {
+    if issue.metadata.contains_key(REPOSITORY_KEY) {
+        return Ok(());
+    }
+    multica.set_metadata(&issue.id, REPOSITORY_KEY, repository.as_str())
 }
 
 /// Moves `issue`'s record from the branch it records to `branch`, as [`record`] records a first

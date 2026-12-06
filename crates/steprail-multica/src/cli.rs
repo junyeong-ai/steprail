@@ -686,6 +686,20 @@ pub enum MulticaError {
     },
 }
 
+/// Whether Multica takes `one` and `other` as the same title when it refuses to create an issue
+/// beside an unfinished one of the same project and parent: they are equal once lowercased, with
+/// each run of whitespace made one space and none at either end.
+fn same_title(one: &str, other: &str) -> bool {
+    let compared = |title: &str| {
+        title
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    compared(one) == compared(other)
+}
+
 /// Refuses `content` when Multica would refuse it as a comment for its length.
 fn within_comment_limit(content: &str) -> Result<(), MulticaError> {
     match content.chars().count() {
@@ -890,6 +904,28 @@ impl Multica {
             }
             IssueScope::Workspace => self.list_issues(&[], statuses),
         }
+    }
+
+    /// The issues of `project` in one of `statuses`, directly under `parent` or under no issue,
+    /// whose title is `title` as Multica tells titles apart when it refuses to create an issue
+    /// beside an unfinished one with the same title ([`same_title`]). Multica also passes over an
+    /// issue waiting in triage, which a listing does not tell apart.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn issues_titled(
+        &self,
+        project: &ProjectId,
+        parent: Option<&IssueId>,
+        title: &str,
+        statuses: &[StatusKey],
+    ) -> Result<Vec<Issue>, MulticaError> {
+        Ok(self
+            .issues(IssueScope::Project(project), statuses)?
+            .into_iter()
+            .filter(|issue| issue.parent.as_ref() == parent && same_title(&issue.title, title))
+            .collect())
     }
 
     /// The issues of the workspace in one of `statuses` whose metadata `key` holds the string
@@ -2866,6 +2902,14 @@ mod tests {
             (doc.id.as_ref(), doc.revision, doc.content.as_str()),
             ("doc-1", 7, "# Work")
         );
+    }
+
+    #[test]
+    fn titles_are_the_same_as_multica_tells_them_apart_for_a_duplicate() {
+        assert!(same_title("Sign-in form", "  sign-IN\t form "));
+        assert!(same_title("로그인 화면", "로그인  화면"));
+        assert!(!same_title("Sign-in form", "Sign-in-form"));
+        assert!(!same_title("Sign-in", "Sign-in form"));
     }
 
     #[test]

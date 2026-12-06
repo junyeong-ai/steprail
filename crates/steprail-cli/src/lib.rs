@@ -26,6 +26,7 @@ mod publish;
 mod pull_request;
 mod question;
 mod requirement_sources;
+mod roadmap;
 mod scope_notice;
 mod setup;
 mod sha256;
@@ -396,6 +397,47 @@ pub fn new_comments(args: &NewCommentsArgs, out: &mut dyn Write) -> Result<(), N
         .map_err(|error| NewCommentsError(error.into()))?;
     read.mark_read()
         .map_err(|failed| NewCommentsError(failed.into()))
+}
+
+/// What `steprail roadmap` is asked.
+#[derive(Debug, clap::Args)]
+pub struct RoadmapArgs {
+    /// The project new items' issues are created in, by its title or the start of its id. Without
+    /// it, the one project that lists the repository.
+    #[arg(long, value_name = "PROJECT")]
+    project: Option<String>,
+    /// Read the roadmap and the board and print what would be written, writing nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+/// Why `steprail roadmap` could not keep every item's issue.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct RoadmapError(Box<dyn Error + Send + Sync>);
+
+/// Keeps an issue for each item of the roadmap the repository of the checkout the current
+/// directory is in declares, and writes to `out` what it did to each.
+///
+/// # Errors
+///
+/// Returns why it could not, or, once it kept the others, which items' issues it could not keep.
+pub fn roadmap(args: &RoadmapArgs, out: &mut dyn Write) -> Result<(), RoadmapError> {
+    let failing = |error: Box<dyn Error + Send + Sync>| RoadmapError(error);
+    let dir = std::env::current_dir().map_err(|error| failing(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| failing(error.into()))?;
+    let asked = roadmap::Asked {
+        project: args.project.clone(),
+        dry_run: args.dry_run,
+    };
+    let kept = roadmap::run(&git, &Multica::from_env(), &asked, jiff::Timestamp::now())
+        .map_err(|error| failing(error.into()))?;
+    match kept.failed() {
+        0 => write!(out, "{kept}").map_err(|error| failing(error.into())),
+        failed => Err(failing(
+            format!("{failed} of the roadmap's items could not be kept:\n{kept}").into(),
+        )),
+    }
 }
 
 /// What `steprail work` is asked to do to the issue the checkout's branch records.

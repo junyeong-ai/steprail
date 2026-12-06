@@ -3,7 +3,8 @@
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
 //! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
 //! a question for it, and `steprail new-comments` prints what was said since the checkout last read.
-//! `steprail work` moves the issue a checkout's branch records through its stages. `steprail schema`
+//! `steprail work` moves the issue a checkout's branch records through its stages, and `steprail
+//! roadmap` keeps an issue for each item of the repository's roadmap. `steprail schema`
 //! prints the schemas of the public contracts this installation knows.
 
 use anyhow::Context;
@@ -45,6 +46,12 @@ enum Command {
     /// leaves at most one comment for the people following it; called again with the same values,
     /// it writes nothing new.
     Work(steprail_cli::WorkArgs),
+    /// Keep an issue on the board for each item of the repository's roadmap, as the command its
+    /// contract declares prints them: create the issues of new items, bring those whose work has
+    /// not started to their items, and close those the roadmap says were done or dropped. Run it
+    /// as often as you like, such as after each change to the base branch; it writes only what
+    /// changed.
+    Roadmap(steprail_cli::RoadmapArgs),
     /// Print the JSON Schema of a public contract, such as `steprail-publish.v1.schema.json` for
     /// what `steprail publish --format json` prints, as this installation reads or writes it.
     /// Without a name, list the schemas it knows.
@@ -65,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Schema(args) => print!("{}", steprail_cli::schema(&args)?),
         Command::Work(args) => steprail_cli::work(&args, &mut std::io::stdout().lock())?,
+        Command::Roadmap(args) => steprail_cli::roadmap(&args, &mut std::io::stdout().lock())?,
     }
     Ok(())
 }

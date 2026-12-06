@@ -420,6 +420,11 @@ impl<'a> Reads<'a> {
         &self.catalog
     }
 
+    /// The unfinished issues that record the repository.
+    pub(crate) fn recording(&self) -> &[Issue] {
+        &self.recording
+    }
+
     /// The unfinished issues other than `issue` that its scopes are compared with: those of its
     /// project, and those of any project that record the repository.
     fn beside(&mut self, issue: &Issue) -> Result<Vec<Issue>, MulticaError> {

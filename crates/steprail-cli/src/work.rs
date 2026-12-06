@@ -869,8 +869,9 @@ impl fmt::Display for Outcome {
     }
 }
 
+/// The checkout and the fake `multica` the tests of the commands that keep issues share.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
@@ -896,7 +897,7 @@ mod tests {
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >> "$dir/calls"
-esc() { sed 's/\\/\\\\/g; s/"/\\"/g' "$1"; }
+esc() { sed 's/\\/\\\\/g; s/"/\\"/g' "$1" | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'; }
 meta() {
   sep=''
   printf '{'
@@ -1068,19 +1069,19 @@ case "$1 $2" in
 esac
 "#;
 
-    const BRANCH: &str = "feature/sign-in";
+    pub(crate) const BRANCH: &str = "feature/sign-in";
 
     /// A checkout on [`BRANCH`] cloned from a remote whose default branch is `main`, and the fake
     /// `multica` beside it, whose project `project-3` lists the remote and `project-4` does not, and
     /// whose members are Kim and Lee.
-    struct Board {
-        root: tempfile::TempDir,
-        work: PathBuf,
-        git: Git,
-        multica: Multica,
+    pub(crate) struct Board {
+        pub(crate) root: tempfile::TempDir,
+        pub(crate) work: PathBuf,
+        pub(crate) git: Git,
+        pub(crate) multica: Multica,
     }
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -1091,7 +1092,7 @@ esac
     }
 
     impl Board {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let root = tempfile::tempdir().unwrap();
             let dir = root.path();
             git(
@@ -1156,7 +1157,7 @@ esac
 
         /// Adds the issue `APP-<number>` of `project-3` in `status`, recording `branch` in the
         /// checkout's repository when one is given.
-        fn issue(&self, number: u32, status: &str, branch: Option<&str>) {
+        pub(crate) fn issue(&self, number: u32, status: &str, branch: Option<&str>) {
             let issue = self.root.path().join(format!("issues/issue-{number}"));
             fs::create_dir(&issue).unwrap();
             fs::write(issue.join("key"), format!("APP-{number}")).unwrap();
@@ -1175,7 +1176,7 @@ esac
         }
 
         /// What the issue `APP-<number>` keeps in `file`, if anything.
-        fn read(&self, number: u32, file: &str) -> Option<String> {
+        pub(crate) fn read(&self, number: u32, file: &str) -> Option<String> {
             fs::read_to_string(
                 self.root
                     .path()
@@ -1190,11 +1191,11 @@ esac
                 .collect()
         }
 
-        fn writes(&self) -> String {
+        pub(crate) fn writes(&self) -> String {
             fs::read_to_string(self.root.path().join("writes")).unwrap_or_default()
         }
 
-        fn calls(&self) -> String {
+        pub(crate) fn calls(&self) -> String {
             fs::read_to_string(self.root.path().join("calls")).unwrap_or_default()
         }
 
@@ -1210,7 +1211,7 @@ esac
         }
     }
 
-    fn now() -> Timestamp {
+    pub(crate) fn now() -> Timestamp {
         "2026-12-06T10:00:00Z".parse().unwrap()
     }
 

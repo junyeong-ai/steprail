@@ -24,7 +24,7 @@ pub use repo_contract::{
     PicturesCommand, PullRequestCommand, RepoContract, RequirementsCommand, RoadmapCommand,
     ScopesCommand, SetupCommand, SnapshotContent, SnapshotPaths, Writable,
 };
-pub use roadmap::{PlannedItem, RoadmapError, RoadmapItem, RoadmapItems};
+pub use roadmap::{PlannedItem, RoadmapItem, RoadmapItems, RoadmapItemsError};
 pub use schemas::{ContractSchema, schemas};
 pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};
 pub use values::{Name, Run, ScopePrefix, Timeout, WritablePath};

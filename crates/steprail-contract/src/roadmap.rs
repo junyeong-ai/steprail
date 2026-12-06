@@ -84,7 +84,7 @@ impl RoadmapItem {
 
 /// Why a roadmap command's output cannot be used.
 #[derive(Debug, thiserror::Error)]
-pub enum RoadmapError {
+pub enum RoadmapItemsError {
     /// Not valid JSON, or not this shape. The message carries the location.
     #[error("{0}")]
     Json(#[from] serde_json::Error),
@@ -103,7 +103,7 @@ impl RoadmapItems {
     /// # Errors
     ///
     /// Returns the JSON error with its location, or every rule the items break.
-    pub fn parse(text: &str) -> Result<Self, RoadmapError> {
+    pub fn parse(text: &str) -> Result<Self, RoadmapItemsError> {
         let items: Self = serde_json::from_str(text)?;
         let mut problems = Vec::new();
         let mut keys = BTreeSet::new();
@@ -122,7 +122,7 @@ impl RoadmapItems {
         if problems.is_empty() {
             Ok(items)
         } else {
-            Err(RoadmapError::Invalid(problems))
+            Err(RoadmapItemsError::Invalid(problems))
         }
     }
 
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn items_that_break_the_format_are_refused_together_and_an_unknown_field_alone() {
-        let Err(RoadmapError::Invalid(problems)) = RoadmapItems::parse(
+        let Err(RoadmapItemsError::Invalid(problems)) = RoadmapItems::parse(
             r#"{"items": [
                 {"state": "planned", "key": "sign in", "title": " ", "source": "ftp://example.com", "scopes": ["api: auth"], "refs": [""]},
                 {"state": "done", "key": "export"},
@@ -234,7 +234,10 @@ mod tests {
             r#"{"items": [{"state": "started", "key": "x"}]}"#,
         ] {
             assert!(
-                matches!(RoadmapItems::parse(unknown), Err(RoadmapError::Json(_))),
+                matches!(
+                    RoadmapItems::parse(unknown),
+                    Err(RoadmapItemsError::Json(_))
+                ),
                 "{unknown}"
             );
         }

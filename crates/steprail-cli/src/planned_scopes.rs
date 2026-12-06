@@ -107,14 +107,9 @@ pub(crate) fn scopes_of(
     }
 }
 
-/// Declares `scopes` as `issue`'s planned scopes at `now`, in place of those it declared before:
-/// each keeps when it was first declared, and none removes them. Writes only what changed.
-pub(crate) fn declare(
-    multica: &Multica,
-    issue: &Issue,
-    scopes: BTreeSet<Scope>,
-    now: Timestamp,
-) -> Result<Declared, DeclareError> {
+/// What declaring `scopes` as `issue`'s planned scopes at `now` makes them, in place of those it
+/// declared before: each keeps when it was first declared, and none removes them.
+pub(crate) fn declaring(issue: &Issue, scopes: BTreeSet<Scope>, now: Timestamp) -> Declared {
     let earlier = Planned::of(issue);
     let before = earlier.scopes();
     let declared: BTreeMap<Scope, Timestamp> = scopes
@@ -132,12 +127,27 @@ pub(crate) fn declare(
         (Planned::Declared(earlier), false) => earlier.scopes != declared,
         _ => true,
     };
-    if changed {
-        if declared.is_empty() {
+    Declared {
+        scopes: declared,
+        changed,
+    }
+}
+
+/// Declares `scopes` as `issue`'s planned scopes at `now`, as [`declaring`] makes them. Writes only
+/// what changed.
+pub(crate) fn declare(
+    multica: &Multica,
+    issue: &Issue,
+    scopes: BTreeSet<Scope>,
+    now: Timestamp,
+) -> Result<Declared, DeclareError> {
+    let declared = declaring(issue, scopes, now);
+    if declared.changed {
+        if declared.scopes.is_empty() {
             multica.delete_metadata(&issue.id, KEY)?;
         } else {
             let json = serde_json::to_string(&PlannedScopes {
-                scopes: declared.clone(),
+                scopes: declared.scopes.clone(),
             })
             .expect("planned scopes are plain data");
             if json.len() > LIMIT {
@@ -146,10 +156,7 @@ pub(crate) fn declare(
             multica.set_metadata(&issue.id, KEY, &json)?;
         }
     }
-    Ok(Declared {
-        scopes: declared,
-        changed,
-    })
+    Ok(declared)
 }
 
 #[cfg(test)]

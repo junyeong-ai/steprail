@@ -213,6 +213,41 @@ prefixes = ["api:", "unit:payments/"]
 - 기준 커밋의 계약에 `[scopes]`가 없으면, 스냅숏은 범위 명령이 없어 범위를 내지 않았다고 싣는다. 계약을 들이기 전에 갈라진 브랜치는
   기준 브랜치를 병합하거나 그 위로 rebase할 때까지 그렇다. 진행 중인 작업은 그 이슈를 "범위 명령 없음"으로 보인다.
 
+## 로드맵 선언하기
+
+로드맵을 저장소의 git에 두는 저장소는 그 항목을 내는 명령을 선언한다. [`steprail roadmap`](local-sessions.md#로드맵을-보드에-두기)이
+항목마다 시작 전 이슈를 하나씩 맞춘다. 로드맵이 따로 없는 저장소는 선언하지 않는다. 그런 저장소의 로드맵은 Multica의 이슈다.
+
+```toml
+[roadmap]
+run = "scripts/roadmap-items"
+timeout = "1m"
+```
+
+- 명령은 기준 브랜치를 원격에서 새로 받은 뒤 checkout의 루트에서 돈다. 받은 커밋은 `STEPRAIL_BASE_BRANCH_HEAD`로, 기준 브랜치의
+  이름은 `STEPRAIL_BASE_BRANCH`로 받는다. 로드맵은 그 커밋에서 읽는다(`git show "$STEPRAIL_BASE_BRANCH_HEAD:<경로>"`). 이 선언도 그
+  커밋의 계약에서 읽으므로, 브랜치가 고친 명령은 기준 브랜치에 들어간 뒤에야 쓰인다.
+- 표준 입력으로는 Steprail이 끝나지 않은 이슈로 두고 있는 항목의 키를 한 줄에 하나씩 받는다.
+- 표준 출력으로는 공개 계약 `steprail-roadmap-items.v0`를 낸다(`steprail schema steprail-roadmap-items.v0.schema.json`).
+  - 로드맵이 계획하는 항목마다 `planned`로 `key`, `title`, `source`(원본의 http나 https 주소)를 내고, 고를 수 있는 `summary`(Markdown),
+    `scopes`, `refs`를 더한다.
+  - 받은 키 가운데 로드맵이 더는 계획하지 않는 것마다 `done`(끝남), `dropped`(철회), `unknown`(모름) 가운데 하나를 `key`와 함께 낸다.
+    끝난 계획이 파일에서 사라지는 저장소는 git 이력에서 끝남과 철회를 가린다. 가리지 못하면 `unknown`으로 답한다. 그러면 이슈를 닫지 않고
+    알린다.
+- 무엇을 항목 하나로 낼지는 저장소가 정한다. 시작할 수 있는 일 하나를 항목 하나로 두기를 권한다. 키는 공백 없는 글이고, 항목이 로드맵에
+  있는 동안 바꾸지 않는다. 키를 바꾸면 새 키로 새 이슈가 생기므로, 옛 키에는 `dropped`나 `unknown`으로 답한다.
+- `scopes`는 항목 이슈의 예정 범위가 되므로, `[scopes]`가 `prefixes`를 두면 그 가운데 하나로 시작해야 한다.
+- `refs`는 저장소의 도구가 항목을 아는 다른 이름이다. 공백 없는 글이다.
+- 명령이 실패하거나, 형식에 맞지 않는 것을 내거나, 받은 키 가운데 하나라도 답하지 않으면 아무것도 쓰지 않는다.
+
+```json
+{"items": [
+  {"state": "planned", "key": "sign-in", "title": "로그인", "source": "https://example.com/acme/app/blob/main/ROADMAP.md#sign-in",
+   "summary": "이메일로 로그인한다.", "scopes": ["api:auth"], "refs": ["plan-auth"]},
+  {"state": "done", "key": "export"}
+]}
+```
+
 ## 준비 명령과 쓰기 경로 선언하기
 
 준비 명령은 래퍼가 실행의 checkout에서 에이전트를 띄우기 전에 돌리고, 단계 도구가 기준 커밋의 사진을 찍을 임시 worktree에서도

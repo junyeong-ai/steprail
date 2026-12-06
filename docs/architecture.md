@@ -14,6 +14,7 @@ the code that says how each part behaves. What comes next is `docs/design/implem
 | Wrappers | `crates/steprail-cli` (`steprail-claude`, `steprail-codex`) | The commands custom runtime profiles name. In a run they check the repository out, run its setup commands, prepare the sandbox and become the agent CLI with the step tools; outside a run they are the agent CLI unchanged. |
 | Publishing | `crates/steprail-cli` (`steprail publish`) | Writes a checkout's unpushed work on its issue as a snapshot, for one worktree or every worktree of a clone, and keeps scope notices on the other issues that share its scopes. |
 | New comments | `crates/steprail-cli` (`steprail new-comments`, `steprail ask`) | Prints what a checkout has not read of its issue's conversation, from the read position the step tools keep, and asks another issue a question. |
+| Roadmap | `crates/steprail-cli` (`steprail roadmap`) | Keeps an issue on the board for each item the repository's roadmap command prints, which the work becomes or goes under, until the roadmap says the item was done or dropped. |
 | Work in flight of a workspace | `crates/steprail-cli` (`steprail work-in-flight`) | The unfinished work of a workspace for the people who follow it, what waits on someone first, as Markdown or a Multica doc. |
 | Smoke test | `crates/steprail-cli` (`steprail-smoke`) | The check a team runs against its Multica deployment, as a member, of the server behaviours approvals and the step tools rely on. |
 | Rendered contracts | `contracts/` | Schemas rendered from `steprail-contract`, one file per contract and major version (`<contract>.v<major>.<format>`). Never edited by hand. |
@@ -36,6 +37,7 @@ behaves.
 | `requirement_sources.rs`, `setup.rs` | The requirement sources with their digest, and the setup commands that prepare a checkout |
 | `publish.rs`, `snapshot.rs`, `planned_scopes.rs`, `scope_notice.rs` | `steprail publish`, the snapshot it writes, the planned scopes it declares and the scope notices it keeps |
 | `work.rs` | `steprail work`: the verbs that move the issue a branch records through the stages of its work |
+| `roadmap.rs` | `steprail roadmap`: the issue kept for each item of the repository's roadmap, and how items' issues are found by key and ref |
 | `new_comments.rs`, `question.rs` | The read position, the new comments and the questions between issues |
 | `work_in_flight.rs`, `work_in_flight/` | The work in flight beside an issue and across a workspace, and its Multica doc |
 | `wrapper.rs`, `wrapper/`, `hidden.rs` | The wrappers and the hidden identities their sandbox keeps from the agent CLI |
