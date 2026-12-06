@@ -24,17 +24,12 @@
 
 ## 마일스톤
 
-### 29. 작업 동사
-
-설계는 [work-verbs-and-roadmap-items.md](work-verbs-and-roadmap-items.md)다. `steprail work start | review | wait | note | land | drop`이
-브랜치를 기록한 이슈를 만들거나 잇고, status를 옮기고, 단계마다 댓글 하나를 남기고, 착지하면 닫는다. dev에서 한 일을 시작부터 착지까지 동사로 돌리고,
-같은 동사를 다시 불러도 status와 댓글이 한 번이며, `--branch`가 다르면 아무것도 쓰지 않는 것을 확인하면 끝난다.
-
 ### 30. 로드맵 항목
 
-같은 설계의 둘째 부분이다. 저장소 계약의 `[roadmap]` 명령이 낸 항목마다 시작 전 이슈 하나를 맞추고, `work start --issue`나
-`--parent`로 일이 그 이슈나 그 아래 하위 이슈가 된다. 추적하는 키는 명령이 하나하나 답한다. dev에서 시작 전 이슈에 단 댓글이 일을 시작한
-세션에 닿는 것과, 예정 범위의 겹침이 시작 전에 보이고 상위·하위 이슈 사이에는 보이지 않는 것을 확인하면 끝난다.
+설계는 [work-verbs-and-roadmap-items.md](work-verbs-and-roadmap-items.md)의 둘째 부분이다. 저장소 계약의 `[roadmap]` 명령이
+낸 항목마다 시작 전 이슈 하나를 맞추고, `work start --issue`나 `--parent`로 일이 그 이슈나 그 아래 하위 이슈가 된다. 추적하는 키는
+명령이 하나하나 답한다. dev에서 시작 전 이슈에 단 댓글이 일을 시작한 세션에 닿는 것과, 예정 범위의 겹침이 시작 전에 보이고 상위·하위
+이슈 사이에는 보이지 않는 것을 확인하면 끝난다.
 
 ### 31. 실사용 다시 재기
 

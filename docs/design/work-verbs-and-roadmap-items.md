@@ -1,6 +1,7 @@
 # 작업 동사와 로드맵 항목
 
-상태: 설계, 2026-12-06. 29번과 30번 마일스톤이다. 결정은
+상태: 29번 마일스톤(작업 동사)은 2026-12-06에 끝났고, 지금의 동작은 `crates/steprail-cli/src/work.rs`의 주석과 시험이 말한다.
+30번 마일스톤(로드맵 항목)은 설계다. 결정은
 [roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md](../decisions/roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md)와
 [repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md](../decisions/repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md)다.
 
