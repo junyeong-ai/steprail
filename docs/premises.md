@@ -57,7 +57,7 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 | 원본 이슈 화면의 중복 표시 | 2026-12-04 dev v0.14.0 | 실행 | `multica issue status <이슈> cancelled --duplicate-of <원본>`으로 닫은 이슈는 원본의 웹 화면 속성 영역의 "관계"에 "중복 항목"으로 키와 제목이 보이고, 원본의 활동에도 남는다. CLI로 읽은 원본의 `issue get`에는 중복 항목의 목록이 없다 |
 | 이슈 번호 | 2026-12-05 소스 v0.14.1 | 코드 | 이슈를 만드는 트랜잭션 안에서 워크스페이스의 카운터를 하나 올려 그 값을 번호로 준다(`IncrementIssueCounter`). 번호는 워크스페이스 안에서 고유하고(`uq_issue_workspace_number`), `identifier`는 워크스페이스의 접두와 그 번호다. 단건과 목록의 모든 응답에서 이슈에 `number`가 있다 |
 | 이슈 목록 | 2026-12-03 소스 v0.14.0, 2026-12-05 dev v0.14.1 | 코드, 실행 | `issue list`는 `--project` 없이 부르면 모든 프로젝트를 돌려준다. 쪽마다 100건이고, JSON의 이슈마다 `project_id`, `status_category`, 담당, `blocked_by`, `last_activity_at`이 있다. 프로젝트가 없는 이슈도 들어온다. guest에게는 속한 프로젝트의 이슈만 오고, 프로젝트가 없는 이슈는 가려진다(`projectaccess.Hidden`). 쉼표로 나눈 `--status`의 목록은 그 status의 이슈만 담는다 |
-| 이슈의 제목과 설명 고치기 | 2026-12-06 dev v0.14.1 | 실행 | `multica issue update <이슈> --title <제목>`과 `--description-stdin`이 제목과 설명을 바꾸고, 타임라인에 `title_changed`(`details`의 `from`, `to`)와 `description_updated` 활동을 남긴다 |
+| 이슈의 제목, 설명, 담당 고치기 | 2026-12-06 dev v0.14.1 | 실행 | `multica issue update <이슈> --title <제목>`과 `--description-stdin`이 제목과 설명을 바꾸고, 타임라인에 `title_changed`(`details`의 `from`, `to`)와 `description_updated` 활동을 남긴다. `--assignee-id <user id>`는 담당을 그 member로 바꾸고 `assignee_changed` 활동을 남긴다. `issue create --assignee-id`로 만들 때 둔 담당은 따로 활동을 남기지 않는다 |
 | 우선순위와 일정 | 2026-11-29 소스 v0.13.0+51 | 코드 | 이슈에 `priority`, `start_date`, `due_date`, 보드 순서(`position`), label이 있고, `issue list`가 이것들로 거르고 정렬한다 |
 | 프로젝트 | 2026-11-29 소스 v0.13.0+51 | 코드 | `multica project progress`와 `overview`가 진척, 주별 추이, 예측, 담당별 분해, 지금 그 프로젝트의 이슈에서 도는 에이전트를 보인다 |
 | 프로젝트 설명 | 2026-12-03 소스 v0.14.0 | 코드 | 그 프로젝트의 모든 에이전트 실행 브리프에 들어간다 |
