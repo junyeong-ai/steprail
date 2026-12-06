@@ -2,8 +2,9 @@
 //! the command its contract declares prints them, so that people see the work not started yet and
 //! comment on it there. The roadmap stays in git. An item's issue follows its item until it records
 //! a branch, as the work's own issue, and Steprail closes it only when the roadmap says the item was
-//! done or dropped. An item that leaves the roadmap without being done is recorded on its issue, so
-//! that its key, coming back, takes the issue up again. A run writes only what changed.
+//! done or dropped, or when it cannot tell and every sub-issue the work was broken into is finished.
+//! An item that leaves the roadmap without being done is recorded on its issue, so that its key,
+//! coming back, takes the issue up again. A run writes only what changed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -18,7 +19,7 @@ use steprail_contract::{
 };
 use steprail_multica::{
     Issue, IssueKey, IssueUpdate, MetadataValue, Multica, MulticaError, NewIssue, Project,
-    ProjectId, RepositoryIdentity, RunStart, StatusCatalog, StatusKey,
+    ProjectId, RepositoryIdentity, RunStart, StatusCatalog, StatusCategory, StatusKey,
 };
 use steprail_process::{Captured, output_within};
 
@@ -127,23 +128,44 @@ pub(crate) enum Step {
         fields: Vec<Field>,
         reopen: bool,
     },
-    /// Its issue moves to `to`, where the roadmap's answer puts it, and records that the item left
-    /// when `left`.
+    /// Its issue moves to `to`, for `why`.
     Close {
         issue: Issue,
         to: StatusKey,
-        left: bool,
+        why: Closing,
     },
     /// The roadmap cannot tell whether it was done or dropped, and its issue has not been told: a
-    /// note on it asks people to close it, saying the issue is reopened if the key comes back when
-    /// `reopens`, and the issue records that the item left.
+    /// note on it asks people to close it, or says it closes once its open sub-issues finish when
+    /// `sub_issues_open`, and that it is reopened if the key comes back when `reopens`. The issue
+    /// records that the item left.
     Note {
         issue: Issue,
         key: String,
         reopens: bool,
+        sub_issues_open: bool,
     },
     Told(Told),
     Failed(String),
+}
+
+/// Why a run closes an item's issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closing {
+    /// The roadmap says the item was done.
+    Done,
+    /// The roadmap says the item was dropped.
+    Dropped,
+    /// The roadmap cannot tell whether it was done or dropped, and every sub-issue the work was
+    /// broken into is finished: done if one of them is, else dropped.
+    SubIssuesFinished,
+}
+
+impl Closing {
+    /// Whether the item left without the roadmap saying it was done, which its issue records so
+    /// that the key coming back reopens it.
+    fn records_left(self) -> bool {
+        !matches!(self, Self::Done)
+    }
 }
 
 /// What a run says of an item's issue and writes nothing for.
@@ -185,6 +207,7 @@ pub(crate) enum Did {
     Closed {
         issue: IssueKey,
         to: StatusKey,
+        why: Closing,
     },
     Noted(IssueKey),
     Told(Told),
@@ -442,7 +465,7 @@ impl Board<'_> {
         issues: &[Issue],
         scopes: &BTreeMap<String, BTreeSet<Scope>>,
     ) -> Result<Vec<Step>, MulticaError> {
-        let (wanted, left) = match item {
+        let (wanted, why) = match item {
             RoadmapItem::Planned(item) => {
                 let scopes = scopes.get(&item.key);
                 return Ok(vec![match issues {
@@ -491,47 +514,85 @@ impl Board<'_> {
                 }]);
             }
             RoadmapItem::Unknown { key } => {
-                return Ok(issues
-                    .iter()
-                    .map(|issue| {
-                        if has_left(issue) {
-                            Step::Told(Told::Unknown(issue.key.clone()))
-                        } else {
-                            Step::Note {
-                                issue: issue.clone(),
-                                key: key.clone(),
-                                reopens: !records_branch(issue) && !self.follows_workflow(issue),
-                            }
+                let mut steps = Vec::new();
+                for issue in issues {
+                    let finished = self.sub_issues_finished(issue)?;
+                    steps.extend(match finished {
+                        SubIssues::Finished(to) => {
+                            self.close(issue, &to, Closing::SubIssuesFinished)
                         }
-                    })
-                    .collect());
+                        _ if has_left(issue) => Some(Step::Told(Told::Unknown(issue.key.clone()))),
+                        finished => Some(Step::Note {
+                            issue: issue.clone(),
+                            key: key.clone(),
+                            reopens: !records_branch(issue) && !self.follows_workflow(issue),
+                            sub_issues_open: finished == SubIssues::Open,
+                        }),
+                    });
+                }
+                return Ok(steps);
             }
-            RoadmapItem::Done { .. } => (StatusKey::done(), false),
-            RoadmapItem::Dropped { .. } => (StatusKey::cancelled(), true),
+            RoadmapItem::Done { .. } => (StatusKey::done(), Closing::Done),
+            RoadmapItem::Dropped { .. } => (StatusKey::cancelled(), Closing::Dropped),
         };
         Ok(issues
             .iter()
-            .filter_map(|issue| {
-                match issue_status::keep(
-                    &issue.status,
-                    &wanted,
-                    &self.catalog,
-                    self.follows_workflow(issue),
-                ) {
-                    Keep::Already => None,
-                    Keep::Move => Some(Step::Close {
-                        issue: issue.clone(),
-                        to: wanted.clone(),
-                        left,
-                    }),
-                    Keep::Left(left) => Some(Step::Told(Told::Left {
-                        issue: issue.key.clone(),
-                        wanted: wanted.clone(),
-                        left,
-                    })),
-                }
-            })
+            .filter_map(|issue| self.close(issue, &wanted, why))
             .collect())
+    }
+
+    /// What closing `issue` in `to` for `why` asks, where its status lets it be moved.
+    fn close(&self, issue: &Issue, to: &StatusKey, why: Closing) -> Option<Step> {
+        match issue_status::keep(
+            &issue.status,
+            to,
+            &self.catalog,
+            self.follows_workflow(issue),
+        ) {
+            Keep::Already => None,
+            Keep::Move => Some(Step::Close {
+                issue: issue.clone(),
+                to: to.clone(),
+                why,
+            }),
+            Keep::Left(left) => Some(Step::Told(Told::Left {
+                issue: issue.key.clone(),
+                wanted: to.clone(),
+                left,
+            })),
+        }
+    }
+
+    /// How far the work `issue` was broken into has got: the sub-issues of an issue that records
+    /// no branch, as an issue that records one is the work itself.
+    fn sub_issues_finished(&self, issue: &Issue) -> Result<SubIssues, MulticaError> {
+        if records_branch(issue) {
+            return Ok(SubIssues::None);
+        }
+        let sub_issues = self.multica.sub_issues(&issue.id)?;
+        if sub_issues.is_empty() {
+            return Ok(SubIssues::None);
+        }
+        let categories: Vec<Option<&StatusCategory>> = sub_issues
+            .iter()
+            .map(|sub_issue| self.catalog.category(&sub_issue.status))
+            .collect();
+        Ok(
+            if categories.iter().all(|category| {
+                matches!(
+                    category,
+                    Some(StatusCategory::Done | StatusCategory::Closed)
+                )
+            }) {
+                SubIssues::Finished(if categories.contains(&Some(&StatusCategory::Done)) {
+                    StatusKey::done()
+                } else {
+                    StatusKey::cancelled()
+                })
+            } else {
+                SubIssues::Open
+            },
+        )
     }
 
     /// Whether `issue`'s project follows a workflow of its own, whose statuses Steprail leaves to it.
@@ -633,11 +694,11 @@ impl Board<'_> {
                     reopened: reopen,
                 })
             }
-            Step::Close { issue, to, left } => {
+            Step::Close { issue, to, why } => {
                 if records_branch(&issue) {
                     publish::clear(reads, &issue, self.now)?;
                 }
-                if left {
+                if why.records_left() {
                     self.multica
                         .set_metadata(&issue.id, LEFT_KEY, &self.now.to_string())?;
                 }
@@ -646,15 +707,20 @@ impl Board<'_> {
                 Ok(Did::Closed {
                     issue: issue.key,
                     to,
+                    why,
                 })
             }
             Step::Note {
                 issue,
                 key,
                 reopens,
+                sub_issues_open,
             } => {
-                self.multica
-                    .comment(&issue.id, None, &left_note(&key, reopens))?;
+                self.multica.comment(
+                    &issue.id,
+                    None,
+                    &left_note(&key, reopens, sub_issues_open),
+                )?;
                 self.multica
                     .set_metadata(&issue.id, LEFT_KEY, &self.now.to_string())?;
                 Ok(Did::Noted(issue.key))
@@ -780,18 +846,35 @@ impl Board<'_> {
     }
 }
 
+/// How far the sub-issues of an item's issue have got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SubIssues {
+    /// It has none, or it records a branch and is the work itself.
+    None,
+    /// Some are not finished.
+    Open,
+    /// All are finished; it is closed in this status.
+    Finished(StatusKey),
+}
+
 /// Whether `issue` records that its item left the roadmap without being done.
 fn has_left(issue: &Issue) -> bool {
     issue.metadata.contains_key(LEFT_KEY)
 }
 
-/// The note that asks the people following an issue to close it, once the roadmap no longer plans
-/// its item `key` and cannot tell whether it was done or dropped. It opens with `/note`, so it
+/// The note on an issue once the roadmap no longer plans its item `key` and cannot tell whether
+/// it was done or dropped. It asks the people following it to close it, or, when
+/// `sub_issues_open`, says it closes once its open sub-issues finish. It opens with `/note`, so it
 /// starts no agent's run. It says the issue is reopened if the key comes back when `reopens`.
-fn left_note(key: &str, reopens: bool) -> String {
+fn left_note(key: &str, reopens: bool, sub_issues_open: bool) -> String {
     let mut note = format!(
-        "/note 로드맵이 더는 이 항목(`{key}`)을 계획하지 않습니다. 끝났는지 그만두었는지는 로드맵이 알려 주지 않아 이 이슈를 그대로 둡니다. 끝났으면 `done`으로, 그만두었으면 `cancelled`로 옮겨 주세요."
+        "/note 로드맵이 더는 이 항목(`{key}`)을 계획하지 않습니다. 끝났는지 그만두었는지는 로드맵이 알려 주지 않아 이 이슈를 그대로 둡니다. "
     );
+    note.push_str(if sub_issues_open {
+        "하위 이슈가 모두 끝나면 이 이슈도 닫습니다. 그 전에 닫으려면 끝났으면 `done`으로, 그만두었으면 `cancelled`로 옮겨 주세요."
+    } else {
+        "끝났으면 `done`으로, 그만두었으면 `cancelled`로 옮겨 주세요."
+    });
     if reopens {
         note.push_str(" 닫은 뒤 같은 항목이 로드맵에 다시 오르면 이 이슈를 다시 엽니다.");
     }
@@ -934,6 +1017,15 @@ impl fmt::Display for Planning<'_> {
                 issue.key,
                 bringing(fields)
             ),
+            Step::Close {
+                issue,
+                to,
+                why: Closing::SubIssuesFinished,
+            } => write!(
+                f,
+                "the roadmap no longer plans it and cannot tell whether it was done or dropped, but every sub-issue of {} is finished: would move it to `{to}`.",
+                issue.key
+            ),
             Step::Close { issue, to, .. } => write!(f, "would move {} to `{to}`.", issue.key),
             Step::Note { issue, .. } => write!(
                 f,
@@ -1006,7 +1098,15 @@ impl fmt::Display for Did {
                 "took the item, which is on the roadmap again, back onto {issue}{}.",
                 brought(fields)
             ),
-            Self::Closed { issue, to } => write!(f, "moved {issue} to `{to}`."),
+            Self::Closed {
+                issue,
+                to,
+                why: Closing::SubIssuesFinished,
+            } => write!(
+                f,
+                "the roadmap no longer plans it and cannot tell whether it was done or dropped, but every sub-issue of {issue} is finished: moved it to `{to}`."
+            ),
+            Self::Closed { issue, to, .. } => write!(f, "moved {issue} to `{to}`."),
             Self::Noted(issue) => write!(
                 f,
                 "the roadmap no longer plans it and cannot tell whether it was done or dropped, so {issue} stays as it is; a note on it asks people to close it."
@@ -1353,5 +1453,85 @@ mod tests {
             [None, None, None, at]
         );
         assert_eq!(board.read(24, "key"), None);
+    }
+
+    #[test]
+    fn an_item_the_roadmap_cannot_answer_closes_once_every_sub_issue_of_it_is_finished() {
+        let board = Board::new();
+        declared(&board);
+        items(
+            &board,
+            &json!([
+                planned("p", "Package"),
+                planned("q", "Queue"),
+                planned("r", "Rest")
+            ]),
+        );
+        said(&board);
+        let under = |number, status, parent| {
+            board.issue(number, status, None);
+            fs::write(
+                board
+                    .root
+                    .path()
+                    .join(format!("issues/issue-{number}/parent")),
+                parent,
+            )
+            .unwrap();
+        };
+        under(30, "in_progress", "issue-20");
+        under(31, "done", "issue-20");
+        under(32, "cancelled", "issue-21");
+        let unknown = json!([
+            {"state": "unknown", "key": "p"},
+            {"state": "unknown", "key": "q"},
+            {"state": "unknown", "key": "r"}
+        ]);
+        items(&board, &unknown);
+        assert_eq!(
+            said(&board),
+            "`p`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-20 stays as it is; a note on it asks people to close it.\n\
+             `q`: the roadmap no longer plans it and cannot tell whether it was done or dropped, but every sub-issue of APP-21 is finished: moved it to `cancelled`.\n\
+             `r`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-22 stays as it is; a note on it asks people to close it.\n"
+        );
+        assert!(
+            board
+                .read(20, "comment-1")
+                .is_some_and(|note| note.contains("하위 이슈가 모두 끝나면 이 이슈도 닫습니다.")),
+            "{:?}",
+            board.read(20, "comment-1")
+        );
+        assert!(
+            board
+                .read(22, "comment-1")
+                .is_some_and(|note| !note.contains("하위 이슈")),
+            "{:?}",
+            board.read(22, "comment-1")
+        );
+
+        // The last open sub-issue of APP-20 finishes; the noted APP-22 stays for people to close.
+        fs::write(board.root.path().join("issues/issue-30/status"), "done").unwrap();
+        assert_eq!(
+            said(&board),
+            "`p`: the roadmap no longer plans it and cannot tell whether it was done or dropped, but every sub-issue of APP-20 is finished: moved it to `done`.\n\
+             `r`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-22 stays as it is.\n"
+        );
+        let at = Some(now().to_string());
+        assert_eq!(
+            [
+                board.read(20, "status"),
+                board.read(21, "status"),
+                board.read(22, "status"),
+                board.read(20, "meta-steprail.roadmap_left"),
+                board.read(21, "meta-steprail.roadmap_left"),
+            ],
+            [
+                Some("done".to_owned()),
+                Some("cancelled".to_owned()),
+                Some("todo".to_owned()),
+                at.clone(),
+                at,
+            ]
+        );
     }
 }

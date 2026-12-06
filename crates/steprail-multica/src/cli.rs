@@ -826,6 +826,17 @@ impl Multica {
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 
+    /// The sub-issues of `issue`, staged or not, in every status.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer.
+    pub fn sub_issues(&self, issue: &IssueId) -> Result<Vec<Issue>, MulticaError> {
+        let args = ["issue", "children", issue.as_ref(), "--output", "json"];
+        let stdout = self.call(&args, None, None)?.stdout;
+        parse_sub_issues(&stdout).map_err(|error| error.into_multica(&args))
+    }
+
     /// Creates `issue`.
     ///
     /// # Errors
@@ -1826,6 +1837,29 @@ struct ListedIssuePage {
     has_more: bool,
 }
 
+/// An issue's sub-issues as `issue children` groups them: those of each stage, then those in none.
+#[derive(Deserialize)]
+struct ListedSubIssues {
+    stages: Vec<ListedStage>,
+    unstaged: Vec<ListedIssue>,
+}
+
+#[derive(Deserialize)]
+struct ListedStage {
+    issues: Vec<ListedIssue>,
+}
+
+fn parse_sub_issues(text: &str) -> Result<Vec<Issue>, ParseError> {
+    let listed: ListedSubIssues = json(text)?;
+    listed
+        .stages
+        .into_iter()
+        .flat_map(|stage| stage.issues)
+        .chain(listed.unstaged)
+        .map(issue_from)
+        .collect()
+}
+
 fn parse_issue(text: &str) -> Result<Issue, ParseError> {
     issue_from(json(text)?)
 }
@@ -2435,6 +2469,29 @@ mod tests {
 
     fn status(key: &str) -> StatusKey {
         StatusKey(key.to_owned())
+    }
+
+    #[test]
+    fn an_issue_s_sub_issues_are_read_from_its_stages_and_from_outside_them() {
+        let children = r#"{"total": 3, "stages": [
+            {"stage": 1, "total": 1, "done": 1, "issues": [
+                {"id": "issue-11", "identifier": "APP-11", "number": 11, "title": "Tokens", "status": "done", "parent_issue_id": "issue-9", "stage": 1}]}],
+          "unstaged": [
+            {"id": "issue-12", "identifier": "APP-12", "number": 12, "title": "Form", "status": "cancelled", "parent_issue_id": "issue-9"},
+            {"id": "issue-13", "identifier": "APP-13", "number": 13, "title": "Docs", "status": "todo", "parent_issue_id": "issue-9"}]}"#;
+        let statuses: Vec<(String, String)> = parse_sub_issues(children)
+            .unwrap()
+            .into_iter()
+            .map(|issue| (issue.key.to_string(), issue.status.to_string()))
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                ("APP-11".to_owned(), "done".to_owned()),
+                ("APP-12".to_owned(), "cancelled".to_owned()),
+                ("APP-13".to_owned(), "todo".to_owned()),
+            ]
+        );
     }
 
     #[test]

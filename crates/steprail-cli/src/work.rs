@@ -967,7 +967,8 @@ pub(crate) mod tests {
     /// A `multica` whose issues are the folders `issues/<id>`, each holding its `key`, `number`,
     /// `title`, `status` and, when it has them, `description`, `project`, `blocked-by` (a key to a
     /// line), `pr-auto-complete`, `assignee` (a member's user id) and its metadata as `meta-<key>`. A listing filters them by the
-    /// statuses, project and metadata it names. A comment is saved as the issue's `comment-<n>`
+    /// statuses, project and metadata it names, and `issue children` lists those whose `parent` is the
+    /// issue. A comment is saved as the issue's `comment-<n>`
     /// unless its idempotency key was given before, and refused once while `refuse-comment` is there. Each call is appended to `calls`; each metadata
     /// write and status move to `writes`, and a status move that would start a run is refused. While
     /// `refuse-metadata` is there, the next metadata write is refused; while `drop-create-answer` is,
@@ -1042,6 +1043,15 @@ case "$1 $2" in
     done
     printf '], "has_more": false}' ;;
   "issue get") i="$(find_issue "$3")" || exit 1; json "$i" ;;
+  "issue children")
+    sep=''
+    printf '{"stages": [], "unstaged": ['
+    for i in "$dir"/issues/*; do
+      [ -d "$i" ] && [ "$(cat "$i/parent" 2>/dev/null)" = "$3" ] || continue
+      printf '%s%s' "$sep" "$(json "$i")"
+      sep=', '
+    done
+    printf ']}' ;;
   "issue create")
     title='' project='' parent=''
     previous=''
@@ -1131,10 +1141,11 @@ case "$1 $2" in
       rm "$dir/refuse-comment"; cat > /dev/null; echo "refused" >&2; exit 1
     fi
     i="$(find_issue "$4")" || exit 1
-    if grep -qx -- "$7" "$dir/keys" 2>/dev/null; then
+    key=''; [ "$6" = --idempotency-key ] && key="$7"
+    if [ -n "$key" ] && grep -qx -- "$key" "$dir/keys" 2>/dev/null; then
       cat > /dev/null
     else
-      echo "$7" >> "$dir/keys"
+      [ -z "$key" ] || echo "$key" >> "$dir/keys"
       n=$(( $(ls "$i" | grep -c '^comment-') + 1 ))
       cat > "$i/comment-$n"
     fi

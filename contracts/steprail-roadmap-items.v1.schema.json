@@ -102,7 +102,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The roadmap no longer plans it, and the repository cannot tell whether it was done or\ndropped, as when it took the item off until it is scheduled again: its issue is left as it\nis, and a note on it asks people to close it, once. If the key comes back, the issue is\nreopened however people closed it, while it records no branch.",
+          "description": "The roadmap no longer plans it, and the repository cannot tell whether it was done or\ndropped, as when it took the item off until it is scheduled again: its issue is closed once\nevery sub-issue the work was broken into is finished, and is otherwise left as it is, with a\nnote on it asking people to close it, once. If the key comes back, the issue is reopened\nhowever it was closed, while it records no branch.",
           "properties": {
             "key": {
               "description": "The key it was given.",

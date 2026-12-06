@@ -37,9 +37,10 @@ pub enum RoadmapItem {
         key: String,
     },
     /// The roadmap no longer plans it, and the repository cannot tell whether it was done or
-    /// dropped, as when it took the item off until it is scheduled again: its issue is left as it
-    /// is, and a note on it asks people to close it, once. If the key comes back, the issue is
-    /// reopened however people closed it, while it records no branch.
+    /// dropped, as when it took the item off until it is scheduled again: its issue is closed once
+    /// every sub-issue the work was broken into is finished, and is otherwise left as it is, with a
+    /// note on it asking people to close it, once. If the key comes back, the issue is reopened
+    /// however it was closed, while it records no branch.
     Unknown {
         /// The key it was given.
         #[schemars(regex(pattern = r"^\S+$"))]
