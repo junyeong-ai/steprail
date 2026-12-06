@@ -11,11 +11,10 @@ use std::io;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 use steprail_contract::{LeftReason, WorkOutcome, WorkSkip, WorkedIssue};
 use steprail_multica::{
-    Issue, IssueKey, IssueUpdate, Multica, MulticaError, Named, NewAssignee, NewIssue, OnMerge,
-    Project, ProjectId, RepositoryIdentity, RunStart, StatusCatalog, StatusKey, UserId,
+    Issue, IssueId, IssueKey, IssueUpdate, Multica, MulticaError, Named, NewAssignee, NewIssue,
+    OnMerge, Project, ProjectId, RepositoryIdentity, RunStart, StatusCatalog, StatusKey, UserId,
 };
 
 use crate::base_branch::{self, BaseBranch, BaseBranchError};
@@ -187,28 +186,11 @@ pub(crate) enum WorkError {
     #[error("cannot keep {}: {source}", path.display())]
     Receipt { path: PathBuf, source: io::Error },
     #[error(
-        "created no issue: cannot write {}, where `steprail work start` notes the issue it creates until the issue records the branch: {source}",
-        path.display()
+        "Multica gave no issue titled \"{title}\": {source}\nWhile an unfinished issue of the project has that title, such as one an earlier start created before it was stopped, Multica creates no other and names that one: link it with `steprail work start --issue <key>`, or give another --title"
     )]
-    NotCreated { path: PathBuf, source: io::Error },
-    #[error(
-        "created {key}, but cannot note it in {}: {source}; link it with `steprail work start --issue {key}`",
-        path.display()
-    )]
-    NotNoted {
-        key: IssueKey,
-        path: PathBuf,
-        source: io::Error,
-    },
-    #[error(
-        "an earlier `steprail work start` on `{branch}` stopped while Multica was creating the issue \"{title}\" at {started_at}, so whether it exists is unknown: if the board shows it, link it with `steprail work start --issue <key>`; if not, remove {} and call start again",
-        path.display()
-    )]
-    CreationUnknown {
-        branch: String,
+    NotCreated {
         title: String,
-        started_at: Timestamp,
-        path: PathBuf,
+        source: Box<MulticaError>,
     },
     #[error(
         "cannot read the issue an earlier `steprail work start` on `{branch}` created: {source}; if it is gone, remove {} and call start again",
@@ -220,7 +202,7 @@ pub(crate) enum WorkError {
         source: Box<MulticaError>,
     },
     #[error(
-        "created {key} for `{branch}`, but it does not record the branch yet: {source}; calling `steprail work start` on the branch again records it"
+        "created {key} for `{branch}`, but it does not record the branch yet: {source}; `steprail work start --issue {key}` on the branch records it"
     )]
     Unrecorded {
         key: IssueKey,
@@ -394,21 +376,7 @@ fn started(
         }
         (None, None) => {
             let earlier = match receipt.read()? {
-                Some(Creating {
-                    issue: Some(id), ..
-                }) => adopted(multica, reads, &receipt, branch, &id)?,
-                Some(Creating {
-                    issue: None,
-                    title,
-                    started_at,
-                }) => {
-                    return Err(WorkError::CreationUnknown {
-                        branch: branch.to_owned(),
-                        title,
-                        started_at,
-                        path: receipt.path,
-                    });
-                }
+                Some(id) => adopted(multica, reads, &receipt, branch, &id)?,
                 None => None,
             };
             match (earlier, &start.title) {
@@ -424,7 +392,7 @@ fn started(
                         project: project.as_ref(),
                         assignee: member.as_ref(),
                     },
-                    (branch, now),
+                    branch,
                 )?,
                 (None, None) => return Err(WorkError::NothingToStart(branch.to_owned())),
             }
@@ -523,16 +491,18 @@ struct NewWork<'a> {
     assignee: Option<&'a Named<UserId>>,
 }
 
-/// Creates `new` in `in_progress` and records `branch` for it, keeping `receipt` from before
-/// Multica is asked until the caller removes it. A failed call leaves it: without the issue when
-/// Multica may or may not have created it, with the issue once Multica said it did.
+/// Creates `new` in `in_progress` and records `branch` for it. Multica creates no issue while an
+/// unfinished one of the same project and parent has the same title, so a `start` stopped before
+/// Multica answered is followed by no second issue: the next one is refused and Multica names the
+/// first. Once Multica answers, `receipt` keeps the issue until the caller removes it, so that a
+/// `start` stopped before the branch is recorded is finished by the next one.
 fn created(
     git: &Git,
     multica: &Multica,
     reads: &Reads<'_>,
     receipt: &Receipt,
     new: &NewWork<'_>,
-    (branch, now): (&str, Timestamp),
+    branch: &str,
 ) -> Result<(Issue, Linked), WorkError> {
     let project = match new.project {
         Some(project) => project.clone(),
@@ -547,33 +517,22 @@ fn created(
         base_branch.name(),
         reads.repository(),
     )?;
-    let mut creating = Creating {
-        title: new.title.to_owned(),
-        started_at: now,
-        issue: None,
-    };
-    receipt
-        .write(&creating)
+    let issue = multica
+        .create_issue(&NewIssue {
+            title: new.title,
+            description: new.description,
+            project: project.id.as_ref(),
+            assignee: new.assignee.map(|member| NewAssignee::Member(&member.id)),
+            status: Some(&StatusKey::in_progress()),
+            on_pull_request_merge: Some(OnMerge::LeaveStatus),
+        })
         .map_err(|source| WorkError::NotCreated {
-            path: receipt.path.clone(),
-            source,
+            title: new.title.to_owned(),
+            source: Box::new(source),
         })?;
-    let issue = multica.create_issue(&NewIssue {
-        title: new.title,
-        description: new.description,
-        project: project.id.as_ref(),
-        assignee: new.assignee.map(|member| NewAssignee::Member(&member.id)),
-        status: Some(&StatusKey::in_progress()),
-        on_pull_request_merge: Some(OnMerge::LeaveStatus),
-    })?;
-    creating.issue = Some(issue.id.to_string());
-    receipt
-        .write(&creating)
-        .map_err(|source| WorkError::NotNoted {
-            key: issue.key.clone(),
-            path: receipt.path.clone(),
-            source,
-        })?;
+    // A checkout that cannot keep the receipt, such as one whose git directory a sandbox holds
+    // read-only, still records the branch: should that fail, the error names the issue to link.
+    receipt.keep(&issue.id).ok();
     record_created(multica, reads, issue, branch, Linked::Created)
 }
 
@@ -621,21 +580,10 @@ fn record_created(
     }
 }
 
-/// What a checkout keeps while `start` creates the issue of a branch, so that a `start` stopped
-/// between asking Multica to create it and recording the branch for it is finished by the next one
-/// on the branch, rather than followed by a second issue. Multica's `issue create` takes neither
-/// metadata nor an idempotency key, so nothing on Multica's side ties the issue to the branch until
-/// the branch is recorded.
-#[derive(Debug, Serialize, Deserialize)]
-struct Creating {
-    title: String,
-    started_at: Timestamp,
-    /// The issue's id, once Multica said it created it.
-    issue: Option<String>,
-}
-
-/// Where a checkout keeps the [`Creating`] of one branch: in the git common directory, named for the
-/// branch, since git checks a branch out in one worktree at a time.
+/// Where a checkout keeps the issue `start` created on a branch until the issue records the branch,
+/// so that a `start` stopped in between is finished by the next one on the branch. It is in the git
+/// common directory, named for the branch, since git checks a branch out in one worktree at a time,
+/// and holds the issue's id.
 struct Receipt {
     path: PathBuf,
 }
@@ -658,24 +606,22 @@ impl Receipt {
         }
     }
 
-    fn read(&self) -> Result<Option<Creating>, WorkError> {
+    /// The id of the issue it keeps.
+    fn read(&self) -> Result<Option<String>, WorkError> {
         match fs::read_to_string(&self.path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map(Some)
-                .map_err(|error| self.kept(io::Error::new(io::ErrorKind::InvalidData, error))),
+            Ok(id) => Ok(Some(id)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(self.kept(error)),
         }
     }
 
-    /// Keeps `creating`, replacing the file whole so a reader never sees half of one.
-    fn write(&self, creating: &Creating) -> io::Result<()> {
+    /// Keeps `issue`, replacing the file whole so a reader never sees half of one.
+    fn keep(&self, issue: &IssueId) -> io::Result<()> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let json = serde_json::to_string(creating).expect("a receipt is plain data");
         let written = self.path.with_extension("new");
-        fs::write(&written, json)?;
+        fs::write(&written, issue.as_ref())?;
         fs::rename(&written, &self.path)
     }
 
@@ -969,8 +915,8 @@ mod tests {
     /// unless its idempotency key was given before, and refused once while `refuse-comment` is there. Each call is appended to `calls`; each metadata
     /// write and status move to `writes`, and a status move that would start a run is refused. While
     /// `refuse-metadata` is there, the next metadata write is refused; while `drop-create-answer` is,
-    /// the next issue is created but its answer lost. As Multica does, it creates no issue from an
-    /// empty description.
+    /// the next issue is created but its answer lost. As Multica does, it creates no issue while an
+    /// unfinished one of the same project has the same title, nor one from an empty description.
     /// When `race` names an issue, the first branch recorded is recorded for that issue at the same
     /// moment, as another checkout claiming it would.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
@@ -1039,12 +985,26 @@ case "$1 $2" in
     printf '], "has_more": false}' ;;
   "issue get") i="$(find_issue "$3")" || exit 1; json "$i" ;;
   "issue create")
+    title='' project=''
+    previous=''
     for arg in "$@"; do
+      case "$previous" in
+        --title) title="$arg" ;;
+        --project) project="$arg" ;;
+      esac
       case "$arg" in
         --description-stdin)
           description="$(cat)"
           [ -n "$description" ] || { echo "stdin content for --description-stdin is empty" >&2; exit 1; } ;;
       esac
+      previous="$arg"
+    done
+    for i in "$dir"/issues/*; do
+      [ -d "$i" ] || continue
+      case "$(cat "$i/status")" in done|cancelled) continue ;; esac
+      [ "$(cat "$i/title")" = "$title" ] && [ "$(cat "$i/project" 2>/dev/null)" = "$project" ] || continue
+      echo "Active duplicate issue exists: $(cat "$i/key") $title (status: $(cat "$i/status")). Set allow_duplicate=true or use --allow-duplicate to create another." >&2
+      exit 1
     done
     n="$(cat "$dir/next" 2>/dev/null || echo 20)"
     echo $((n + 1)) > "$dir/next"
@@ -1436,28 +1396,25 @@ esac
     }
 
     #[test]
-    fn a_checkout_that_cannot_keep_the_receipt_creates_no_issue_and_still_links_one() {
+    fn a_checkout_that_cannot_keep_the_receipt_still_creates_the_issue_and_records_the_branch() {
         let board = Board::new();
         let receipts = board.work.join(".git/steprail/work-start");
         fs::create_dir_all(&receipts).unwrap();
         fs::set_permissions(&receipts, fs::Permissions::from_mode(0o555)).unwrap();
 
-        let refused = board
-            .run(&start(Start {
-                title: Some("Sign-in".to_owned()),
-                ..Start::default()
-            }))
-            .unwrap_err();
-        assert!(matches!(refused, WorkError::NotCreated { .. }), "{refused}");
-        assert_eq!(creations(&board), 0);
-
-        board.issue(7, "todo", None);
-        let linked = board.worked(&start(Start {
-            issue: Some("APP-7".to_owned()),
+        let created = board.worked(&start(Start {
+            title: Some("Sign-in".to_owned()),
             ..Start::default()
         }));
-        assert_eq!(linked.key.as_ref(), "APP-7");
         fs::set_permissions(&receipts, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            (created.key.as_ref(), created.change),
+            ("APP-20", Change::Created)
+        );
+        assert_eq!(
+            board.read(20, "meta-steprail.branch").as_deref(),
+            Some(BRANCH)
+        );
     }
 
     #[test]
@@ -1484,8 +1441,7 @@ esac
     }
 
     #[test]
-    fn a_start_that_cannot_tell_whether_its_issue_was_created_creates_none_until_a_person_links_one()
-     {
+    fn a_start_stopped_before_multica_answered_is_followed_by_no_second_issue() {
         let board = Board::new();
         let creating = start(Start {
             title: Some("Sign-in".to_owned()),
@@ -1494,20 +1450,15 @@ esac
         fs::write(board.root.path().join("drop-create-answer"), "").unwrap();
         assert!(matches!(
             board.run(&creating),
-            Err(WorkError::Multica(MulticaError::Failed { .. }))
+            Err(WorkError::NotCreated { .. })
         ));
-        let refused = board.run(&creating).unwrap_err();
+        let refused = board.run(&creating).unwrap_err().to_string();
         assert!(
-            matches!(refused, WorkError::CreationUnknown { .. }),
+            refused.contains("Active duplicate issue exists: APP-20 Sign-in")
+                && refused.contains("steprail work start --issue <key>"),
             "{refused}"
         );
-        assert!(
-            refused
-                .to_string()
-                .contains("steprail work start --issue <key>"),
-            "{refused}"
-        );
-        assert_eq!(creations(&board), 1);
+        assert_eq!(board.read(21, "key"), None);
 
         let linked = board.worked(&start(Start {
             issue: Some("APP-20".to_owned()),
@@ -1515,12 +1466,10 @@ esac
         }));
         assert_eq!(linked.key.as_ref(), "APP-20");
         assert_eq!(board.worked(&creating).change, Change::Unchanged);
-        assert_eq!(creations(&board), 1);
 
         // Once that issue lands, the branch starts a new one.
         board.worked(&call(Verb::Land));
-        assert_eq!(board.worked(&creating).change, Change::Created);
-        assert_eq!(creations(&board), 2);
+        assert_eq!(board.worked(&creating).key.as_ref(), "APP-21");
     }
 
     fn headlines(comments: &[String]) -> Vec<&str> {
@@ -1775,6 +1724,12 @@ esac
     fn a_start_that_loses_the_branch_to_an_issue_recording_it_at_once_cancels_the_issue_it_made() {
         let board = Board::new();
         board.issue(3, "in_progress", None);
+        // Multica creates one of two issues with the same title, so the two checkouts gave others.
+        fs::write(
+            board.root.path().join("issues/issue-3/title"),
+            "Sign-in form",
+        )
+        .unwrap();
         fs::write(board.root.path().join("race"), "issue-3").unwrap();
 
         let worked = board.worked(&start(Start {

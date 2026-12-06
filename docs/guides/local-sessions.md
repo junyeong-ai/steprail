@@ -300,7 +300,7 @@ steprail publish --issue APP-12 --planned unit:payments/refunds unit:payments/le
 
 | 하려는 일 | 쓰는 것 |
 | --- | --- |
-| 브랜치의 일을 이슈에 잇는다 | 그 브랜치의 작업 트리에서 `steprail work start --title <제목> --description <설명>`을 부른다. 브랜치를 기록한 끝나지 않은 이슈가 있으면 그 이슈를 쓰고 제목과 설명을 맞춘다. 없으면 저장소를 나열한 유일한 프로젝트에 이슈를 만들어 브랜치를 기록하고 `in_progress`로 둔다. 그런 프로젝트가 여럿이면 `--project`로 고르고, `--project`를 주면 다른 프로젝트의 이슈는 거절한다. `--assignee <member>`는 새 이슈와 담당이 없는 이슈를 그 member에게 배정하고, 이미 있는 담당은 바꾸지 않는다. member는 이름이나 user id의 앞부분으로 정확히 하나를 가리켜야 한다. checkout은 옮기지 않는다 |
+| 브랜치의 일을 이슈에 잇는다 | 그 브랜치의 작업 트리에서 `steprail work start --title <제목> --description <설명>`을 부른다. 브랜치를 기록한 끝나지 않은 이슈가 있으면 그 이슈를 쓰고 제목과 설명을 맞춘다. 없으면 저장소를 나열한 유일한 프로젝트에 이슈를 만들어 브랜치를 기록하고 `in_progress`로 둔다. 그런 프로젝트가 여럿이면 `--project`로 고르고, `--project`를 주면 다른 프로젝트의 이슈는 거절한다. Multica는 프로젝트에 같은 제목의 끝나지 않은 이슈가 있으면 새로 만들지 않고 그 이슈를 알려 주므로, 그 이슈가 이 일이면 `--issue`로 잇고 아니면 다른 제목을 준다. `--assignee <member>`는 새 이슈와 담당이 없는 이슈를 그 member에게 배정하고, 이미 있는 담당은 바꾸지 않는다. member는 이름이나 user id의 앞부분으로 정확히 하나를 가리켜야 한다. checkout은 옮기지 않는다 |
 | 이미 있는 이슈로 일을 시작한다 | `steprail work start --issue <키>`. 그 이슈가 다른 브랜치를 기록하고 있으면 거절하고, 같은 일의 다음 단계를 새 브랜치에서 할 때는 `--rebind`를 더해 기록을 지금 브랜치로 옮긴다. 옛 브랜치에서 게시한 스냅숏과 범위 알림은 거둔다 |
 | 리뷰로 넘긴다 | `steprail work review [--round <n>] [--commit <커밋>]`이 `in_review`로 옮긴다. 풀 리퀘스트를 열면 `--pull-request <주소>`와 함께 다시 불러 주소를 댓글로 더한다. 리뷰가 수정을 요청하면 `steprail work start --message <요청한 것>`이 `in_progress`로 돌린다 |
 | 다른 이슈나 사람을 기다린다 | `steprail work wait --message <무엇을 누구에게> [--on <키>]`가 `blocked`로 옮기고 사유를 댓글로 남긴다. `--on`의 이슈는 blocker로 건다. 받은편지함에 닿게 하려면 기다리는 사람에게 이슈를 배정하거나 그 사람을 멘션한 댓글을 따로 단다. 그 사람이 명령을 부른 사람 자신이면 오지 않는다 |
@@ -322,7 +322,7 @@ Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사
 | clone의 id | git 설정 `steprail.checkout` | 다음 게시가 새 id를 만든다. 그 clone은 다른 clone으로 다뤄지므로, 아직 유효한 자기 스냅숏이 있는 이슈는 `--take-over`로 다시 가져온다 |
 | 게시와 동사의 잠금 | 작업 트리의 git 디렉터리의 `steprail-publish.lock` | 게시나 동사가 끝나면 빈 파일로 남는다. 지워도 된다 |
 | 단계 도구의 잠금 | 작업 트리의 git 디렉터리의 `steprail.lock` | 쓰는 도구가 도는 동안만 잡는다. 지워도 된다 |
-| 이슈를 만드는 중의 영수증 | git 공통 디렉터리의 `steprail/work-start/` | `work start`가 이슈를 만들고 브랜치를 기록하는 사이에만 있다. 남아 있으면 그 사이에 멈춘 것이고, 다음 `start`가 그 이슈를 이어받는다. 이슈가 만들어졌는지 모를 때는 `start`가 새로 만들지 않고 멈추며, 보드에 없으면 지우라고 알린다. 지우면 다음 `start`가 새 이슈를 만든다. 샌드박스 안에서 이슈를 만드는 `start`를 돌리면 이 디렉터리에 쓸 수 있어야 한다. 쓰지 못하면 이슈를 만들지 않고 그렇다고 말한다 |
+| 만든 이슈의 영수증 | git 공통 디렉터리의 `steprail/work-start/` | `work start`가 만든 이슈가 브랜치를 기록하기 전까지만 그 이슈를 적어 둔다. 남아 있으면 그 사이에 멈춘 것이고, 다음 `start`가 그 이슈에 브랜치를 기록한다. 지우거나 쓰지 못하면, 다음 `start`의 생성을 Multica가 같은 제목의 이슈로 거절하고 그 이슈를 알려 준다. 그 이슈를 `--issue`로 이으면 된다 |
 | 읽은 자리 | git 공통 디렉터리의 `steprail/new-comments/` | 이슈마다 마지막 플랜 리비전, 단계 보고, 검토 요약 뒤부터 다시 읽는다 |
 | 기준 커밋의 사진 | git 공통 디렉터리의 `steprail/pictures` | 다음 단계 보고가 기준 커밋의 사진을 다시 찍는다 |
 
