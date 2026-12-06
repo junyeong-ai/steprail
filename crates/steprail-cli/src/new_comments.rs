@@ -176,31 +176,51 @@ impl Listing {
         }
     }
 
-    /// Whether `issue` is as active as `seen` holds it.
-    fn quiet(&self, issue: &str, seen: &BTreeMap<String, Timestamp>) -> bool {
+    /// Whether `issue` is as active as `seen` holds it, by this listing, or else by `known`, its
+    /// activity as it was read by itself.
+    fn quiet(
+        &self,
+        issue: &str,
+        known: Option<Timestamp>,
+        seen: &BTreeMap<String, Timestamp>,
+    ) -> bool {
         self.active
             .get(issue)
-            .is_some_and(|active| seen.get(issue) == Some(active))
+            .copied()
+            .or(known)
+            .is_some_and(|active| seen.get(issue) == Some(&active))
     }
 
-    /// Records in `seen` what this listing says of `issue`, which is read after it.
-    fn note(&self, issue: &str, seen: &mut BTreeMap<String, Timestamp>) {
-        if let Some(active) = self.active.get(issue) {
-            seen.insert(issue.to_owned(), *active);
+    /// Records in `seen` what this listing, or else `known`, says of `issue`, which is read after it.
+    fn note(&self, issue: &str, known: Option<Timestamp>, seen: &mut BTreeMap<String, Timestamp>) {
+        if let Some(active) = self.active.get(issue).copied().or(known) {
+            seen.insert(issue.to_owned(), active);
         }
     }
 
     /// The issue of the roadmap item `issue`'s work goes under, if its parent is one: found in the
-    /// listing, or read when no listing was.
-    fn item(&self, multica: &Multica, issue: &Issue) -> Result<Option<Issue>, MulticaError> {
+    /// listing, or read when no listing was. The listing holds unfinished issues alone, so a parent
+    /// it lacks that the checkout `git` has read before is read too, as one people ended while its
+    /// work goes on; a parent never read costs no read.
+    fn item(
+        &self,
+        git: &Git,
+        multica: &Multica,
+        issue: &Issue,
+    ) -> Result<Option<Issue>, ReadError> {
         let Some(parent) = &issue.parent else {
             return Ok(None);
         };
-        Ok(match &self.items {
-            Some(items) => items.get(parent.as_ref()).cloned(),
-            None => Some(multica.issue(parent.as_ref())?)
-                .filter(|parent| roadmap::item_key(parent).is_some()),
-        })
+        if let Some(items) = &self.items {
+            if let Some(item) = items.get(parent.as_ref()) {
+                return Ok(Some(item.clone()));
+            }
+            if !Held::keeps(git, parent)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(multica.issue(parent.as_ref())?)
+            .filter(|parent| roadmap::item_key(parent).is_some()))
     }
 }
 
@@ -242,7 +262,7 @@ pub(crate) fn read_new(
     listing: &Listing,
 ) -> Result<Unread, ReadError> {
     let mut read = vec![read_one(git, multica, issue, listing, None)?];
-    if let Some(item) = listing.item(multica, issue)? {
+    if let Some(item) = listing.item(git, multica, issue)? {
         read.push(read_one(git, multica, &item, listing, Some(&item.key))?);
     }
     let mut heard: Vec<Heard> = read
@@ -277,7 +297,9 @@ fn read_one(
         Some(position) => position,
         None => start(&multica.timeline(&issue.id)?),
     };
-    let here: Vec<Comment> = if listing.quiet(issue.id.as_ref(), &position.seen) {
+    // An item issue read by itself, out of the listing, gives its own activity.
+    let known = on_item.and(issue.last_activity_at);
+    let here: Vec<Comment> = if listing.quiet(issue.id.as_ref(), known, &position.seen) {
         Vec::new()
     } else {
         multica
@@ -287,7 +309,7 @@ fn read_one(
             .collect()
     };
     let mut next = position.clone().past(&here);
-    listing.note(issue.id.as_ref(), &mut next.seen);
+    listing.note(issue.id.as_ref(), known, &mut next.seen);
     let mut heard: Vec<Heard> = here
         .into_iter()
         .map(|comment| Heard {
@@ -297,10 +319,10 @@ fn read_one(
         })
         .collect();
     for asked in next.questions.clone() {
-        if listing.quiet(&asked.issue, &position.seen) {
+        if listing.quiet(&asked.issue, None, &position.seen) {
             continue;
         }
-        listing.note(&asked.issue, &mut next.seen);
+        listing.note(&asked.issue, None, &mut next.seen);
         match multica.thread(&asked.issue_id(), &asked.comment_id())? {
             Some(thread) => {
                 let replies: Vec<Comment> = thread
@@ -635,9 +657,24 @@ struct Held {
 }
 
 impl Held {
+    /// Where the checkout `git` keeps its read positions.
+    fn dir(git: &Git) -> Result<PathBuf, ReadError> {
+        Ok(git.common_dir()?.join("steprail").join("new-comments"))
+    }
+
+    /// Whether the checkout `git` keeps a read position of `issue`, having read it before.
+    fn keeps(git: &Git, issue: &IssueId) -> Result<bool, ReadError> {
+        let path = Self::dir(git)?.join(issue.as_ref());
+        path.try_exists().map_err(|cause| ReadError::Kept {
+            issue: issue.clone(),
+            path,
+            cause,
+        })
+    }
+
     /// Waits for the checkout's other readers of `issue`, then holds its read position.
     fn hold(git: &Git, issue: &IssueId) -> Result<Self, ReadError> {
-        let dir = git.common_dir()?.join("steprail").join("new-comments");
+        let dir = Self::dir(git)?;
         let kept = |path: &PathBuf, cause| ReadError::Kept {
             issue: issue.clone(),
             path: path.clone(),
@@ -992,6 +1029,74 @@ esac
     }
 
     #[test]
+    fn a_sub_issue_goes_on_reading_its_item_s_issue_once_people_ended_it_and_no_parent_it_never_read()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let (checkout, multica) = checkout_and_multica(root);
+        let issue = |number: u32, parent: Option<&str>| Issue {
+            id: IssueId::from(format!("issue-{number}").as_str()),
+            key: IssueKey::from(format!("APP-{number}").as_str()),
+            parent: parent.map(IssueId::from),
+            ..app_1()
+        };
+        let mut item = issue(5, None);
+        item.metadata.insert(
+            roadmap::ITEM_KEY.to_owned(),
+            steprail_multica::MetadataValue::String("sign-in".to_owned()),
+        );
+        let (first, other) = (issue(1, Some("issue-5")), issue(3, Some("issue-7")));
+        fs::write(
+            root.join("since-issue-5.json"),
+            serde_json::json!([by_lee("i1", "2026-12-04T10:00:00Z")]).to_string(),
+        )
+        .unwrap();
+        let read = |issue: &Issue, listing: &Listing| {
+            heard_ids(
+                read_new(&checkout, &multica, issue, listing)
+                    .unwrap()
+                    .mark_read()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(read(&first, &Listing::of([&item, &first, &other])), ["i1"]);
+
+        // People end the item's issue, so the listing of unfinished issues no longer holds it.
+        fs::write(
+            root.join("since-issue-5.json"),
+            serde_json::json!([
+                by_lee("i1", "2026-12-04T10:00:00Z"),
+                by_lee("i2", "2026-12-04T10:02:00Z")
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("issue-issue-5.json"),
+            serde_json::json!({"id": "issue-5", "identifier": "APP-5", "number": 5, "title": "Sign-in",
+                "description": null, "status": "done", "project_id": null,
+                "last_activity_at": "2026-12-04T10:02:00Z", "metadata": {roadmap::ITEM_KEY: "sign-in"}})
+            .to_string(),
+        )
+        .unwrap();
+        let ended = Listing::of([&first, &other]);
+        assert_eq!(read(&first, &ended), ["i2"]);
+        assert_eq!(read(&first, &ended), Vec::<String>::new());
+        assert_eq!(read(&other, &ended), Vec::<String>::new());
+        let calls = fs::read_to_string(root.join("calls")).unwrap();
+        assert_eq!(
+            [
+                "issue get issue-5",
+                "issue comment list issue-5",
+                "issue get issue-7"
+            ]
+            .map(|call| calls.matches(call).count()),
+            [2, 2, 0],
+            "{calls}"
+        );
+    }
+
+    #[test]
     fn a_comment_written_while_the_questions_are_read_is_read_the_next_time() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
@@ -1130,11 +1235,11 @@ esac
             active: HashMap::from([("issue-1".to_owned(), active.parse::<Timestamp>().unwrap())]),
             items: Some(HashMap::new()),
         };
-        assert!(listed("2026-12-04T10:01:30.25Z").quiet("issue-1", &seen));
-        assert!(!listed("2026-12-04T10:01:30.250001Z").quiet("issue-1", &seen));
-        assert!(!listed("2026-12-04T10:01:30.249999Z").quiet("issue-1", &seen));
-        assert!(!Listing::default().quiet("issue-1", &seen));
-        assert!(!listed("2026-12-04T10:01:30.25Z").quiet("issue-1", &BTreeMap::new()));
+        assert!(listed("2026-12-04T10:01:30.25Z").quiet("issue-1", None, &seen));
+        assert!(!listed("2026-12-04T10:01:30.250001Z").quiet("issue-1", None, &seen));
+        assert!(!listed("2026-12-04T10:01:30.249999Z").quiet("issue-1", None, &seen));
+        assert!(!Listing::default().quiet("issue-1", None, &seen));
+        assert!(!listed("2026-12-04T10:01:30.25Z").quiet("issue-1", None, &BTreeMap::new()));
     }
 
     #[test]
