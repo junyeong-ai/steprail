@@ -956,7 +956,7 @@ impl StepTools {
         let sharing: Vec<String> =
             work_in_flight::beside(&self.multica, issue, &self.git.repository()?)?
                 .iter()
-                .filter(|other| other.id != issue.id)
+                .filter(|other| work_in_flight::compared(issue, other))
                 .filter_map(|other| {
                     let theirs = match Published::of(other, now) {
                         Published::Current(snapshot) => Some(snapshot),

@@ -292,8 +292,17 @@ pub(crate) fn beside(
     Ok(listed)
 }
 
-/// The unfinished issues other than `issue` of its project and of any project that record the
-/// checkout's repository, with what their branches changed since they left the base branch beside
+/// Whether `other` is compared with `issue` for the paths and scopes they share: it is neither
+/// `issue` nor its parent or one of its sub-issues, which break one piece of work down, such as a
+/// roadmap item and the branches that carry it out.
+pub(crate) fn compared(issue: &Issue, other: &Issue) -> bool {
+    other.id != issue.id
+        && other.parent.as_ref() != Some(&issue.id)
+        && issue.parent.as_ref() != Some(&other.id)
+}
+
+/// The unfinished issues compared with `issue` ([`compared`]) of its project and of any project
+/// that record the checkout's repository, with what their branches changed since they left the base branch beside
 /// what this checkout changed since `base`.
 pub(crate) fn gather(
     multica: &Multica,
@@ -311,7 +320,7 @@ pub(crate) fn gather(
         .collect();
     let others: Vec<Issue> = listed
         .into_iter()
-        .filter(|other| other.id != issue.id)
+        .filter(|other| compared(issue, other))
         .collect();
     let base_branch = base.branch.name();
     let own: BTreeSet<String> = git.changed_since(&base.commit)?.into_iter().collect();
@@ -782,5 +791,47 @@ fn describe_plan(plan: &LatestPlan, key: &IssueKey, text: &mut String) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use steprail_multica::{IssueId, IssueKey, IssueNumber, Priority, StatusKey};
+
+    use super::*;
+
+    fn issue(number: u32, parent: Option<u32>) -> Issue {
+        Issue {
+            id: IssueId::from(format!("issue-{number}").as_str()),
+            key: IssueKey::from(format!("APP-{number}").as_str()),
+            number: IssueNumber::from(number),
+            title: String::new(),
+            description: String::new(),
+            status: StatusKey::todo(),
+            project: None,
+            priority: Priority::None,
+            assignee: None,
+            parent: parent.map(|parent| IssueId::from(format!("issue-{parent}").as_str())),
+            stage: None,
+            blockers: Vec::new(),
+            dependents: None,
+            last_activity_at: None,
+            metadata: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn an_issue_is_compared_with_its_siblings_but_not_with_itself_its_parent_or_its_sub_issues() {
+        let (item, branch, sibling, unrelated) = (
+            issue(5, None),
+            issue(20, Some(5)),
+            issue(21, Some(5)),
+            issue(7, None),
+        );
+        assert!(!compared(&branch, &branch));
+        assert!(!compared(&branch, &item));
+        assert!(!compared(&item, &branch));
+        assert!(compared(&branch, &sibling));
+        assert!(compared(&branch, &unrelated));
     }
 }

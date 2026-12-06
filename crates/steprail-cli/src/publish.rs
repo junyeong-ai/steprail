@@ -35,6 +35,7 @@ use crate::snapshot::{
     self, CheckoutId, Oversized, PathsShown, Published, Scope, ScopesFrom, Snapshot,
 };
 use crate::timeout::Failed;
+use crate::work_in_flight;
 
 /// What a publish is asked to do.
 #[derive(Debug, Clone)]
@@ -425,8 +426,8 @@ impl<'a> Reads<'a> {
         &self.recording
     }
 
-    /// The unfinished issues other than `issue` that its scopes are compared with: those of its
-    /// project, and those of any project that record the repository.
+    /// The unfinished issues that `issue`'s scopes are compared with ([`work_in_flight::compared`]):
+    /// those of its project, and those of any project that record the repository.
     fn beside(&mut self, issue: &Issue) -> Result<Vec<Issue>, MulticaError> {
         let mut others = match &issue.project {
             None => Vec::new(),
@@ -445,7 +446,7 @@ impl<'a> Reads<'a> {
                 others.push(recording.clone());
             }
         }
-        others.retain(|other| other.id != issue.id);
+        others.retain(|other| work_in_flight::compared(issue, other));
         Ok(others)
     }
 
@@ -1978,6 +1979,11 @@ esac
     /// Lists APP-20 among the unfinished issues recording the repository, with a snapshot that
     /// holds and names `scopes` when there are any.
     fn other_issue(root: &Path, scopes: Option<&str>) {
+        other_issue_under(root, scopes, None);
+    }
+
+    /// Lists APP-20 as [`other_issue`] does, as a sub-issue of `parent` when one is given.
+    fn other_issue_under(root: &Path, scopes: Option<&str>, parent: Option<&str>) {
         let metadata = scopes.map_or_else(
             || serde_json::json!({}),
             |scopes| {
@@ -1990,7 +1996,7 @@ esac
             },
         );
         let issue = serde_json::json!({"id": "issue-20", "identifier": "APP-20", "number": 20, "title": "Orders",
-            "description": null, "status": "todo", "project_id": null, "metadata": metadata});
+            "description": null, "status": "todo", "project_id": null, "parent_issue_id": parent, "metadata": metadata});
         fs::write(root.join("others"), format!(", {issue}")).unwrap();
     }
 
@@ -2031,6 +2037,19 @@ esac
             .unwrap();
         let first_post = calls.find("issue comment add issue-20 ").unwrap();
         assert!(first_write < first_post, "{calls}");
+    }
+
+    #[test]
+    fn a_sub_issue_sharing_its_parent_s_scopes_is_not_told_of_them() {
+        let root = tempfile::tempdir().unwrap();
+        let (work_tree, checkout, multica) = checkout(root.path(), CONTRACT);
+        fs::create_dir_all(work_tree.join("src/orders")).unwrap();
+        fs::write(work_tree.join("src/orders/create.rs"), "fn create() {}").unwrap();
+        other_issue_under(root.path(), Some("area:orders"), Some("issue-9"));
+
+        let outcome = publish(&checkout, &multica, &work(false), None, at(0)).unwrap();
+        assert!(!said(&outcome).contains("APP-20"), "{outcome:?}");
+        assert!(published(root.path()).told.is_empty());
     }
 
     #[test]
