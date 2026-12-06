@@ -125,14 +125,19 @@ created: 2026-12-05
 [checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md](checkouts-publish-their-work-to-their-issues-and-issues-tell-each-other-of-shared-scopes-and-questions.md)의
 결정 2번과 3번을 고쳤다.
 
+2026-12-06에 메인테이너는 저장소의 로드맵을 Steprail이 시작 전 이슈로 보드에 보이게 하기로 정했다.
+[roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md](roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md)가
+그 결정이고, 그에 따라 결정 2번을 고쳤다.
+
 ## Decision
 
 1. **커밋과 풀 리퀘스트를 자기 도구로 만드는 저장소는 단계 도구를 커밋하지 않는 것만 등록한다.** `steprail mcp --without-steps`는
    이슈를 잇는 도구와 둘레를 보는 도구만 내놓고, 안내도 커밋은 저장소의 도구를 따르라고 말한다. 등록 파일의 인자이므로 저장소가 정하고
    리뷰하며, 서버는 시작할 때 Multica를 읽지 않는다.
 2. **그런 저장소의 보드는 Multica의 명령으로 움직인다.** 이슈를 만들어 브랜치를 묶고, status를 옮기고, 풀 리퀘스트를 잇고, 사람을
-   기다린다고 알리는 일은 Multica가 이미 가진 자리에서 한다. Steprail은 대기 사유나 풀 리퀘스트 주소를 따로 기록하지 않는다. 같은 사실을
-   두 곳에 적으면 둘이 갈라지고, 스냅숏에 적은 것은 보드 카드에도 받은편지함에도 나타나지 않기 때문이다.
+   기다린다고 알리는 일은 Multica가 이미 가진 자리에서 한다. 로드맵 항목의 이슈만은 일이 시작되기 전에 `steprail roadmap`이 만들고,
+   일을 시작하는 도구는 그 이슈를 찾아 잇는다. Steprail은 대기 사유나 풀 리퀘스트 주소를 따로 기록하지 않는다. 같은 사실을 두 곳에 적으면
+   둘이 갈라지고, 스냅숏에 적은 것은 보드 카드에도 받은편지함에도 나타나지 않기 때문이다.
 3. **저장소의 도구가 읽는 게시 결과는 공개 계약이다.** `steprail publish --format json`이 작업 트리마다 한 일과 그 사유를 내고, 형식은
    버전을 매긴 스키마로 둔다. 쓰지 않고 보이기만 하는 실행(`--dry-run`)은 두지 않는다. 무엇이 나가는지는 경로를 빼는 계약 설정과 그
    결과로 확인한다.
