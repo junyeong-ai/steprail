@@ -57,6 +57,7 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 | 원본 이슈 화면의 중복 표시 | 2026-12-04 dev v0.14.0 | 실행 | `multica issue status <이슈> cancelled --duplicate-of <원본>`으로 닫은 이슈는 원본의 웹 화면 속성 영역의 "관계"에 "중복 항목"으로 키와 제목이 보이고, 원본의 활동에도 남는다. CLI로 읽은 원본의 `issue get`에는 중복 항목의 목록이 없다 |
 | 이슈 번호 | 2026-12-05 소스 v0.14.1 | 코드 | 이슈를 만드는 트랜잭션 안에서 워크스페이스의 카운터를 하나 올려 그 값을 번호로 준다(`IncrementIssueCounter`). 번호는 워크스페이스 안에서 고유하고(`uq_issue_workspace_number`), `identifier`는 워크스페이스의 접두와 그 번호다. 단건과 목록의 모든 응답에서 이슈에 `number`가 있다 |
 | 이슈 목록 | 2026-12-03 소스 v0.14.0, 2026-12-05 dev v0.14.1 | 코드, 실행 | `issue list`는 `--project` 없이 부르면 모든 프로젝트를 돌려준다. 쪽마다 100건이고, JSON의 이슈마다 `project_id`, `status_category`, 담당, `blocked_by`, `last_activity_at`이 있다. 프로젝트가 없는 이슈도 들어온다. guest에게는 속한 프로젝트의 이슈만 오고, 프로젝트가 없는 이슈는 가려진다(`projectaccess.Hidden`). 쉼표로 나눈 `--status`의 목록은 그 status의 이슈만 담는다 |
+| 이슈의 제목과 설명 고치기 | 2026-12-06 dev v0.14.1 | 실행 | `multica issue update <이슈> --title <제목>`과 `--description-stdin`이 제목과 설명을 바꾸고, 타임라인에 `title_changed`(`details`의 `from`, `to`)와 `description_updated` 활동을 남긴다 |
 | 우선순위와 일정 | 2026-11-29 소스 v0.13.0+51 | 코드 | 이슈에 `priority`, `start_date`, `due_date`, 보드 순서(`position`), label이 있고, `issue list`가 이것들로 거르고 정렬한다 |
 | 프로젝트 | 2026-11-29 소스 v0.13.0+51 | 코드 | `multica project progress`와 `overview`가 진척, 주별 추이, 예측, 담당별 분해, 지금 그 프로젝트의 이슈에서 도는 에이전트를 보인다 |
 | 프로젝트 설명 | 2026-12-03 소스 v0.14.0 | 코드 | 그 프로젝트의 모든 에이전트 실행 브리프에 들어간다 |
@@ -199,7 +200,7 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 | PR을 연 신원 | 2026-12-03 dev v0.14.0 | 실행 | 실행이 `gh`로 연 PR의 작성자는 데몬 기기의 `gh` 로그인 계정이다 |
 | PR을 이슈에 잇는 키 | 2026-11-29 소스 v0.13.0+51 | 코드 | PR의 제목이나 브랜치 이름에 이슈 키가 있으면 잇는다. 본문은 `Closes APP-12`처럼 닫는 낱말 바로 뒤의 키만 잇는다. 커밋 메시지는 읽지 않는다. 키는 `(?i)\b([a-z][a-z0-9]{0,9})-(\d+)\b`로 찾고, 접두어는 대소문자 없이 워크스페이스의 것과 맞춘다(`handler/github.go`). 그래서 `steprail/APP-12`는 `APP-12`로 이어진다 |
 | PR을 잇는 데 필요한 것 | 2026-12-03 dev v0.14.0, 2026-12-05 소스 v0.14.1 | 코드, 실행 | Multica는 연동으로 받아 미러한 PR만 이슈에 잇는다. GitHub는 워크스페이스에 연결한 GitHub App과 웹훅 비밀(`GITHUB_WEBHOOK_SECRET`)이, GitLab, Forgejo, Gitea는 토큰 연결과 `MULTICA_VCS_INTEGRATION_ENABLED`가 있어야 한다. 미러한 PR은 위의 키로 저절로 이어지고, `multica issue pull-requests link`로 손으로 잇는다. 미러하지 않은 PR의 link는 CLI가 404를 "is not in this workspace yet"로 알린다(`server/cmd/multica/cmd_issue.go`). 이어진 PR은 `issue pull-requests <이슈>`로만 읽고, 이슈 JSON과 타임라인은 싣지 않는다. GitHub App도 VCS 연결도 없는 워크스페이스(`/api/workspaces/{id}/github/installations`의 `configured: false`)에서는 실행이 연 PR이 이슈에 이어지지 않고 `multica issue pull-requests`가 빈 목록을 준다 |
-| PR이 바꾸는 status | 2026-11-29 소스 v0.13.0+51 | 코드 | 열기, 초안, 리뷰 준비, 병합 없는 닫기는 status를 바꾸지 않는다. 이어진 PR이 모두 병합되면 워크스페이스가 정한 status(기본은 Done)로 옮긴다. 이 변경은 `actor_type`이 `system`이고 `details`에 `source: pr_automation`이 붙는다. 이슈마다 `--pr-auto-complete off`로 끈다. 병합은 실행을 시작하지 않는다. 그 이슈를 기다리던 이슈의 차단은 status 변경의 트리거로 풀린다 |
+| PR이 바꾸는 status | 2026-11-29 소스 v0.13.0+51, 2026-12-06 dev v0.14.1 | 코드, 실행 | 열기, 초안, 리뷰 준비, 병합 없는 닫기는 status를 바꾸지 않는다. 이어진 PR이 모두 병합되면 워크스페이스가 정한 status(기본은 Done)로 옮긴다. 이 변경은 `actor_type`이 `system`이고 `details`에 `source: pr_automation`이 붙는다. 이슈마다 `--pr-auto-complete off`로 끈다. `issue create`에 주면 만들 때 끄고, 타임라인에 `pr_auto_complete_changed`(`details`의 `disabled: true`) 활동이 남는다. 병합은 실행을 시작하지 않는다. 그 이슈를 기다리던 이슈의 차단은 status 변경의 트리거로 풀린다 |
 
 확인하지 않은 것:
 
