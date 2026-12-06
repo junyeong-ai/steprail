@@ -9,6 +9,8 @@ Steprail은 코딩 에이전트가 저장소에 남기는 변경을 믿을 수 �
   통과한 변경만 커밋해 push하고, 이슈에 단계 보고를 남긴다. 일이 끝나면 저장소의 명령으로 풀 리퀘스트를 열고 검토 요약을 남긴다.
 - **checkout과 사람을 가로지르는 일**: 같은 저장소에서 끝나지 않은 다른 이슈와 겹치는 경로, push 전 작업의 게시와 범위 알림, 다른 이슈에
   묻는 문의, 세션이 아직 읽지 않은 이슈의 새 댓글.
+- **git을 따르는 보드**: 저장소의 로드맵 항목을 시작 전 이슈로 보드에 둔다(`steprail roadmap`). 커밋을 자기 도구로 하는 저장소의 이슈는
+  작업 동사로 단계를 옮기거나(`steprail work`), 저장소가 브랜치마다 낸 사실대로 맞춘다(`steprail branches`).
 - **래퍼**(`steprail-claude`, `steprail-codex`): 사람 없이 Multica 에이전트에게 맡긴 이슈를 샌드박스 안의 에이전트 CLI로 돌린다.
 
 하지 않는 일도 정해져 있다. 이슈, 배정, 받은편지함, 알림은 Multica가 맡는다. 검사, 합치기, 리뷰 절차, 커밋 규약은 저장소의 것이고,
@@ -23,7 +25,7 @@ Steprail은 저장소 계약 `steprail.toml`이 선언한 명령을 부를 뿐�
   커밋 트레일러를 저장소 계약으로 넘긴다. 그런 저장소가 Steprail에서 얻는 것은 clone과 사람을 넘는 일이다. 이 경계는
   [결정 기록](docs/decisions/steprail-owns-what-crosses-checkouts-people-and-repositories-and-replaces-no-repository-engineering.md)이 정한다.
 - 커밋과 풀 리퀘스트까지 자기 도구로 만드는 저장소는 단계 도구 가운데 커밋하지 않는 것만 등록하고(`steprail mcp --without-steps`),
-  보드는 Multica의 명령으로, push 전의 작업은 `steprail publish`로 나눈다. 그 길은
+  보드는 작업 동사나 브랜치 사실로, push 전의 작업은 `steprail publish`로 나눈다. 그 길은
   [안내서](docs/guides/local-sessions.md#저장소의-도구가-커밋하는-흐름)에 있다.
 
 ## 필요한 것
