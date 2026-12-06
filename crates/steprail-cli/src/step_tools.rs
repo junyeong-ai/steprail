@@ -295,6 +295,10 @@ pub(crate) enum StepError {
     )]
     BranchNotMade { key: IssueKey, cause: BranchError },
     #[error(
+        "Multica gave no issue titled \"{title}\": {cause}\nWhile an unfinished issue of the project has that title, Multica creates no other and names that one: call open_issue with its key if it is this work, or create_issue with another title"
+    )]
+    NotCreated { title: String, cause: MulticaError },
+    #[error(
         "the checkout is on `{branch}` for {key}, but the issue could not record it: {cause}\ncall open_issue with {key} and the branch `{branch}` once that is fixed"
     )]
     BranchNotRecorded {
@@ -491,15 +495,21 @@ impl StepTools {
             )?;
         }
         let person = self.multica.signed_in_user()?;
-        let issue = self.multica.create_issue(&NewIssue {
-            title,
-            description,
-            project: project.id.as_ref(),
-            parent: None,
-            assignee: Some(NewAssignee::Member(&person.id)),
-            status: None,
-            on_pull_request_merge: None,
-        })?;
+        let issue = self
+            .multica
+            .create_issue(&NewIssue {
+                title,
+                description,
+                project: project.id.as_ref(),
+                parent: None,
+                assignee: Some(NewAssignee::Member(&person.id)),
+                status: None,
+                on_pull_request_merge: None,
+            })
+            .map_err(|cause| StepError::NotCreated {
+                title: title.to_owned(),
+                cause,
+            })?;
         let not_made = |cause| StepError::BranchNotMade {
             key: issue.key.clone(),
             cause,
@@ -2624,7 +2634,8 @@ mod tests {
     /// when there is one, else `timeline.json`, adding a line to the file `edit-on-read` names
     /// first when there is one. It reads a squad as `squad.json` and its members as
     /// `squad-members.json`. It creates APP-13 in project-3, keeping the
-    /// description in `created`, and keeps the arguments of each metadata write in
+    /// description in `created`, or refuses as Multica refuses a title an unfinished issue has while
+    /// `refuse-create` is beside it, and keeps the arguments of each metadata write in
     /// `metadata-args`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 ASSIGNEE='"assignee_type": "member", "assignee_id": "kim"'
@@ -2640,6 +2651,7 @@ case "$1 $2" in
       *) printf '%s' "$APP_12" ;;
     esac ;;
   "issue create")
+    [ -f "$(dirname "$0")/refuse-create" ] && { echo "Active duplicate issue exists: APP-12 Sign-in (status: todo)." >&2; exit 1; }
     printf '%s\n' "$@" > "$(dirname "$0")/create-args"
     cat > "$(dirname "$0")/created"
     printf '%s' '{"id": "issue-13", "identifier": "APP-13", "number": 13, "title": "Reset", "description": null, "status": "todo", "project_id": "project-3"}' ;;
@@ -5011,6 +5023,23 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
                 .unwrap()
                 .contains("\n--assignee-id\nkim\n"),
             "the issue a local session creates is the signed-in person's"
+        );
+    }
+
+    #[test]
+    fn a_title_multica_refuses_to_create_again_is_answered_with_how_to_link_its_issue() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work, tools) = checkout(root.path(), "version = 0\n");
+        fs::write(root.path().join("refuse-create"), "").unwrap();
+        let refused = tools
+            .create_issue("Sign-in", "Sign in with a password.", "app", None)
+            .unwrap_err();
+        assert!(matches!(refused, StepError::NotCreated { .. }), "{refused}");
+        assert!(
+            refused
+                .to_string()
+                .contains("call open_issue with its key if it is this work"),
+            "{refused}"
         );
     }
 
