@@ -228,7 +228,8 @@ timeout = "1m"
   이름은 `STEPRAIL_BASE_BRANCH`로 받는다. 로드맵은 그 커밋에서 읽는다(`git show "$STEPRAIL_BASE_BRANCH_HEAD:<경로>"`). 이 선언도 그
   커밋의 계약에서 읽으므로, 브랜치가 고친 명령은 기준 브랜치에 들어간 뒤에야 쓰인다.
 - 표준 입력으로는 Steprail이 끝나지 않은 이슈로 두고 있는 항목의 키를 한 줄에 하나씩 받는다.
-- 표준 출력으로는 공개 계약 `steprail-roadmap-items.v0`를 낸다(`steprail schema steprail-roadmap-items.v0.schema.json`).
+- 표준 출력으로는 공개 계약 `steprail-roadmap-items.v1`을 낸다(`steprail schema steprail-roadmap-items.v1.schema.json`). 맨 위의 `version`은
+  1이다.
   - 로드맵이 계획하는 항목마다 `planned`로 `key`, `title`, `source`(원본의 http나 https 주소)를 내고, 고를 수 있는 `summary`(Markdown),
     `scopes`, `refs`를 더한다.
   - 받은 키 가운데 로드맵이 더는 계획하지 않는 것마다 `done`(끝남), `dropped`(철회), `unknown`(모름) 가운데 하나를 `key`와 함께 낸다.
@@ -242,7 +243,7 @@ timeout = "1m"
 - 명령이 실패하거나, 형식에 맞지 않는 것을 내거나, 받은 키 가운데 하나라도 답하지 않으면 아무것도 쓰지 않는다.
 
 ```json
-{"items": [
+{"version": 1, "items": [
   {"state": "planned", "key": "sign-in", "title": "로그인", "source": "https://example.com/acme/app/blob/main/ROADMAP.md#sign-in",
    "summary": "이메일로 로그인한다.", "scopes": ["api:auth"], "refs": ["plan-auth"]},
   {"state": "done", "key": "export"}

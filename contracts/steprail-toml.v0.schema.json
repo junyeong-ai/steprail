@@ -191,7 +191,7 @@
     },
     "RoadmapCommand": {
       "additionalProperties": false,
-      "description": "The command that prints the repository's roadmap items. `steprail roadmap` runs it at the\ncheckout's root, outside any sandbox, after fetching the base branch, and reads this command\nfrom the contract the base branch holds at that commit, which it names in\n`STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`: the command\nreads the roadmap there too. Its standard input lists the keys of the items whose issues are\nunfinished, one to a line. It prints `steprail-roadmap-items.v0`: every item the roadmap plans,\nand for each key it was given that the roadmap no longer plans, whether that item was done,\ndropped or is unknown. When it fails, prints what does not fit, or leaves a key it was given\nunanswered, nothing is written.",
+      "description": "The command that prints the repository's roadmap items. `steprail roadmap` runs it at the\ncheckout's root, outside any sandbox, after fetching the base branch, and reads this command\nfrom the contract the base branch holds at that commit, which it names in\n`STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`: the command\nreads the roadmap there too. Its standard input lists the keys of the items whose issues are\nunfinished, one to a line. It prints `steprail-roadmap-items.v1`: every item the roadmap plans,\nand for each key it was given that the roadmap no longer plans, whether that item was done,\ndropped or is unknown. When it fails, prints what does not fit, or leaves a key it was given\nunanswered, nothing is written.",
       "properties": {
         "run": {
           "$ref": "#/$defs/Run",

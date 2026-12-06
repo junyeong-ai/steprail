@@ -9,6 +9,9 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 #[schemars(title = "steprail roadmap items")]
 pub struct RoadmapItems {
+    /// The format version. This version of Steprail reads `1`.
+    #[schemars(extend("const" = RoadmapItems::VERSION))]
+    pub version: i64,
     /// One entry per key.
     pub items: Vec<RoadmapItem>,
 }
@@ -20,20 +23,23 @@ pub enum RoadmapItem {
     /// The roadmap plans it: its issue is created, or brought to it while the issue records no
     /// branch.
     Planned(PlannedItem),
-    /// The roadmap finished it: its issue is moved to `done`.
+    /// The roadmap finished it: its issue is moved to `done`, where it stays if the key comes back.
     Done {
         /// The key it was given.
         #[schemars(regex(pattern = r"^\S+$"))]
         key: String,
     },
-    /// The roadmap gave it up: its issue is moved to `cancelled`.
+    /// The roadmap gave it up: its issue is moved to `cancelled`, and reopened if the key comes back
+    /// while it records no branch.
     Dropped {
         /// The key it was given.
         #[schemars(regex(pattern = r"^\S+$"))]
         key: String,
     },
     /// The roadmap no longer plans it, and the repository cannot tell whether it was done or
-    /// dropped: its issue is left as it is, and the run says so.
+    /// dropped, as when it took the item off until it is scheduled again: its issue is left as it
+    /// is, and a note on it asks people to close it, once. If the key comes back, the issue is
+    /// reopened however people closed it, while it records no branch.
     Unknown {
         /// The key it was given.
         #[schemars(regex(pattern = r"^\S+$"))]
@@ -45,8 +51,8 @@ pub enum RoadmapItem {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedItem {
-    /// Its key, text without whitespace that the repository keeps while the item is on its
-    /// roadmap: the item's issue is found by it.
+    /// Its key, text without whitespace that names the item for good: the item's issue is found by
+    /// it, and a key that comes back to the roadmap names the item that left it.
     #[schemars(regex(pattern = r"^\S+$"))]
     pub key: String,
     /// The title of its issue, one line.
@@ -88,22 +94,60 @@ pub enum RoadmapItemsError {
     /// Not valid JSON, or not this shape. The message carries the location.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// `version` is absent or not an integer.
+    #[error("`version` must be an integer; this Steprail reads version {reads}")]
+    MissingVersion {
+        /// The version this crate reads.
+        reads: i64,
+    },
+    /// The output is in a version this crate does not read.
+    #[error(
+        "version {found} is not one this Steprail reads ({reads}); install the Steprail that reads it"
+    )]
+    UnsupportedVersion {
+        /// The version printed.
+        found: i64,
+        /// The version this crate reads.
+        reads: i64,
+    },
     /// The items break the format's rules. Every problem is listed.
     #[error("{}", .0.join("\n"))]
     Invalid(Vec<String>),
 }
 
 impl RoadmapItems {
-    /// The format version, which names the rendered schema.
-    pub const VERSION: i64 = 0;
+    /// The format version this crate reads, which names the rendered schema.
+    pub const VERSION: i64 = 1;
 
-    /// Parses and checks what a roadmap command printed. Whether it answers every key it was given
-    /// and whether its scopes have the contract's prefixes is for the caller, which knows both.
+    /// Parses and checks what a roadmap command printed. The version is read before anything else,
+    /// so output in a newer version is reported as newer rather than as unknown fields. Whether it
+    /// answers every key it was given and whether its scopes have the contract's prefixes is for the
+    /// caller, which knows both.
     ///
     /// # Errors
     ///
-    /// Returns the JSON error with its location, or every rule the items break.
+    /// Returns the JSON error with its location, a version this crate does not read, or every rule
+    /// the items break.
     pub fn parse(text: &str) -> Result<Self, RoadmapItemsError> {
+        let versioned: Versioned = serde_json::from_str(text)?;
+        match versioned
+            .version
+            .as_ref()
+            .and_then(serde_json::Value::as_i64)
+        {
+            None => {
+                return Err(RoadmapItemsError::MissingVersion {
+                    reads: Self::VERSION,
+                });
+            }
+            Some(found) if found != Self::VERSION => {
+                return Err(RoadmapItemsError::UnsupportedVersion {
+                    found,
+                    reads: Self::VERSION,
+                });
+            }
+            Some(_) => {}
+        }
         let items: Self = serde_json::from_str(text)?;
         let mut problems = Vec::new();
         let mut keys = BTreeSet::new();
@@ -138,6 +182,12 @@ impl RoadmapItems {
     pub fn schema_file() -> String {
         format!("steprail-roadmap-items.v{}.schema.json", Self::VERSION)
     }
+}
+
+/// Only the version of what a roadmap command printed, read before the rest.
+#[derive(Deserialize)]
+struct Versioned {
+    version: Option<serde_json::Value>,
 }
 
 impl PlannedItem {
@@ -180,7 +230,7 @@ mod tests {
     #[test]
     fn items_are_told_apart_by_their_state_and_planned_ones_keep_what_their_issues_show() {
         let items = RoadmapItems::parse(
-            r#"{"items": [
+            r#"{"version": 1, "items": [
                 {"state": "planned", "key": "sign-in", "title": "Sign-in", "source": "https://example.com/roadmap.md#sign-in",
                  "summary": "Let people sign in.", "scopes": ["api:auth"], "refs": ["plan-auth"]},
                 {"state": "planned", "key": "reset", "title": "Reset", "source": "https://example.com/roadmap.md#reset"},
@@ -209,7 +259,7 @@ mod tests {
     #[test]
     fn items_that_break_the_format_are_refused_together_and_an_unknown_field_alone() {
         let Err(RoadmapItemsError::Invalid(problems)) = RoadmapItems::parse(
-            r#"{"items": [
+            r#"{"version": 1, "items": [
                 {"state": "planned", "key": "sign in", "title": " ", "source": "ftp://example.com", "scopes": ["api: auth"], "refs": [""]},
                 {"state": "done", "key": "export"},
                 {"state": "dropped", "key": "export"}
@@ -229,9 +279,9 @@ mod tests {
             ]
         );
         for unknown in [
-            r#"{"items": [{"state": "done", "key": "export", "title": "Export"}]}"#,
-            r#"{"items": [{"state": "planned", "key": "x", "title": "X", "source": "https://example.com", "owner": "kim"}]}"#,
-            r#"{"items": [{"state": "started", "key": "x"}]}"#,
+            r#"{"version": 1, "items": [{"state": "done", "key": "export", "title": "Export"}]}"#,
+            r#"{"version": 1, "items": [{"state": "planned", "key": "x", "title": "X", "source": "https://example.com", "owner": "kim"}]}"#,
+            r#"{"version": 1, "items": [{"state": "started", "key": "x"}]}"#,
         ] {
             assert!(
                 matches!(
@@ -239,6 +289,30 @@ mod tests {
                     Err(RoadmapItemsError::Json(_))
                 ),
                 "{unknown}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_version_is_read_first_so_output_without_it_or_newer_is_told_apart_from_a_wrong_shape() {
+        for (printed, refused) in [
+            (
+                r#"{"items": []}"#,
+                "`version` must be an integer; this Steprail reads version 1",
+            ),
+            (
+                r#"{"version": "1", "items": []}"#,
+                "`version` must be an integer; this Steprail reads version 1",
+            ),
+            (
+                r#"{"version": 2, "items": [{"state": "deferred", "key": "x"}], "order": []}"#,
+                "version 2 is not one this Steprail reads (1); install the Steprail that reads it",
+            ),
+        ] {
+            assert_eq!(
+                RoadmapItems::parse(printed).unwrap_err().to_string(),
+                refused,
+                "{printed}"
             );
         }
     }

@@ -864,8 +864,10 @@ mod tests {
         git(&board.work, &["switch", "--quiet", BRANCH]);
     }
 
+    /// Has the roadmap command print `items`, in the format's version.
     fn items(board: &Board, items: &serde_json::Value) {
-        fs::write(board.root.path().join("items"), items.to_string()).unwrap();
+        let printed = json!({"version": RoadmapItems::VERSION, "items": items});
+        fs::write(board.root.path().join("items"), printed.to_string()).unwrap();
     }
 
     fn planned(key: &str, title: &str) -> serde_json::Value {
@@ -896,10 +898,7 @@ mod tests {
         sign_in["summary"] = json!("Let people sign in.\n");
         sign_in["scopes"] = json!(["unit:auth"]);
         sign_in["refs"] = json!(["plan-auth"]);
-        items(
-            &board,
-            &json!({"items": [sign_in, planned("reset", "Reset")]}),
-        );
+        items(&board, &json!([sign_in, planned("reset", "Reset")]));
 
         assert_eq!(
             kept(&board, true).unwrap().to_string(),
@@ -959,10 +958,7 @@ mod tests {
         let mut sign_in = planned("sign-in", "Sign-in");
         sign_in["scopes"] = json!(["unit:auth"]);
         sign_in["refs"] = json!(["plan-auth"]);
-        items(
-            &board,
-            &json!({"items": [sign_in, planned("reset", "Reset")]}),
-        );
+        items(&board, &json!([sign_in, planned("reset", "Reset")]));
         said(&board);
         fs::write(
             board
@@ -975,7 +971,10 @@ mod tests {
 
         items(
             &board,
-            &json!({"items": [planned("sign-in", "Sign-in form"), planned("reset", "Reset password")]}),
+            &json!([
+                planned("sign-in", "Sign-in form"),
+                planned("reset", "Reset password")
+            ]),
         );
         assert_eq!(
             said(&board),
@@ -1000,7 +999,7 @@ mod tests {
         let writes = board.writes();
         let mut outside = planned("sign-in", "Sign-in form");
         outside["scopes"] = json!(["api:auth"]);
-        items(&board, &json!({"items": [outside]}));
+        items(&board, &json!([outside]));
         let refused = kept(&board, false).unwrap_err().to_string();
         assert!(
             refused.contains("`reset` was given as a tracked key but is not answered")
@@ -1011,17 +1010,14 @@ mod tests {
 
         items(
             &board,
-            &json!({"items": [{"state": "done", "key": "sign-in"}, {"state": "dropped", "key": "reset"}]}),
+            &json!([{"state": "done", "key": "sign-in"}, {"state": "dropped", "key": "reset"}]),
         );
         assert_eq!(
             said(&board),
             "`sign-in`: moved APP-20 to `done`.\n`reset`: moved APP-21 to `cancelled`.\n"
         );
 
-        items(
-            &board,
-            &json!({"items": [planned("sign-in", "Sign-in form")]}),
-        );
+        items(&board, &json!([planned("sign-in", "Sign-in form")]));
         assert_eq!(
             said(&board),
             "`sign-in`: the roadmap plans it, but APP-20 is `done`, so no other issue is created: move APP-20 back, or take the item off the roadmap.\n"
@@ -1047,7 +1043,7 @@ mod tests {
         .unwrap();
         items(
             &board,
-            &json!({"items": [planned("sign-in", "Sign-in"), planned("reset", "Reset"), {"state": "unknown", "key": "recover"}]}),
+            &json!([planned("sign-in", "Sign-in"), planned("reset", "Reset"), {"state": "unknown", "key": "recover"}]),
         );
 
         let kept = kept(&board, false).unwrap();

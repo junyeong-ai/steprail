@@ -272,7 +272,7 @@ impl ScopesCommand {
 /// from the contract the base branch holds at that commit, which it names in
 /// `STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`: the command
 /// reads the roadmap there too. Its standard input lists the keys of the items whose issues are
-/// unfinished, one to a line. It prints `steprail-roadmap-items.v0`: every item the roadmap plans,
+/// unfinished, one to a line. It prints `steprail-roadmap-items.v1`: every item the roadmap plans,
 /// and for each key it was given that the roadmap no longer plans, whether that item was done,
 /// dropped or is unknown. When it fails, prints what does not fit, or leaves a key it was given
 /// unanswered, nothing is written.

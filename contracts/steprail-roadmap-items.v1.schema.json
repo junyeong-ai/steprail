@@ -8,7 +8,7 @@
           "description": "The roadmap plans it: its issue is created, or brought to it while the issue records no\nbranch.",
           "properties": {
             "key": {
-              "description": "Its key, text without whitespace that the repository keeps while the item is on its\nroadmap: the item's issue is found by it.",
+              "description": "Its key, text without whitespace that names the item for good: the item's issue is found by\nit, and a key that comes back to the roadmap names the item that left it.",
               "pattern": "^\\S+$",
               "type": "string"
             },
@@ -62,7 +62,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The roadmap finished it: its issue is moved to `done`.",
+          "description": "The roadmap finished it: its issue is moved to `done`, where it stays if the key comes back.",
           "properties": {
             "key": {
               "description": "The key it was given.",
@@ -82,7 +82,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The roadmap gave it up: its issue is moved to `cancelled`.",
+          "description": "The roadmap gave it up: its issue is moved to `cancelled`, and reopened if the key comes back\nwhile it records no branch.",
           "properties": {
             "key": {
               "description": "The key it was given.",
@@ -102,7 +102,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The roadmap no longer plans it, and the repository cannot tell whether it was done or\ndropped: its issue is left as it is, and the run says so.",
+          "description": "The roadmap no longer plans it, and the repository cannot tell whether it was done or\ndropped, as when it took the item off until it is scheduled again: its issue is left as it\nis, and a note on it asks people to close it, once. If the key comes back, the issue is\nreopened however people closed it, while it records no branch.",
           "properties": {
             "key": {
               "description": "The key it was given.",
@@ -133,9 +133,16 @@
         "$ref": "#/$defs/RoadmapItem"
       },
       "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "description": "The format version. This version of Steprail reads `1`.",
+      "format": "int64",
+      "type": "integer"
     }
   },
   "required": [
+    "version",
     "items"
   ],
   "title": "steprail roadmap items",

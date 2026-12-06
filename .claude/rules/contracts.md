@@ -18,22 +18,25 @@ owns them, and harness tools read the schemas under `contracts/`
   `contracts/` holds a file no type renders.
 - **v0 may change incompatibly.** From v1, a major version only gains optional fields and new variants an
   older reader can ignore; anything else is a new major version, rendered to a new file. The publish and
-  work reports are v1, and so is what tooling relies on beside them (exit statuses, `--branch`, the
-  arguments, `steprail schema`): `docs/guides/local-sessions.md` § 저장소의 도구가 기대는 약속 lists it.
+  work reports and the roadmap items are v1, and so is what tooling relies on beside them (exit
+  statuses, `--branch`, the arguments, the roadmap command's input, `steprail schema`):
+  `docs/guides/local-sessions.md` § 저장소의 도구가 기대는 약속 lists it. For a format a repository's
+  command prints, an older reader is an older adapter: Steprail goes on accepting all it printed.
 - **Release notes name every change to a v1 contract**: a field or value added, and a schema narrowed to
   what that version already prints.
 - **A format Steprail reads from history stays readable in every version it had.** The repository contract
   is read at the base commit, trailers from commits already made, and a picture manifest from the base
   commit's evidence command; none of them can be rewritten, so a new major version is read beside the
   earlier ones, never in their place.
-- **A report's major version leaves in a later release than its successor arrives.** Tooling reads what
-  the installed release prints, so the release that brings a new major version still offers the old one,
-  and the notes of a release say so when the next one drops it.
+- **A v1 format's major version leaves in a later release than its successor arrives.** Tooling reads
+  what the installed release prints, and a repository's command prints what the installed release reads,
+  so the release that brings a new major version still offers or reads the old one, and the notes of a
+  release say so when the next one drops it.
 - **Add a field when the milestone that reads it lands**, not before. Lists are arrays of tables, so an
   entry can gain a field within a major version.
 - Every field and variant has a doc comment; it becomes the schema description editors show.
 - A value with its own format is a type that checks it as it is read (`Run`, `Timeout`, `WritablePath`),
   so the error carries its location. Rules across fields are checked after parsing and reported together.
 - What Steprail reads refuses unknown keys. `version` is read before anything else, so a newer file is
-  reported as newer rather than as unknown keys. What it writes, the publish and work reports, carry their
-  `version` for their readers.
+  reported as newer rather than as unknown keys. The v1 formats carry their `version`: the publish and
+  work reports for their readers, and the roadmap items for Steprail.
