@@ -3,12 +3,13 @@ use serde::Serialize;
 
 /// What `steprail work <verb> --format json` prints on its standard output: what one call did to
 /// the issue the checkout's branch records. A call that could not read the checkout prints nothing
-/// here and says why on its standard error. The exit status is not zero when the call failed.
+/// here and says why on its standard error. The exit status is 1 when the call failed, and 0
+/// otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[schemars(title = "Steprail work report")]
 pub struct WorkReport {
     /// The version of this format.
-    #[schemars(extend("const" = 0))]
+    #[schemars(extend("const" = 1))]
     pub version: i64,
     /// What the call did.
     #[serde(flatten)]
@@ -17,7 +18,7 @@ pub struct WorkReport {
 
 impl WorkReport {
     /// The format version, which names the rendered schema.
-    pub const VERSION: i64 = 0;
+    pub const VERSION: i64 = 1;
 
     /// The report of `outcome`.
     #[must_use]

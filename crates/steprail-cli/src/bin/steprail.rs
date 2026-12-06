@@ -45,7 +45,7 @@ enum Command {
     /// leaves at most one comment for the people following it; called again with the same values,
     /// it writes nothing new.
     Work(steprail_cli::WorkArgs),
-    /// Print the JSON Schema of a public contract, such as `steprail-publish.v0.schema.json` for
+    /// Print the JSON Schema of a public contract, such as `steprail-publish.v1.schema.json` for
     /// what `steprail publish --format json` prints, as this installation reads or writes it.
     /// Without a name, list the schemas it knows.
     Schema(steprail_cli::SchemaArgs),

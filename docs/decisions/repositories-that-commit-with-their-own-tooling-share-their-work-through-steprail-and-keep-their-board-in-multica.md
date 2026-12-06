@@ -173,7 +173,7 @@ created: 2026-12-05
   작업 동사가 옮긴 status와 단계마다 단 댓글이다.
 - GitHub App을 워크스페이스에 연결하기 전에는 풀 리퀘스트가 이슈에 이어지지 않는다. 그동안 주소는 `steprail work review`가 이슈 댓글로
   남긴다.
-- 공개 계약에 게시 결과(`contracts/steprail-publish.v0.schema.json`)가 더해지고, 저장소 계약에 `[snapshot] paths`가 더해진다.
+- 공개 계약에 게시 결과가 더해지고, 저장소 계약에 `[snapshot] paths`가 더해진다.
 - 범위 명령이 느린 저장소는 작업 트리 수에 비례해 게시가 길어진다. 게시 주기는 그 시간보다 길게 둔다.
 
 ## Alternatives

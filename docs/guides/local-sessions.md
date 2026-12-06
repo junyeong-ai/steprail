@@ -172,9 +172,8 @@ steprail publish --valid-for 20m
   작업 트리는 게시할 것이 없다고 말한다. 한 작업 트리가 실패해도 나머지는 게시하고, 명령은 실패로 끝난다. `--issue`, `--take-over`,
   `--clear`, `--planned`, `--branch`는 작업 트리 하나에만 쓴다.
 - 저장소의 도구가 결과를 읽으려면 `--format json`을 준다. 작업 트리마다 게시함(`published`), 바뀌지 않음(`unchanged`), 지움(`cleared`),
-  예정 범위의 선언(`planned`), 건너뜀(`skipped`)과 그 사유, 실패(`failed`)와 그 사유, 범위 알림에 한 일을 JSON 한 줄로 출력한다. 형식은 공개 계약이고, 스키마는
-  `contracts/steprail-publish.v0.schema.json`이며 설치한 버전의 것은 `steprail schema steprail-publish.v0.schema.json`이 출력한다. 실패한 작업 트리가 있으면 결과를 출력한 뒤 0이 아닌 종료 상태로 끝난다. git 저장소
-  밖처럼 작업 트리를 하나도 시도하지 못하면 아무것도 출력하지 않고, 표준 오류에 이유를 쓴다.
+  예정 범위의 선언(`planned`), 건너뜀(`skipped`)과 그 사유, 실패(`failed`)와 그 사유, 범위 알림에 한 일을 JSON 한 줄로 출력한다. 형식은 공개 계약
+  `steprail-publish.v1`이고, 도구가 기대도 되는 것은 [저장소의 도구가 기대는 약속](#저장소의-도구가-기대는-약속)에 있다.
 
 범위는 저장소가 정한다. 범위를 내는 명령과 스냅숏에서 경로를 빼는 설정은
 [계약](repository-contract.md#범위와-스냅숏-선언하기)에 선언한다.
@@ -309,7 +308,7 @@ steprail publish --issue APP-12 --planned unit:payments/refunds unit:payments/le
 | 착지하거나 철회한다 | `steprail work land` 또는 `drop`이 스냅숏과 범위 알림을 거둔 뒤 `done`이나 `cancelled`로 옮긴다. `work start`가 만들거나 이은 이슈는 Multica의 풀 리퀘스트 자동 완료를 꺼 두므로, 병합으로 이슈가 닫히지 않고 `land`가 닫는다 |
 | 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 `steprail work review --pull-request <URL>`의 댓글이 주소를 남긴다 |
 | 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글과 이 checkout이 읽지 않은 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다([지켜보고 방향 바꾸기](#지켜보고-방향-바꾸기)) |
-| 게시와 동사의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기))과 `steprail work --format json`. 동사의 결과는 만듦(`created`), 옮김(`moved`), 그대로(`unchanged`), 옮기지 않음(`left`, 그 사유), 쓰지 않음(`skipped`, 그 사유), 실패(`failed`) 가운데 하나이고, 스키마는 `steprail schema steprail-work.v0.schema.json`이 출력한다. 실패하면 결과를 출력한 뒤 0이 아닌 종료 상태로 끝난다 |
+| 게시와 동사의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기))과 `steprail work --format json`. 동사의 결과는 만듦(`created`), 옮김(`moved`), 그대로(`unchanged`), 옮기지 않음(`left`, 그 사유), 쓰지 않음(`skipped`, 그 사유), 실패(`failed`) 가운데 하나이고, 형식은 공개 계약 `steprail-work.v1`이다([저장소의 도구가 기대는 약속](#저장소의-도구가-기대는-약속)) |
 
 `steprail publish --all`은 작업 트리 수만큼 Multica를 부르지 않는다. 하지만 작업 트리마다 git으로 바뀐 경로를 읽고, 계약의 `[scopes]`
 명령을 바뀐 것이 없어도 한 번 돌린다. 범위를 비교하는 일이 게시마다 돌기 때문이다. 작업 트리는 차례로 게시하므로, 한 번의 게시에 걸리는
@@ -326,6 +325,31 @@ Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사
 | 이슈를 만드는 중의 영수증 | git 공통 디렉터리의 `steprail/work-start/` | `work start`가 이슈를 만들고 브랜치를 기록하는 사이에만 있다. 남아 있으면 그 사이에 멈춘 것이고, 다음 `start`가 그 이슈를 이어받는다. 이슈가 만들어졌는지 모를 때는 `start`가 새로 만들지 않고 멈추며, 보드에 없으면 지우라고 알린다. 지우면 다음 `start`가 새 이슈를 만든다 |
 | 읽은 자리 | git 공통 디렉터리의 `steprail/new-comments/` | 이슈마다 마지막 플랜 리비전, 단계 보고, 검토 요약 뒤부터 다시 읽는다 |
 | 기준 커밋의 사진 | git 공통 디렉터리의 `steprail/pictures` | 다음 단계 보고가 기준 커밋의 사진을 다시 찍는다 |
+
+## 저장소의 도구가 기대는 약속
+
+`steprail publish --format json`과 `steprail work --format json`이 내는 결과는 공개 계약 `steprail-publish.v1`과 `steprail-work.v1`이다.
+도구는 Steprail의 릴리스 번호를 정확히 묶지 않고, 이 계약 이름과 기대는 동작이 처음 들어온 릴리스를 하한으로 삼는다. 같은 이름 아래에서는
+아래가 바뀌지 않는다.
+
+- 결과의 형식은 설치한 버전의 `steprail schema steprail-publish.v1.schema.json`과 `steprail schema steprail-work.v1.schema.json`이
+  출력하는 스키마다. 새로 더해지는 것은 선택 필드와 새 `outcome`, `reason` 값뿐이다. 그래서 도구는 모르는 필드는 건너뛰고, 모르는
+  `outcome`과 `reason`은 실패가 아니라 모르는 결과로 다룬다.
+- 종료 상태는 다음과 같다.
+  - 0: 실패가 없을 때다. 건너뜀(`skipped`)도 여기에 든다.
+  - 1: 실패다. 결과를 출력한 뒤에는 그 안에 `failed`가 있거나, 게시에서는 범위 알림의 `notices.failed`가 있다. checkout을 읽지 못해
+    아무것도 출력하지 못했으면 표준 오류에 이유를 쓴다.
+  - 2: 인자를 잘못 준 것이다.
+  - 128+신호: SIGTERM, SIGINT, SIGHUP을 받아서, 돌리던 명령을 그것이 띄운 프로세스까지 끝내고 끝났다는 뜻이다.
+- `--branch <브랜치>`를 주면 checkout이 그 브랜치에 있을 때만 쓴다. 다른 브랜치면 `skipped`의 `other_branch`(`expected`, `current`)로,
+  분리된 HEAD면 `detached`로 끝나고 아무것도 쓰지 않는다.
+- 같은 값으로 다시 부른 `work`의 동사는 새로 쓰는 것이 없다. 도구는 매 회차 지금의 단계로 불러도 된다.
+- `publish`와 `work`의 지금 인자는 같은 뜻으로 남고, 새 인자만 더해진다.
+- `steprail schema`는 인자 없이 부르면 아는 스키마 파일 이름을 한 줄에 하나씩 출력하고, 이름을 주면 그 스키마를 출력한다. 모르는
+  이름이면 아는 이름을 대며 1로 끝난다.
+
+이 가운데 하나라도 깨야 하면 계약 이름을 올려 새 파일(`v2`)로 낸다. 같은 이름 아래에서 더한 필드와 값, 그리고 그 버전이 내는 값은 그대로
+두고 스키마만 좁힌 변경은 릴리스 노트에 한 줄씩 적는다. 저장소 계약, 트레일러, 사진 목록은 아직 `v0`이라 호환되지 않게 바뀔 수 있다.
 
 ## 세션 밖 사람이 읽는 이슈
 

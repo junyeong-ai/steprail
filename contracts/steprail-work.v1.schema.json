@@ -102,7 +102,7 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "What `steprail work <verb> --format json` prints on its standard output: what one call did to\nthe issue the checkout's branch records. A call that could not read the checkout prints nothing\nhere and says why on its standard error. The exit status is not zero when the call failed.",
+  "description": "What `steprail work <verb> --format json` prints on its standard output: what one call did to\nthe issue the checkout's branch records. A call that could not read the checkout prints nothing\nhere and says why on its standard error. The exit status is 1 when the call failed, and 0\notherwise.",
   "oneOf": [
     {
       "description": "`steprail work start` created the issue, in the status it asks for, and recorded the branch.",
@@ -309,7 +309,7 @@
   ],
   "properties": {
     "version": {
-      "const": 0,
+      "const": 1,
       "description": "The version of this format.",
       "format": "int64",
       "type": "integer"

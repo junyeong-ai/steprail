@@ -218,7 +218,7 @@ enum ReportFormat {
     /// Sentences, for a person or a hook that hands them to a session.
     Text,
     /// The report on one line, for the repository's tooling: a public contract whose schema
-    /// `steprail schema` prints (`steprail-publish.v0.schema.json`, `steprail-work.v0.schema.json`).
+    /// `steprail schema` prints (`steprail-publish.v1.schema.json`, `steprail-work.v1.schema.json`).
     Json,
 }
 
@@ -599,7 +599,7 @@ pub fn work(args: &WorkArgs, out: &mut dyn Write) -> Result<(), WorkError> {
 /// What `steprail schema` is asked to print.
 #[derive(Debug, clap::Args)]
 pub struct SchemaArgs {
-    /// The schema to print, by its file name, such as `steprail-publish.v0.schema.json`. Without
+    /// The schema to print, by its file name, such as `steprail-publish.v1.schema.json`. Without
     /// it, the file names of every schema this installation knows, one to a line.
     #[arg(value_name = "FILE")]
     file: Option<String>,
@@ -698,7 +698,7 @@ mod tests {
         .to_string();
         assert!(
             refused.contains("knows no schema `steprail-publish.v9.schema.json`")
-                && refused.contains("steprail-publish.v0.schema.json"),
+                && refused.contains("steprail-publish.v1.schema.json"),
             "{refused}"
         );
     }

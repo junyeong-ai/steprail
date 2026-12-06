@@ -16,7 +16,11 @@ owns them, and harness tools read the schemas under `contracts/`
   rewrites under `contracts/` with it. `cargo xtask check` fails while one is stale or missing, or while
   `contracts/` holds a file no type renders.
 - **v0 may change incompatibly.** From v1, a major version only gains optional fields and new variants an
-  older reader can ignore; anything else is a new major version, rendered to a new file.
+  older reader can ignore; anything else is a new major version, rendered to a new file. The publish and
+  work reports are v1, and so is what tooling relies on beside them (exit statuses, `--branch`, the
+  arguments, `steprail schema`): `docs/guides/local-sessions.md` § 저장소의 도구가 기대는 약속 lists it.
+- **Release notes name every change to a v1 contract**: a field or value added, and a schema narrowed to
+  what that version already prints.
 - **Add a field when the milestone that reads it lands**, not before. Lists are arrays of tables, so an
   entry can gain a field within a major version.
 - Every field and variant has a doc comment; it becomes the schema description editors show.

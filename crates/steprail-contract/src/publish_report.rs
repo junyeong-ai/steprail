@@ -7,13 +7,13 @@ use crate::values::RFC_3339_PATTERN;
 /// What `steprail publish --format json` prints on its standard output: what one publish did in
 /// each worktree it was asked to publish. A publish that could try no worktree, such as one run
 /// outside a git repository, or one with `--all` that could not read Multica, prints nothing here
-/// and says why on its standard error. The exit status is not zero when a worktree failed or a
-/// scope notice could not be brought up to date.
+/// and says why on its standard error. The exit status is 1 when a worktree failed or a scope
+/// notice could not be brought up to date, and 0 otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[schemars(title = "Steprail publish report")]
 pub struct PublishReport {
     /// The version of this format.
-    #[schemars(extend("const" = 0))]
+    #[schemars(extend("const" = 1))]
     pub version: i64,
     /// Each worktree the publish was asked to publish: the current one, or with `--all` every
     /// worktree of the clone, in the order `git worktree list` gives them.
@@ -22,7 +22,7 @@ pub struct PublishReport {
 
 impl PublishReport {
     /// The format version, which names the rendered schema.
-    pub const VERSION: i64 = 0;
+    pub const VERSION: i64 = 1;
 
     /// The report of `worktrees`.
     #[must_use]

@@ -641,10 +641,10 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "What `steprail publish --format json` prints on its standard output: what one publish did in\neach worktree it was asked to publish. A publish that could try no worktree, such as one run\noutside a git repository, or one with `--all` that could not read Multica, prints nothing here\nand says why on its standard error. The exit status is not zero when a worktree failed or a\nscope notice could not be brought up to date.",
+  "description": "What `steprail publish --format json` prints on its standard output: what one publish did in\neach worktree it was asked to publish. A publish that could try no worktree, such as one run\noutside a git repository, or one with `--all` that could not read Multica, prints nothing here\nand says why on its standard error. The exit status is 1 when a worktree failed or a scope\nnotice could not be brought up to date, and 0 otherwise.",
   "properties": {
     "version": {
-      "const": 0,
+      "const": 1,
       "description": "The version of this format.",
       "format": "int64",
       "type": "integer"

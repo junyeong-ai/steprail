@@ -1849,7 +1849,7 @@ esac
     /// What the publish report of `outcomes` says of the worktree named `name`, without its root.
     fn reported(outcomes: &WorktreeOutcomes, name: &str) -> serde_json::Value {
         let report = serde_json::to_value(outcomes.report()).unwrap();
-        assert_eq!(report["version"], 0);
+        assert_eq!(report["version"], 1);
         let mut found = report["worktrees"]
             .as_array()
             .unwrap()
