@@ -233,6 +233,7 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 | --- | --- | --- | --- |
 | CLI 요청의 시한 | 2026-12-04 소스 v0.14.0 | 코드 | `multica` CLI는 HTTP 요청마다 30초가 지나면 끊고 실패한다. `MULTICA_HTTP_TIMEOUT`이 그 값을 바꾼다(`internal/cli/client.go`). 한 명령이 여러 요청을 보내면 요청마다 따로 잰다 |
 | CLI의 종료 상태 | 2026-12-04 dev v0.14.0과 소스 v0.14.0 | 실행, 코드 | `multica`는 오류의 종류로 종료 상태를 나눈다(`ExitCodeFor`). 네트워크는 2, 인증(401, 403)은 3, 찾지 못함(404)은 4, 검증(400, 422)은 5, 그 밖은 1이다. 소스는 스크립트가 이것으로 분기하라고 적었고, 도움말에는 없다. 지운 댓글은 답글이 남아 있으면 `deleted_at`이 붙은 채 `--thread`로 읽히고, 답글까지 지운 스레드나 없는 id의 스레드를 읽으면 404, 곧 종료 상태 4다 |
+| 빈 설명 | 2026-12-06 dev v0.14.1, 소스 v0.14.1 | 실행, 코드 | `issue create`와 `issue update`는 `--description-stdin`이나 `--description-file`로 받은 글이 끝의 줄바꿈 하나를 빼고 비어 있으면 요청을 보내지 않고 실패한다(`stdin content for --description-stdin is empty`). `--description ""`는 설명을 주지 않은 것으로 읽으므로, CLI로는 설명을 비울 수 없다 |
 
 ### 플러그인
 

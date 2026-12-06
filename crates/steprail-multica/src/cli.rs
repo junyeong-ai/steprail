@@ -61,7 +61,7 @@ pub enum RunState {
 pub struct NewIssue<'a> {
     /// Its title.
     pub title: &'a str,
-    /// Its description, in Markdown.
+    /// Its description, in Markdown, or empty for none.
     pub description: &'a str,
     /// Its project: an id, or a prefix of one, as `multica issue create --project` takes it.
     pub project: &'a str,
@@ -97,7 +97,7 @@ impl OnMerge {
 pub struct IssueUpdate<'a> {
     /// Its new title.
     pub title: Option<&'a str>,
-    /// Its new description, in Markdown.
+    /// Its new description, in Markdown. It is not empty: the CLI clears no description.
     pub description: Option<&'a str>,
     /// What its status does when its linked pull requests merge.
     pub on_pull_request_merge: Option<OnMerge>,
@@ -821,12 +821,16 @@ impl Multica {
             "create",
             "--title",
             issue.title,
-            "--description-stdin",
             "--project",
             issue.project,
             "--output",
             "json",
         ];
+        // The CLI refuses an empty `--description-stdin`; an issue without one has none.
+        let description = Some(issue.description).filter(|description| !description.is_empty());
+        if description.is_some() {
+            args.push("--description-stdin");
+        }
         if let Some(assignee) = issue.assignee {
             args.extend(["--assignee-id", assignee.id()]);
         }
@@ -836,7 +840,7 @@ impl Multica {
         if let Some(on_merge) = issue.on_pull_request_merge {
             args.extend(["--pr-auto-complete", on_merge.flag()]);
         }
-        let stdout = self.call(&args, None, Some(issue.description))?.stdout;
+        let stdout = self.call(&args, None, description)?.stdout;
         parse_issue(&stdout).map_err(|error| error.into_multica(&args))
     }
 

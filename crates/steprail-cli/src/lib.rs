@@ -436,7 +436,7 @@ enum WorkVerb {
         title: Option<String>,
         /// The description of the issue to create, in Markdown, which an issue linked already is
         /// brought to.
-        #[arg(long, value_name = "TEXT")]
+        #[arg(long, value_name = "TEXT", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         description: Option<String>,
         /// The project the issue must be in, and a new one is created in. Without it, a new issue
         /// goes to the one project that lists the repository.

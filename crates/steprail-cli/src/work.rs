@@ -969,7 +969,8 @@ mod tests {
     /// unless its idempotency key was given before, and refused once while `refuse-comment` is there. Each call is appended to `calls`; each metadata
     /// write and status move to `writes`, and a status move that would start a run is refused. While
     /// `refuse-metadata` is there, the next metadata write is refused; while `drop-create-answer` is,
-    /// the next issue is created but its answer lost.
+    /// the next issue is created but its answer lost. As Multica does, it creates no issue from an
+    /// empty description.
     /// When `race` names an issue, the first branch recorded is recorded for that issue at the same
     /// moment, as another checkout claiming it would.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
@@ -1038,6 +1039,13 @@ case "$1 $2" in
     printf '], "has_more": false}' ;;
   "issue get") i="$(find_issue "$3")" || exit 1; json "$i" ;;
   "issue create")
+    for arg in "$@"; do
+      case "$arg" in
+        --description-stdin)
+          description="$(cat)"
+          [ -n "$description" ] || { echo "stdin content for --description-stdin is empty" >&2; exit 1; } ;;
+      esac
+    done
     n="$(cat "$dir/next" 2>/dev/null || echo 20)"
     echo $((n + 1)) > "$dir/next"
     i="$dir/issues/issue-$n"
@@ -1049,7 +1057,7 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do
       case "$1" in
         --title) printf '%s' "$2" > "$i/title"; shift 2 ;;
-        --description-stdin) cat > "$i/description"; shift ;;
+        --description-stdin) printf '%s' "$description" > "$i/description"; shift ;;
         --project) printf '%s' "$2" > "$i/project"; shift 2 ;;
         --status) printf '%s' "$2" > "$i/status"; shift 2 ;;
         --pr-auto-complete) printf '%s' "$2" > "$i/pr-auto-complete"; shift 2 ;;
