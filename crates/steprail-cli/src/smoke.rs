@@ -328,7 +328,7 @@ fn run_and_judge(
     beside: &Beside,
     termination: &Termination,
 ) -> Result<Vec<Checked>, SmokeError> {
-    going_on(termination)?;
+    stop_if_asked(termination)?;
     multica.set_status(issue, &StatusKey::todo(), RunStart::Allowed)?;
     let ended = wait_for_run(multica, agent, issue, termination)?;
     let started = Checked {
@@ -447,7 +447,7 @@ fn wait_for_run(
 ) -> Result<RunState, SmokeError> {
     let deadline = Instant::now() + WAIT;
     loop {
-        going_on(termination)?;
+        stop_if_asked(termination)?;
         let newest = multica
             .agent_runs(agent)?
             .into_iter()
@@ -468,7 +468,7 @@ fn wait_for_run(
 
 /// Stops the check once a signal has asked it to end, before it starts a run or while it waits on
 /// one.
-fn going_on(termination: &Termination) -> Result<(), SmokeError> {
+fn stop_if_asked(termination: &Termination) -> Result<(), SmokeError> {
     match termination.requested() {
         Some(signal) => Err(SmokeError::Stopped { signal }),
         None => Ok(()),
