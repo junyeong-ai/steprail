@@ -3710,7 +3710,7 @@ esac
             root.path().join("same-repository.json"),
             serde_json::json!({"issues": [
                 recording("issue-9", "APP-12", Some("project-3")),
-                recording("issue-20", "KNOWS-4", Some("project-5")),
+                recording("issue-20", "WEB-4", Some("project-5")),
             ], "has_more": false})
             .to_string(),
         )
@@ -3718,9 +3718,9 @@ esac
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
         assert!(
             listed.starts_with("1 other unfinished issues of this issue's project or recording this checkout's repository")
-                && listed.contains("- KNOWS-4 ")
+                && listed.contains("- WEB-4 ")
                 && listed.contains("It is in another project and records this checkout's repository.")
-                && listed.contains("Its branch `steprail/KNOWS-4` is not pushed")
+                && listed.contains("Its branch `steprail/WEB-4` is not pushed")
                 && !listed.contains("- APP-12 "),
             "{listed}"
         );
@@ -3731,7 +3731,7 @@ esac
         )
         .unwrap();
         let listed = tools.work_in_flight(InFlightScope::Project, &[]).unwrap();
-        assert!(listed.contains("- KNOWS-4 "), "{listed}");
+        assert!(listed.contains("- WEB-4 "), "{listed}");
     }
 
     #[test]

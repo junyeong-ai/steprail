@@ -13,7 +13,7 @@ created: 2026-12-06
 [steprail-centers-on-showing-and-coordinating-the-work-in-flight-and-freezes-the-step-tools-that-commit-and-the-wrappers.md](steprail-centers-on-showing-and-coordinating-the-work-in-flight-and-freezes-the-step-tools-that-commit-and-the-wrappers.md)
 뒤에, 메인테이너는 이렇게 물었다.
 
-> 각 관점 영역 기반으로 개선 영역 검토해 platform 에서는 제목이나 댓글도 개선해야하지 않을까?
+> 각 관점 영역 기반으로 개선 영역 검토해 [도입을 시험하는 한 저장소] 에서는 제목이나 댓글도 개선해야하지 않을까?
 >
 > 그리고 작업할때만 이슈를 게시하는거야? 전체 로드맵을 올려둬야 남은 작업도 파악할수 있지 않아?
 >
@@ -33,13 +33,11 @@ created: 2026-12-06
 
 세션이 물은 질문과 메인테이너가 고른 답은 다음과 같다.
 
-- 질문: "두 도입 저장소는 일을 시작할 때만 Multica 이슈를 만들어서, 남은 일(Platform의 활성 계획 37개 중 29개 이상, Hub의 대기 항목
-  39개)이 보드에 없다. 로드맵은 저장소 검사가 읽는 하네스 자료라 git에 둔 채로는 기획자가 남은 일을 보지 못하고, 시작 전 일에 의견을 낼
+- 질문: "두 도입 저장소는 일을 시작할 때만 Multica 이슈를 만들어서, 남은 일([도입을 시험하는 한 저장소]의 활성 계획 37개 중 29개 이상, [도입을 시험하는 다른 저장소]의
+  대기 항목 39개)이 보드에 없다. 로드맵은 저장소 검사가 읽는 하네스 자료라 git에 둔 채로는 기획자가 남은 일을 보지 못하고, 시작 전 일에 의견을 낼
   자리도 없다. 어떻게 할까?"
 - 보인 답: "한 방향 동기화 명령을 설계 (권장)", "각 저장소가 자기 도구로 동기화", "로드맵을 Multica로 옮김", "지금처럼 진행 중인 일만"
 - 고른 답: "한 방향 동기화 명령을 설계 (권장)"
-
-질문에 쓰인 Platform과 Hub는 [도입을 시험하는 두 저장소]의 이름이다.
 
 이 결정으로
 [repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md](repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md)의
