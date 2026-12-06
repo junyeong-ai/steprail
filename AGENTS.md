@@ -8,7 +8,7 @@ person or the repository's tooling runs in a checkout, such as publishing its un
 runs work handed to Multica without a person, starting the agent CLI in a sandbox at the checkout's root.
 Work now centers on showing and coordinating the work in flight: linking issues and branches, publishing
 unpushed work, the work in flight and its overlaps, scopes and their notices, questions and new comments, and
-keeping the board to what the repository's git says: its roadmap's items and each branch's stage.
+keeping the board to what the repository's git says: its roadmap's items and where each branch's work stands.
 The step tools that commit and the wrapper keep working but gain nothing new until their reopen conditions
 hold. The product's scope is
 `docs/decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md`,

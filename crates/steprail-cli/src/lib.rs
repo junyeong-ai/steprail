@@ -500,7 +500,7 @@ pub struct WorkArgs {
     format: ReportFormat,
 }
 
-/// The stage the work on the branch reaches.
+/// Where the work on the branch has got to.
 #[derive(Debug, clap::Subcommand)]
 enum WorkVerb {
     /// The work is under way: link the branch to an issue, creating it when none records the

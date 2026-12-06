@@ -1,6 +1,6 @@
 //! `steprail work`: the verbs a repository's tooling calls as the work on a branch starts, goes to
 //! review, waits on other issues, is noted, lands or is dropped. Each finds the issue the branch
-//! records, keeps it in the status the stage asks for by the rule the step tools keep
+//! records, keeps it in the status the verb asks for by the rule the step tools keep
 //! ([`issue_status::keep`]), and leaves at most one comment for the people following it, so a
 //! repository that commits with its own tooling keeps its board without code of its own. A call
 //! writes only what is not there yet: called again with the same values, it writes nothing.
@@ -874,14 +874,14 @@ fn status_change(
     )
 }
 
-/// The comment a call leaves: what the stage is, then the values it was given.
+/// The comment a call leaves: what the verb says of the work, then the values it was given.
 struct Said<'a> {
     call: &'a Call,
     rebound: Option<&'a (String, String)>,
 }
 
 impl Said<'_> {
-    /// Whether the call was given anything to record beyond its stage.
+    /// Whether the call was given anything to record beyond its verb.
     fn has_values(&self) -> bool {
         let call = self.call;
         call.message.is_some()

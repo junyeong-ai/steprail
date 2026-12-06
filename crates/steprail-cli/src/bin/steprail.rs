@@ -3,7 +3,7 @@
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
 //! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
 //! a question for it, and `steprail new-comments` prints what was said since the checkout last read.
-//! `steprail work` moves the issue a checkout's branch records through its stages, `steprail
+//! `steprail work` moves the issue a checkout's branch records as its work moves on, `steprail
 //! branches` brings every branch's issue to where the repository says its work stands, and
 //! `steprail roadmap` keeps an issue for each item of the repository's roadmap. `steprail schema`
 //! prints the schemas of the public contracts this installation knows.
@@ -42,7 +42,7 @@ enum Command {
     /// questions the issue asked, oldest first, and mark them read. Prints nothing when there is
     /// nothing new, so a hook can put what it prints into a session.
     NewComments(steprail_cli::NewCommentsArgs),
-    /// Move the issue the checkout's branch records through its stages, as the repository's tooling
+    /// Move the issue the checkout's branch records as its work moves on, as the repository's tooling
     /// calls it: `start`, `review`, `wait`, `note`, `land`, `drop`. Each keeps the issue's status and
     /// leaves at most one comment for the people following it; called again with the same values,
     /// it writes nothing new.
