@@ -11,7 +11,7 @@ use jiff::Timestamp;
 
 use steprail_multica::{
     Assignee, Dependent, Issue, IssueId, IssueKey, IssueScope, Multica, MulticaError, ProjectId,
-    RepositoryIdentity,
+    RepositoryIdentity, StatusCatalog, StatusCategory,
 };
 
 use crate::base_commit::Base;
@@ -36,8 +36,8 @@ const PLAN_SHOWN: usize = 2_000;
 /// The work in flight beside one issue.
 #[derive(Debug)]
 pub(crate) struct WorkInFlight {
-    /// The issues shown: every one overlapping this one first, then by priority, then by latest
-    /// activity.
+    /// The issues shown: every one overlapping this one first, and those not started that record
+    /// no branch last, each by priority, then by latest activity.
     pub(crate) shown: Vec<InFlight>,
     /// How many more unfinished issues were gathered.
     pub(crate) more: usize,
@@ -198,6 +198,13 @@ impl InFlight {
     pub(crate) fn meets(&self) -> bool {
         !self.overlaps.is_empty() || !self.shared.is_empty()
     }
+
+    /// Whether its work has not started: it is in a status not started yet and records no branch,
+    /// as a roadmap item's issue is until its work begins.
+    fn awaits_start(&self, catalog: &StatusCatalog) -> bool {
+        matches!(self.paths, Paths::NoBranch)
+            && catalog.category(&self.issue.status) == Some(&StatusCategory::Unstarted)
+    }
 }
 
 #[derive(Debug)]
@@ -278,8 +285,9 @@ pub(crate) fn beside(
     multica: &Multica,
     issue: &Issue,
     repository: &RepositoryIdentity,
+    catalog: &StatusCatalog,
 ) -> Result<Vec<Issue>, MulticaError> {
-    let unfinished = multica.status_catalog()?.unfinished();
+    let unfinished = catalog.unfinished();
     let mut listed = match &issue.project {
         Some(project) => multica.issues(IssueScope::Project(project), &unfinished)?,
         None => Vec::new(),
@@ -313,7 +321,8 @@ pub(crate) fn gather(
     now: Timestamp,
 ) -> Result<WorkInFlight, GatherError> {
     let repository = git.repository()?;
-    let listed = beside(multica, issue, &repository)?;
+    let catalog = multica.status_catalog()?;
+    let listed = beside(multica, issue, &repository, &catalog)?;
     let keys = listed
         .iter()
         .map(|listed| (listed.id.clone(), listed.key.clone()))
@@ -369,6 +378,10 @@ pub(crate) fn gather(
         right
             .meets()
             .cmp(&left.meets())
+            .then_with(|| {
+                left.awaits_start(&catalog)
+                    .cmp(&right.awaits_start(&catalog))
+            })
             .then_with(|| left.issue.priority.cmp(&right.issue.priority))
             .then_with(|| {
                 right
@@ -460,7 +473,7 @@ impl WorkInFlight {
             return "No other issue of this issue's project, or recording this checkout's repository, is unfinished.\n".to_owned();
         }
         let mut text = format!(
-            "{} other unfinished issues of this issue's project or recording this checkout's repository{}, those overlapping this checkout's changes first, then by priority, then by latest activity:\n",
+            "{} other unfinished issues of this issue's project or recording this checkout's repository{}, those overlapping this checkout's changes first and those not started that record no branch last, each by priority, then by latest activity:\n",
             self.shown.len() + self.more,
             if self.more > 0 {
                 format!("; the first {} are shown", self.shown.len())

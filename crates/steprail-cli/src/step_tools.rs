@@ -969,34 +969,36 @@ impl StepTools {
             Published::None | Published::Stale(_) | Published::Unreadable(_) => None,
         };
         let ours = scope_notice::named(current.as_ref(), Some(&declared.scopes));
-        let sharing: Vec<String> =
-            work_in_flight::beside(&self.multica, issue, &self.git.repository()?)?
-                .iter()
-                .filter(|other| work_in_flight::compared(issue, other))
-                .filter_map(|other| {
-                    let theirs = match Published::of(other, now) {
-                        Published::Current(snapshot) => Some(snapshot),
-                        Published::None | Published::Stale(_) | Published::Unreadable(_) => None,
-                    };
-                    let theirs = scope_notice::named(
-                        theirs.as_ref(),
-                        planned_scopes::Planned::of(other).scopes(),
-                    );
-                    let shared = scope_notice::shared(&ours, &theirs);
-                    (!shared.is_empty()).then(|| {
-                        let scopes: Vec<String> = shared
-                            .iter()
-                            .map(|shared| match shared.there.how {
-                                Naming::Changed => format!("`{}`", shared.scope),
-                                Naming::Planned => {
-                                    format!("`{}` (planned there)", shared.scope)
-                                }
-                            })
-                            .collect();
-                        format!("{}: {}", other.key, scopes.join(", "))
+        let sharing: Vec<String> = work_in_flight::beside(
+            &self.multica,
+            issue,
+            &self.git.repository()?,
+            &self.multica.status_catalog()?,
+        )?
+        .iter()
+        .filter(|other| work_in_flight::compared(issue, other))
+        .filter_map(|other| {
+            let theirs = match Published::of(other, now) {
+                Published::Current(snapshot) => Some(snapshot),
+                Published::None | Published::Stale(_) | Published::Unreadable(_) => None,
+            };
+            let theirs =
+                scope_notice::named(theirs.as_ref(), planned_scopes::Planned::of(other).scopes());
+            let shared = scope_notice::shared(&ours, &theirs);
+            (!shared.is_empty()).then(|| {
+                let scopes: Vec<String> = shared
+                    .iter()
+                    .map(|shared| match shared.there.how {
+                        Naming::Changed => format!("`{}`", shared.scope),
+                        Naming::Planned => {
+                            format!("`{}` (planned there)", shared.scope)
+                        }
                     })
-                })
-                .collect();
+                    .collect();
+                format!("{}: {}", other.key, scopes.join(", "))
+            })
+        })
+        .collect();
         if !sharing.is_empty() {
             let _ = write!(
                 told,
@@ -3469,6 +3471,10 @@ esac
             listed.find("- APP-9 ").unwrap(),
         );
         assert!(seven < nine && !listed.contains("- APP-12 "), "{listed}");
+        assert!(
+            listed.find("- APP-10 ").unwrap() < nine,
+            "an issue not started that records no branch comes after one that does, whatever their priorities: {listed}"
+        );
         assert!(
             listed.contains("This checkout changed the same paths: `form.txt`")
                 && listed.contains("- APP-9 ")
