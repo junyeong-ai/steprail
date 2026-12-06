@@ -2,7 +2,8 @@
 //! the command its contract declares prints them, so that people see the work not started yet and
 //! comment on it there. The roadmap stays in git. An item's issue follows its item until it records
 //! a branch, as the work's own issue, and Steprail closes it only when the roadmap says the item was
-//! done or dropped. A run writes only what changed.
+//! done or dropped. An item that leaves the roadmap without being done is recorded on its issue, so
+//! that its key, coming back, takes the issue up again. A run writes only what changed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -35,6 +36,9 @@ use crate::timeout::Failed;
 pub(crate) const ITEM_KEY: &str = "steprail.roadmap_item";
 /// The metadata key an item issue records its item's refs under, as a JSON array.
 const REFS_KEY: &str = "steprail.roadmap_refs";
+/// The metadata key an item issue records under when its item left the roadmap without the roadmap
+/// saying it was done: answered `dropped`, or `unknown`.
+const LEFT_KEY: &str = "steprail.roadmap_left";
 
 /// What a run is asked.
 #[derive(Debug, Clone, Default)]
@@ -114,10 +118,29 @@ pub(crate) enum Step {
         item: PlannedItem,
         fields: Vec<Field>,
     },
-    /// Its issue moves to `to`, where the roadmap's answer puts it.
+    /// It is on the roadmap again, and its issue records that it left: the record goes, the issue
+    /// is reopened when `reopen`, and it is brought to the item in `fields` while it records no
+    /// branch.
+    Return {
+        issue: Issue,
+        item: PlannedItem,
+        fields: Vec<Field>,
+        reopen: bool,
+    },
+    /// Its issue moves to `to`, where the roadmap's answer puts it, and records that the item left
+    /// when `left`.
     Close {
         issue: Issue,
         to: StatusKey,
+        left: bool,
+    },
+    /// The roadmap cannot tell whether it was done or dropped, and its issue has not been told: a
+    /// note on it asks people to close it, saying the issue is reopened if the key comes back when
+    /// `reopens`, and the issue records that the item left.
+    Note {
+        issue: Issue,
+        key: String,
+        reopens: bool,
     },
     Told(Told),
     Failed(String),
@@ -136,7 +159,7 @@ pub(crate) enum Told {
     },
     /// The roadmap plans it, but people ended its issue: nothing creates another.
     Ended { issue: IssueKey, status: StatusKey },
-    /// The roadmap cannot tell whether it was done or dropped: its issue stays.
+    /// The roadmap cannot tell whether it was done or dropped: its issue stays, as it was told.
     Unknown(IssueKey),
 }
 
@@ -154,10 +177,16 @@ pub(crate) enum Did {
         issue: IssueKey,
         fields: Vec<Field>,
     },
+    Returned {
+        issue: IssueKey,
+        fields: Vec<Field>,
+        reopened: bool,
+    },
     Closed {
         issue: IssueKey,
         to: StatusKey,
     },
+    Noted(IssueKey),
     Told(Told),
     Failed(String),
 }
@@ -413,21 +442,45 @@ impl Board<'_> {
         issues: &[Issue],
         scopes: &BTreeMap<String, BTreeSet<Scope>>,
     ) -> Result<Vec<Step>, MulticaError> {
-        let wanted = match item {
+        let (wanted, left) = match item {
             RoadmapItem::Planned(item) => {
+                let scopes = scopes.get(&item.key);
                 return Ok(vec![match issues {
                     [] => match self.ended(&item.key)? {
+                        Some(ended) if self.reopens(&ended) => Step::Return {
+                            fields: self.differences(&ended, &item, scopes),
+                            issue: ended,
+                            item,
+                            reopen: true,
+                        },
+                        Some(ended) if has_left(&ended) && self.follows_workflow(&ended) => {
+                            Step::Told(Told::Left {
+                                issue: ended.key,
+                                wanted: StatusKey::todo(),
+                                left: Left::Workflow(ended.status),
+                            })
+                        }
                         Some(ended) => Step::Told(Told::Ended {
                             issue: ended.key,
                             status: ended.status,
                         }),
                         None => Step::Create(item),
                     },
+                    [issue] if has_left(issue) => Step::Return {
+                        fields: if records_branch(issue) {
+                            Vec::new()
+                        } else {
+                            self.differences(issue, &item, scopes)
+                        },
+                        issue: issue.clone(),
+                        item,
+                        reopen: false,
+                    },
                     [issue] if records_branch(issue) => {
                         Step::Told(Told::Working(issue.key.clone()))
                     }
                     [issue] => Step::Align {
-                        fields: self.differences(issue, &item, scopes.get(&item.key)),
+                        fields: self.differences(issue, &item, scopes),
                         issue: issue.clone(),
                         item,
                     },
@@ -437,27 +490,39 @@ impl Board<'_> {
                     )),
                 }]);
             }
-            RoadmapItem::Unknown { .. } => {
+            RoadmapItem::Unknown { key } => {
                 return Ok(issues
                     .iter()
-                    .map(|issue| Step::Told(Told::Unknown(issue.key.clone())))
+                    .map(|issue| {
+                        if has_left(issue) {
+                            Step::Told(Told::Unknown(issue.key.clone()))
+                        } else {
+                            Step::Note {
+                                issue: issue.clone(),
+                                key: key.clone(),
+                                reopens: !records_branch(issue) && !self.follows_workflow(issue),
+                            }
+                        }
+                    })
                     .collect());
             }
-            RoadmapItem::Done { .. } => StatusKey::done(),
-            RoadmapItem::Dropped { .. } => StatusKey::cancelled(),
+            RoadmapItem::Done { .. } => (StatusKey::done(), false),
+            RoadmapItem::Dropped { .. } => (StatusKey::cancelled(), true),
         };
         Ok(issues
             .iter()
             .filter_map(|issue| {
-                let follows_workflow = issue
-                    .project
-                    .as_ref()
-                    .is_some_and(|project| self.workflows.contains(project));
-                match issue_status::keep(&issue.status, &wanted, &self.catalog, follows_workflow) {
+                match issue_status::keep(
+                    &issue.status,
+                    &wanted,
+                    &self.catalog,
+                    self.follows_workflow(issue),
+                ) {
                     Keep::Already => None,
                     Keep::Move => Some(Step::Close {
                         issue: issue.clone(),
                         to: wanted.clone(),
+                        left,
                     }),
                     Keep::Left(left) => Some(Step::Told(Told::Left {
                         issue: issue.key.clone(),
@@ -467,6 +532,21 @@ impl Board<'_> {
                 }
             })
             .collect())
+    }
+
+    /// Whether `issue`'s project follows a workflow of its own, whose statuses Steprail leaves to it.
+    fn follows_workflow(&self, issue: &Issue) -> bool {
+        issue
+            .project
+            .as_ref()
+            .is_some_and(|project| self.workflows.contains(project))
+    }
+
+    /// Whether the ended `issue` is reopened when its item comes back to the roadmap: its item left
+    /// without the roadmap saying it was done, so it was closed as dropped or by people who could not
+    /// tell either, and no branch or workflow of its own keeps it.
+    fn reopens(&self, issue: &Issue) -> bool {
+        has_left(issue) && !records_branch(issue) && !self.follows_workflow(issue)
     }
 
     /// The latest finished issue of this repository that kept the item `key`, if people ended one.
@@ -535,9 +615,31 @@ impl Board<'_> {
                     fields,
                 })
             }
-            Step::Close { issue, to } => {
+            Step::Return {
+                issue,
+                item,
+                fields,
+                reopen,
+            } => {
+                if reopen {
+                    self.multica
+                        .set_status(&issue.id, &StatusKey::todo(), RunStart::Suppressed)?;
+                }
+                self.multica.delete_metadata(&issue.id, LEFT_KEY)?;
+                self.align(&issue, &item, &fields, scopes)?;
+                Ok(Did::Returned {
+                    issue: issue.key,
+                    fields,
+                    reopened: reopen,
+                })
+            }
+            Step::Close { issue, to, left } => {
                 if records_branch(&issue) {
                     publish::clear(reads, &issue, self.now)?;
+                }
+                if left {
+                    self.multica
+                        .set_metadata(&issue.id, LEFT_KEY, &self.now.to_string())?;
                 }
                 self.multica
                     .set_status(&issue.id, &to, RunStart::Suppressed)?;
@@ -545,6 +647,17 @@ impl Board<'_> {
                     issue: issue.key,
                     to,
                 })
+            }
+            Step::Note {
+                issue,
+                key,
+                reopens,
+            } => {
+                self.multica
+                    .comment(&issue.id, None, &left_note(&key, reopens))?;
+                self.multica
+                    .set_metadata(&issue.id, LEFT_KEY, &self.now.to_string())?;
+                Ok(Did::Noted(issue.key))
             }
             Step::Told(told) => Ok(Did::Told(told)),
             Step::Failed(error) => Ok(Did::Failed(error)),
@@ -667,6 +780,24 @@ impl Board<'_> {
     }
 }
 
+/// Whether `issue` records that its item left the roadmap without being done.
+fn has_left(issue: &Issue) -> bool {
+    issue.metadata.contains_key(LEFT_KEY)
+}
+
+/// The note that asks the people following an issue to close it, once the roadmap no longer plans
+/// its item `key` and cannot tell whether it was done or dropped. It opens with `/note`, so it
+/// starts no agent's run. It says the issue is reopened if the key comes back when `reopens`.
+fn left_note(key: &str, reopens: bool) -> String {
+    let mut note = format!(
+        "/note 로드맵이 더는 이 항목(`{key}`)을 계획하지 않습니다. 끝났는지 그만두었는지는 로드맵이 알려 주지 않아 이 이슈를 그대로 둡니다. 끝났으면 `done`으로, 그만두었으면 `cancelled`로 옮겨 주세요."
+    );
+    if reopens {
+        note.push_str(" 닫은 뒤 같은 항목이 로드맵에 다시 오르면 이 이슈를 다시 엽니다.");
+    }
+    note
+}
+
 /// `item`'s refs as its issue records them, or `None` when it has none.
 fn refs_json(item: &PlannedItem) -> Option<String> {
     (!item.refs.is_empty())
@@ -698,6 +829,24 @@ impl Field {
             Self::Refs => "refs",
             Self::PlannedScopes => "planned scopes",
         }
+    }
+}
+
+/// What a dry run would bring of `fields` to the item, as the end of a sentence.
+fn bringing(fields: &[Field]) -> String {
+    if fields.is_empty() {
+        String::new()
+    } else {
+        format!(" and bring its {} to the item", fields_listed(fields))
+    }
+}
+
+/// What a run brought of `fields` to the item, as the end of a sentence.
+fn brought(fields: &[Field]) -> String {
+    if fields.is_empty() {
+        String::new()
+    } else {
+        format!(", and brought its {} to the item", fields_listed(fields))
     }
 }
 
@@ -768,7 +917,29 @@ impl fmt::Display for Planning<'_> {
                 fields_listed(fields),
                 issue.key
             ),
-            Step::Close { issue, to } => write!(f, "would move {} to `{to}`.", issue.key),
+            Step::Return {
+                issue,
+                fields,
+                reopen: true,
+                ..
+            } => write!(
+                f,
+                "would reopen {}, as the item is on the roadmap again{}.",
+                issue.key,
+                bringing(fields)
+            ),
+            Step::Return { issue, fields, .. } => write!(
+                f,
+                "would take the item, which is on the roadmap again, back onto {}{}.",
+                issue.key,
+                bringing(fields)
+            ),
+            Step::Close { issue, to, .. } => write!(f, "would move {} to `{to}`.", issue.key),
+            Step::Note { issue, .. } => write!(
+                f,
+                "the roadmap no longer plans it and cannot tell whether it was done or dropped: would note on {} that people close it.",
+                issue.key
+            ),
             Step::Told(told) => write!(f, "{told}"),
             Step::Failed(error) => write!(f, "failed: {error}"),
         }
@@ -821,7 +992,25 @@ impl fmt::Display for Did {
                 "brought the {} of {issue} to the item.",
                 fields_listed(fields)
             ),
+            Self::Returned {
+                issue,
+                fields,
+                reopened: true,
+            } => write!(
+                f,
+                "reopened {issue}, as the item is on the roadmap again{}.",
+                brought(fields)
+            ),
+            Self::Returned { issue, fields, .. } => write!(
+                f,
+                "took the item, which is on the roadmap again, back onto {issue}{}.",
+                brought(fields)
+            ),
             Self::Closed { issue, to } => write!(f, "moved {issue} to `{to}`."),
+            Self::Noted(issue) => write!(
+                f,
+                "the roadmap no longer plans it and cannot tell whether it was done or dropped, so {issue} stays as it is; a note on it asks people to close it."
+            ),
             Self::Told(told) => write!(f, "{told}"),
             Self::Failed(error) => write!(f, "failed: {error}"),
         }
@@ -1061,7 +1250,7 @@ mod tests {
         );
         assert_eq!(
             lines[2],
-            "`recover`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-8 stays as it is."
+            "`recover`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-8 stays as it is; a note on it asks people to close it."
         );
         assert_eq!(
             [
@@ -1071,5 +1260,98 @@ mod tests {
             ],
             [Some("sign-in".to_owned()), Some("recover".to_owned()), None]
         );
+    }
+
+    #[test]
+    fn an_item_that_leaves_undone_is_told_once_and_its_key_coming_back_takes_its_issue_up_again() {
+        let board = Board::new();
+        declared(&board);
+        let all = |b: &str| {
+            json!([
+                planned("a", "Alpha"),
+                planned("b", b),
+                planned("c", "Gamma"),
+                planned("d", "Delta")
+            ])
+        };
+        items(&board, &all("Beta"));
+        said(&board);
+        fs::write(
+            board
+                .root
+                .path()
+                .join("issues/issue-23/meta-steprail.branch"),
+            "feature/delta",
+        )
+        .unwrap();
+        let left = |number| board.read(number, "meta-steprail.roadmap_left");
+        let noted = |number, n| board.read(number, &format!("comment-{n}"));
+
+        items(
+            &board,
+            &json!([
+                {"state": "unknown", "key": "a"},
+                {"state": "unknown", "key": "b"},
+                {"state": "dropped", "key": "c"},
+                {"state": "dropped", "key": "d"}
+            ]),
+        );
+        assert_eq!(
+            said(&board),
+            "`a`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-20 stays as it is; a note on it asks people to close it.\n\
+             `b`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-21 stays as it is; a note on it asks people to close it.\n\
+             `c`: moved APP-22 to `cancelled`.\n\
+             `d`: moved APP-23 to `cancelled`.\n"
+        );
+        assert_eq!(
+            noted(20, 1).as_deref(),
+            Some(
+                "/note 로드맵이 더는 이 항목(`a`)을 계획하지 않습니다. 끝났는지 그만두었는지는 로드맵이 알려 주지 않아 이 이슈를 그대로 둡니다. 끝났으면 `done`으로, 그만두었으면 `cancelled`로 옮겨 주세요. 닫은 뒤 같은 항목이 로드맵에 다시 오르면 이 이슈를 다시 엽니다."
+            )
+        );
+        let at = Some(now().to_string());
+        assert_eq!(
+            [left(20), left(21), left(22), left(23)],
+            [at.clone(), at.clone(), at.clone(), at.clone()]
+        );
+
+        // Told once: a second run with the same answers writes nothing.
+        let writes = board.writes();
+        assert_eq!(
+            said(&board),
+            "`a`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-20 stays as it is.\n\
+             `b`: the roadmap no longer plans it and cannot tell whether it was done or dropped, so APP-21 stays as it is.\n"
+        );
+        assert_eq!((board.writes(), noted(20, 2)), (writes, None));
+
+        // People closed APP-20 as done, though they could not tell either; the items come back.
+        fs::write(board.root.path().join("issues/issue-20/status"), "done").unwrap();
+        items(&board, &all("Beta again"));
+        assert_eq!(
+            said(&board),
+            "`a`: reopened APP-20, as the item is on the roadmap again.\n\
+             `b`: took the item, which is on the roadmap again, back onto APP-21, and brought its title to the item.\n\
+             `c`: reopened APP-22, as the item is on the roadmap again.\n\
+             `d`: the roadmap plans it, but APP-23 is `cancelled`, so no other issue is created: move APP-23 back, or take the item off the roadmap.\n"
+        );
+        assert_eq!(
+            [
+                board.read(20, "status"),
+                board.read(21, "title"),
+                board.read(22, "status"),
+                board.read(23, "status"),
+            ],
+            [
+                Some("todo".to_owned()),
+                Some("Beta again".to_owned()),
+                Some("todo".to_owned()),
+                Some("cancelled".to_owned()),
+            ]
+        );
+        assert_eq!(
+            [left(20), left(21), left(22), left(23)],
+            [None, None, None, at]
+        );
+        assert_eq!(board.read(24, "key"), None);
     }
 }
