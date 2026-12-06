@@ -286,21 +286,30 @@ steprail publish --issue APP-12 --planned unit:payments/refunds unit:payments/le
   옮긴다.
 - 프로젝트가 자기 workflow를 두었으면 옮기지 않고 그렇다고 알린다. 그 workflow대로 사람이 옮긴다.
 - 옮겨도 실행을 시작하지 않는다. 에이전트에게 배정된 이슈를 로컬에서 이어 가도 그 에이전트가 깨지 않는다.
+- `steprail work`의 동사도 같은 규칙으로 옮긴다. 다만 `land`와 `drop`은 `done`과 `cancelled`로 옮긴다
+  ([저장소의 도구가 커밋하는 흐름](#저장소의-도구가-커밋하는-흐름)).
 
 ## 저장소의 도구가 커밋하는 흐름
 
 커밋, push, 풀 리퀘스트를 자기 도구로 만드는 저장소는 단계 도구를 `--without-steps`로 등록한다([커밋을 저장소의 도구가 만들 때](#커밋을-저장소의-도구가-만들-때)).
-이슈와 보드는 Multica의 명령으로 다루고, push 전의 작업은 `steprail publish`로 나눈다. 그 커밋에는 Steprail의 트레일러가 없고, 이슈에는
-단계 보고와 검토 요약이 달리지 않는다.
+이슈와 보드는 `steprail work`의 동사로 다루고, push 전의 작업은 `steprail publish`로 나눈다. 그 커밋에는 Steprail의 트레일러가 없고,
+이슈에는 단계 보고와 검토 요약 대신 동사가 단계마다 다는 댓글이 달린다.
+
+동사는 작업 트리가 있는 브랜치를 기록한 이슈를 다룬다. 저장소의 도구가 단계가 바뀔 때마다 부르면 되고, 매 회차 지금의 단계로 다시 불러도
+같은 내용은 다시 쓰지 않는다. 도구가 브랜치를 바꾸는 도중에 부를 수 있으면 `--branch <브랜치>`를 주어, checkout이 다른 브랜치에 있을 때는
+아무것도 쓰지 않게 한다.
 
 | 하려는 일 | 쓰는 것 |
 | --- | --- |
-| 이미 있는 브랜치의 일을 이슈로 올린다 | `multica issue create --title <제목> --project <프로젝트 id> --assignee <이름>`으로 이슈를 만들고, 그 브랜치의 작업 트리에서 `steprail publish --issue <키> --valid-for 20m`을 부른다. 브랜치가 그 이슈에 기록되고, checkout은 옮기지 않는다. 그 브랜치에서 연 세션은 그 이슈에 이어진 채 시작한다 |
-| 단계를 보드에 보인다 | 저장소의 도구가 `multica issue status <키> <status>`로 옮긴다. status는 `in_progress`, `in_review`, `done` 같은 키이고, 프로젝트가 자기 workflow를 두었으면 그 workflow의 것이다 |
-| 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 잇지 못하므로, 주소를 이슈 댓글로 남기고 status는 저장소의 도구가 옮긴다 |
-| 사람의 결정을 기다린다고 알린다 | 기다리는 사람에게 이슈를 배정하거나, `multica issue status <키> blocked`로 옮기고 그 사람을 멘션한 댓글을 단다. 보드에 보이고, 배정과 멘션은 그 사람의 받은편지함에 온다. 그 사람이 이 명령을 부른 사람 자신이면 오지 않는다 |
+| 브랜치의 일을 이슈에 잇는다 | 그 브랜치의 작업 트리에서 `steprail work start --title <제목> --description <설명>`을 부른다. 브랜치를 기록한 끝나지 않은 이슈가 있으면 그 이슈를 쓰고 제목과 설명을 맞춘다. 없으면 저장소를 나열한 유일한 프로젝트에 이슈를 만들어 브랜치를 기록하고 `in_progress`로 둔다. 그런 프로젝트가 여럿이면 `--project`로 고르고, `--project`를 주면 다른 프로젝트의 이슈는 거절한다. checkout은 옮기지 않는다 |
+| 이미 있는 이슈로 일을 시작한다 | `steprail work start --issue <키>`. 그 이슈가 다른 브랜치를 기록하고 있으면 거절하고, 같은 일의 다음 단계를 새 브랜치에서 할 때는 `--rebind`를 더해 기록을 지금 브랜치로 옮긴다. 옛 브랜치에서 게시한 스냅숏과 범위 알림은 거둔다 |
+| 리뷰로 넘긴다 | `steprail work review [--round <n>] [--commit <커밋>]`이 `in_review`로 옮긴다. 풀 리퀘스트를 열면 `--pull-request <주소>`와 함께 다시 불러 주소를 댓글로 더한다. 리뷰가 수정을 요청하면 `steprail work start --message <요청한 것>`이 `in_progress`로 돌린다 |
+| 다른 이슈나 사람을 기다린다 | `steprail work wait --message <무엇을 누구에게> [--on <키>]`가 `blocked`로 옮기고 사유를 댓글로 남긴다. `--on`의 이슈는 blocker로 건다. 받은편지함에 닿게 하려면 기다리는 사람에게 이슈를 배정하거나 그 사람을 멘션한 댓글을 따로 단다. 그 사람이 명령을 부른 사람 자신이면 오지 않는다 |
+| 멈추거나 넘긴다 | `steprail work note --message <다음 할 일> --commit <커밋>`이 status를 그대로 두고 댓글을 남긴다 |
+| 착지하거나 철회한다 | `steprail work land` 또는 `drop`이 스냅숏과 범위 알림을 거둔 뒤 `done`이나 `cancelled`로 옮긴다. `work start`가 만들거나 이은 이슈는 Multica의 풀 리퀘스트 자동 완료를 꺼 두므로, 병합으로 이슈가 닫히지 않고 `land`가 닫는다 |
+| 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 `steprail work review --pull-request <URL>`의 댓글이 주소를 남긴다 |
 | 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글과 이 checkout이 읽지 않은 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다([지켜보고 방향 바꾸기](#지켜보고-방향-바꾸기)) |
-| 게시의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기)) |
+| 게시와 동사의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기))과 `steprail work --format json`. 동사의 결과는 만듦(`created`), 옮김(`moved`), 그대로(`unchanged`), 옮기지 않음(`left`, 그 사유), 쓰지 않음(`skipped`, 그 사유), 실패(`failed`) 가운데 하나이고, 스키마는 `steprail schema steprail-work.v0.schema.json`이 출력한다. 실패하면 결과를 출력한 뒤 0이 아닌 종료 상태로 끝난다 |
 
 `steprail publish --all`은 작업 트리 수만큼 Multica를 부르지 않는다. 하지만 작업 트리마다 git으로 바뀐 경로를 읽고, 계약의 `[scopes]`
 명령을 바뀐 것이 없어도 한 번 돌린다. 범위를 비교하는 일이 게시마다 돌기 때문이다. 작업 트리는 차례로 게시하므로, 한 번의 게시에 걸리는
@@ -312,7 +321,7 @@ Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사
 | 무엇 | 어디 | 지우면 |
 | --- | --- | --- |
 | clone의 id | git 설정 `steprail.checkout` | 다음 게시가 새 id를 만든다. 그 clone은 다른 clone으로 다뤄지므로, 아직 유효한 자기 스냅숏이 있는 이슈는 `--take-over`로 다시 가져온다 |
-| 게시의 잠금 | 작업 트리의 git 디렉터리의 `steprail-publish.lock` | 게시가 끝나면 빈 파일로 남는다. 지워도 된다 |
+| 게시와 동사의 잠금 | 작업 트리의 git 디렉터리의 `steprail-publish.lock` | 게시나 동사가 끝나면 빈 파일로 남는다. 지워도 된다 |
 | 단계 도구의 잠금 | 작업 트리의 git 디렉터리의 `steprail.lock` | 쓰는 도구가 도는 동안만 잡는다. 지워도 된다 |
 | 읽은 자리 | git 공통 디렉터리의 `steprail/new-comments/` | 이슈마다 마지막 플랜 리비전, 단계 보고, 검토 요약 뒤부터 다시 읽는다 |
 | 기준 커밋의 사진 | git 공통 디렉터리의 `steprail/pictures` | 다음 단계 보고가 기준 커밋의 사진을 다시 찍는다 |
@@ -320,14 +329,14 @@ Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사
 ## 세션 밖 사람이 읽는 이슈
 
 단계 보고가 달리지 않는 흐름에서는 저장소의 도구가 쓰는 제목, 설명, 댓글이 보드에 보이는 전부다. 기획자와 일을 이어받는 사람은 git을
-열지 않고 이것만 읽는다. 그래서 저장소의 도구가 이슈를 만들고 고칠 때 아래를 채운다.
+열지 않고 이것만 읽는다. 그래서 저장소의 도구가 작업 동사에 아래를 넘긴다.
 
 | 자리 | 담을 것 | 담지 않을 것 |
 | --- | --- | --- |
-| 제목 | 무엇이 달라지는지 사람이 읽는 문장 | 브랜치 이름, 커밋 type 접두 |
-| 설명 | 왜 하는지 한두 문장, 원본 계획 문서의 주소(GitHub의 파일 주소처럼 checkout 없이 열리는 것), 브랜치. 원본이 git이면 그렇다고 적는다 | 원본에 있는 본문 전체. 두 곳에 두면 어긋난다 |
-| 댓글 | 단계가 바뀔 때 하나씩: 리뷰로 넘김과 풀 리퀘스트 주소, 무엇을 누구에게 기다리는지, 멈춤과 인계의 마지막 커밋과 다음 행동, 착지한 커밋 | 주기마다 다는 진행 상황. 받은편지함과 타임라인이 묻힌다 |
-| status | 단계와 함께 옮긴다([이슈의 status](#이슈의-status)) | |
+| 제목(`start --title`) | 무엇이 달라지는지 사람이 읽는 문장 | 브랜치 이름, 커밋 type 접두 |
+| 설명(`start --description`) | 왜 하는지 한두 문장, 원본 계획 문서의 주소(GitHub의 파일 주소처럼 checkout 없이 열리는 것), 브랜치. 원본이 git이면 그렇다고 적는다 | 원본에 있는 본문 전체. 두 곳에 두면 어긋난다 |
+| 댓글(`--message`, `--commit`) | 동사가 단계마다 하나씩 단다. 도구는 그 단계에서 사람이 알아야 할 한 줄(리뷰가 요청한 것, 무엇을 누구에게 기다리는지, 멈춤과 인계의 다음 행동)과 그때의 커밋을 넘긴다 | 주기마다 바뀌는 진행 상황. 값이 바뀔 때마다 댓글이 하나씩 늘어 받은편지함과 타임라인이 묻힌다 |
+| status | 동사가 단계와 함께 옮긴다([이슈의 status](#이슈의-status)) | |
 
 push 전의 작업과 겹침은 `steprail publish`가 스냅숏으로 싣고, 다른 사람의 의견은 댓글로 와서 `steprail new-comments`로 세션에 닿는다.
 
