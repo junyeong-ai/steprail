@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "steprail-cli"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "steprail-contract"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "jiff",
  "schemars",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "steprail-multica"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "jiff",
  "serde",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "steprail-process"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "nix",
  "signal-hook",
@@ -1209,7 +1209,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xtask"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "cargo_metadata",
  "proc-macro2",
