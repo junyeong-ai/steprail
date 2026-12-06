@@ -2,6 +2,8 @@ use std::fmt;
 
 use schemars::JsonSchema;
 
+use crate::values::RFC_3339_PATTERN;
+
 /// The git trailers the step tools add to every commit they make, so git keeps which Multica issue
 /// a commit belongs to, which plan revision it was made under when the issue has one, who approved
 /// that revision when the repository requires approval, and which Multica run made it when one
@@ -67,7 +69,7 @@ pub struct ApprovalTrailers {
     #[schemars(
         rename = "Steprail-Approved-At",
         with = "String",
-        extend("format" = "date-time")
+        extend("format" = "date-time", "pattern" = RFC_3339_PATTERN)
     )]
     pub at: jiff::Timestamp,
     /// The id of the timeline activity that approved it: the member's move of the issue out of

@@ -13,6 +13,12 @@ pub struct Name(String);
 
 const NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
 
+/// A time in RFC 3339, as `jiff` writes a timestamp: a date, a time with optional fractional
+/// seconds and an offset. `format: date-time` alone describes a value without a validator having to
+/// check it, so a schema gives this pattern beside it.
+pub(crate) const RFC_3339_PATTERN: &str =
+    "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$";
+
 impl TryFrom<String> for Name {
     type Error = String;
 

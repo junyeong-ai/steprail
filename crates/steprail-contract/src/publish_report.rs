@@ -2,6 +2,8 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::values::RFC_3339_PATTERN;
+
 /// What `steprail publish --format json` prints on its standard output: what one publish did in
 /// each worktree it was asked to publish. A publish that could try no worktree, such as one run
 /// outside a git repository, or one with `--all` that could not read Multica, prints nothing here
@@ -64,14 +66,14 @@ pub enum WorktreeOutcome {
         /// The issue's key, such as `APP-12`.
         issue: String,
         /// When the snapshot stops holding, in RFC 3339.
-        #[schemars(with = "String", extend("format" = "date-time"))]
+        #[schemars(with = "String", extend("format" = "date-time", "pattern" = RFC_3339_PATTERN))]
         valid_until: Timestamp,
         /// The paths the work changed since its base commit.
         paths: PublishedPaths,
         /// The scopes the snapshot names.
         scopes: PublishedScopes,
-        /// How many changed paths hold a line break in their names, which the scopes command,
-        /// reading one path to a line, was not given.
+        /// How many of the changed paths, at most `paths.total`, hold a line break in their names,
+        /// which the scopes command, reading one path to a line, was not given.
         paths_with_line_breaks: usize,
         /// What the publish did about the scopes the issue shares with others.
         notices: NoticeReport,
@@ -81,7 +83,7 @@ pub enum WorktreeOutcome {
         /// The issue's key.
         issue: String,
         /// When the snapshot stops holding, in RFC 3339.
-        #[schemars(with = "String", extend("format" = "date-time"))]
+        #[schemars(with = "String", extend("format" = "date-time", "pattern" = RFC_3339_PATTERN))]
         valid_until: Timestamp,
         /// As for `published`.
         paths_with_line_breaks: usize,
@@ -160,7 +162,7 @@ pub enum PublishedPaths {
     Listed {
         /// How many paths changed.
         total: usize,
-        /// How many of them the snapshot lists.
+        /// How many of them the snapshot lists, at most `total`.
         listed: usize,
     },
     /// The repository's contract keeps them out of snapshots, which count them only.
@@ -219,12 +221,12 @@ pub struct SharedScope {
     /// The scope.
     pub scope: String,
     /// When this issue first named it, in RFC 3339.
-    #[schemars(with = "String", extend("format" = "date-time"))]
+    #[schemars(with = "String", extend("format" = "date-time", "pattern" = RFC_3339_PATTERN))]
     pub here: Timestamp,
     /// How this issue names it.
     pub here_kind: ScopeKind,
     /// When the other issue first named it, in RFC 3339.
-    #[schemars(with = "String", extend("format" = "date-time"))]
+    #[schemars(with = "String", extend("format" = "date-time", "pattern" = RFC_3339_PATTERN))]
     pub there: Timestamp,
     /// How the other issue names it.
     pub there_kind: ScopeKind,
