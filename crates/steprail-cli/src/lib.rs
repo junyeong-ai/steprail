@@ -439,6 +439,10 @@ enum WorkVerb {
         /// goes to the one project that lists the repository.
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
+        /// The member a new issue, or one with no assignee, is assigned to: their name or the start
+        /// of their user id. An assignee the issue has stays.
+        #[arg(long, value_name = "MEMBER")]
+        assignee: Option<String>,
         /// One line for the people following the issue, such as what a review round asked for.
         #[arg(long, value_name = "LINE", value_parser = one_line)]
         message: Option<String>,
@@ -505,6 +509,7 @@ impl WorkArgs {
                 title,
                 description,
                 project,
+                assignee,
                 message,
             } => (
                 work::Verb::Start(work::Start {
@@ -513,6 +518,7 @@ impl WorkArgs {
                     title: title.clone(),
                     description: description.clone(),
                     project: project.clone(),
+                    assignee: assignee.clone(),
                 }),
                 message.clone(),
             ),

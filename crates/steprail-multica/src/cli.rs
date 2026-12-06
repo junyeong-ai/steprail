@@ -101,15 +101,26 @@ pub struct IssueUpdate<'a> {
     pub description: Option<&'a str>,
     /// What its status does when its linked pull requests merge.
     pub on_pull_request_merge: Option<OnMerge>,
+    /// Whom it is assigned to now.
+    pub assignee: Option<NewAssignee<'a>>,
 }
 
-/// Whom a new issue is assigned to.
+/// Whom an issue is assigned to as it is created or changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewAssignee<'a> {
     /// A person, by their user id.
     Member(&'a UserId),
     /// A Multica agent.
     Agent(&'a AgentId),
+}
+
+impl<'a> NewAssignee<'a> {
+    fn id(self) -> &'a str {
+        match self {
+            Self::Member(user) => user.as_ref(),
+            Self::Agent(agent) => agent.as_ref(),
+        }
+    }
 }
 
 /// Which issues a listing reads.
@@ -433,6 +444,39 @@ impl Project {
     }
 }
 
+impl Named<UserId> {
+    /// The one member of `members` that `name` names, as a person names them: the one whose user
+    /// id begins with it, or whose name is it, letter case aside.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no member or several answer to `name`, with the members to choose from.
+    pub fn member(members: &[Self], name: &str) -> Result<Self, MulticaError> {
+        let name = name.trim();
+        let wanted = name.to_lowercase();
+        let named: Vec<Self> = members
+            .iter()
+            .filter(|member| {
+                !wanted.is_empty()
+                    && (member.id.as_ref().to_lowercase().starts_with(&wanted)
+                        || member.name.to_lowercase() == wanted)
+            })
+            .cloned()
+            .collect();
+        match named.as_slice() {
+            [member] => Ok(member.clone()),
+            [] => Err(MulticaError::NoMemberNamed {
+                name: name.to_owned(),
+                members: members.to_vec(),
+            }),
+            _ => Err(MulticaError::MembersNamed {
+                name: name.to_owned(),
+                members: named,
+            }),
+        }
+    }
+}
+
 /// Who can see a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Visibility {
@@ -618,6 +662,28 @@ pub enum MulticaError {
         /// The projects that answer to it.
         projects: Vec<Project>,
     },
+    /// No member of the workspace answers to a name.
+    #[error(
+        "no member of the workspace has the name \"{name}\" or a user id beginning with it; the members are {}",
+        listed_members(.members)
+    )]
+    NoMemberNamed {
+        /// The name.
+        name: String,
+        /// The workspace's members.
+        members: Vec<Named<UserId>>,
+    },
+    /// More than one member answers to a name.
+    #[error(
+        "\"{name}\" names {}: give more of the user id of the one you mean",
+        listed_members(.members)
+    )]
+    MembersNamed {
+        /// The name.
+        name: String,
+        /// The members that answer to it.
+        members: Vec<Named<UserId>>,
+    },
 }
 
 /// Refuses `content` when Multica would refuse it as a comment for its length.
@@ -630,14 +696,29 @@ fn within_comment_limit(content: &str) -> Result<(), MulticaError> {
 
 /// Projects as an agent or a person picks among them: each by its id and title.
 fn listed(projects: &[Project]) -> String {
-    if projects.is_empty() {
-        return "none".to_owned();
+    each_named(
+        projects
+            .iter()
+            .map(|project| (project.id.as_ref(), project.title.as_str())),
+    )
+}
+
+fn listed_members(members: &[Named<UserId>]) -> String {
+    each_named(
+        members
+            .iter()
+            .map(|member| (member.id.as_ref(), member.name.as_str())),
+    )
+}
+
+/// Each `(id, name)` as `id "name"`, or `none`.
+fn each_named<'a>(named: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let named: Vec<String> = named.map(|(id, name)| format!("{id} \"{name}\"")).collect();
+    if named.is_empty() {
+        "none".to_owned()
+    } else {
+        named.join(", ")
     }
-    projects
-        .iter()
-        .map(|project| format!("{} \"{}\"", project.id, project.title))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// How many of an agent's latest runs one listing asks for, the most the CLI allows. A running run
@@ -747,11 +828,7 @@ impl Multica {
             "json",
         ];
         if let Some(assignee) = issue.assignee {
-            let id = match assignee {
-                NewAssignee::Member(user) => user.as_ref(),
-                NewAssignee::Agent(agent) => agent.as_ref(),
-            };
-            args.extend(["--assignee-id", id]);
+            args.extend(["--assignee-id", assignee.id()]);
         }
         if let Some(status) = issue.status {
             args.extend(["--status", status.as_ref()]);
@@ -782,6 +859,9 @@ impl Multica {
         }
         if let Some(on_merge) = update.on_pull_request_merge {
             args.extend(["--pr-auto-complete", on_merge.flag()]);
+        }
+        if let Some(assignee) = update.assignee {
+            args.extend(["--assignee-id", assignee.id()]);
         }
         if args.len() == 3 {
             return Ok(());
@@ -1140,6 +1220,16 @@ impl Multica {
     /// Returns why the CLI gave no usable answer, or that no project or several answer to `name`.
     pub fn project(&self, name: &str) -> Result<Project, MulticaError> {
         Project::named(&self.projects()?, name)
+    }
+
+    /// The member `name` names among those [`Multica::members`] lists, as [`Named::member`] reads
+    /// a name.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the CLI gave no usable answer, or that no member or several answer to `name`.
+    pub fn member(&self, name: &str) -> Result<Named<UserId>, MulticaError> {
+        Named::member(&self.members()?, name)
     }
 
     /// The doc `id` names.
@@ -2106,6 +2196,36 @@ mod tests {
         assert_eq!(named("CAEB3D37-C8").as_ref(), "caeb3d37-c8e9");
         assert_eq!(named(" Steprail 도입 시험 ").as_ref(), "caeb3d37-c8e9");
         assert_eq!(named("app").as_ref(), "0c1a2b3c-d4e5");
+    }
+
+    #[test]
+    fn a_member_is_named_by_the_start_of_their_user_id_or_by_their_name_and_never_guessed() {
+        let member = |id: &str, name: &str| Named {
+            id: UserId(id.to_owned()),
+            name: name.to_owned(),
+        };
+        let members = [
+            member("e0ad7f39-2afa", "Kim Minji"),
+            member("e0b1c2d3-4e5f", "Lee"),
+            member("9f8e7d6c-5b4a", "kim"),
+        ];
+        let named = |name| Named::member(&members, name).unwrap().id;
+        assert_eq!(named("e0ad").as_ref(), "e0ad7f39-2afa");
+        assert_eq!(named(" kim minji ").as_ref(), "e0ad7f39-2afa");
+        assert_eq!(named("LEE").as_ref(), "e0b1c2d3-4e5f");
+        let refused = |name| Named::member(&members, name).unwrap_err().to_string();
+        assert_eq!(
+            refused("Park"),
+            r#"no member of the workspace has the name "Park" or a user id beginning with it; the members are e0ad7f39-2afa "Kim Minji", e0b1c2d3-4e5f "Lee", 9f8e7d6c-5b4a "kim""#
+        );
+        assert!(
+            refused("Kim M").starts_with("no member"),
+            "a part of a name names no one"
+        );
+        assert_eq!(
+            refused("e0"),
+            r#""e0" names e0ad7f39-2afa "Kim Minji", e0b1c2d3-4e5f "Lee": give more of the user id of the one you mean"#
+        );
     }
 
     #[test]

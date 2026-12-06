@@ -10,8 +10,8 @@ use std::fmt::{self, Write as _};
 use jiff::Timestamp;
 use steprail_contract::{LeftReason, WorkOutcome, WorkSkip, WorkedIssue};
 use steprail_multica::{
-    Issue, IssueKey, IssueUpdate, Multica, MulticaError, NewIssue, OnMerge, Project, ProjectId,
-    RepositoryIdentity, RunStart, StatusCatalog, StatusKey,
+    Issue, IssueKey, IssueUpdate, Multica, MulticaError, Named, NewAssignee, NewIssue, OnMerge,
+    Project, ProjectId, RepositoryIdentity, RunStart, StatusCatalog, StatusKey, UserId,
 };
 
 use crate::base_branch::{self, BaseBranch, BaseBranchError};
@@ -71,6 +71,9 @@ pub(crate) struct Start {
     pub(crate) description: Option<String>,
     /// The project the issue must be in, and a new one is created in.
     pub(crate) project: Option<String>,
+    /// The member, by name or user id, a new issue or one with no assignee is assigned to. An
+    /// assignee the issue has stays.
+    pub(crate) assignee: Option<String>,
 }
 
 impl Verb {
@@ -125,6 +128,8 @@ pub(crate) struct Worked {
     pub(crate) change: Change,
     /// The branch record it moved, from and to.
     pub(crate) rebound: Option<(String, String)>,
+    /// The member the call assigned the issue to, by name.
+    pub(crate) assigned: Option<String>,
     /// Whether the issue holds the call's comment, left by it or by an earlier call with the same
     /// values, since Multica keeps one comment for one idempotency key.
     pub(crate) commented: bool,
@@ -200,10 +205,18 @@ pub(crate) fn run(
     }
     let mut reads = Reads::new(multica, git)?;
     let on_branch = reads.issue_on(&branch)?;
-    let (issue, linked) = match &call.verb {
+    let Started {
+        issue,
+        linked,
+        assigned,
+    } = match &call.verb {
         Verb::Start(start) => started(git, multica, &mut reads, start, &branch, on_branch, now)?,
         _ => match on_branch {
-            Some(issue) => (issue, Linked::Already),
+            Some(issue) => Started {
+                issue,
+                linked: Linked::Already,
+                assigned: None,
+            },
             None => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
         },
     };
@@ -260,8 +273,17 @@ pub(crate) fn run(
         status,
         change,
         rebound,
+        assigned,
         commented,
     }))
+}
+
+/// The issue a call works on, as `start` came to it.
+struct Started {
+    issue: Issue,
+    linked: Linked,
+    /// The member `start` assigned it to, by name.
+    assigned: Option<String>,
 }
 
 /// How `start` came to the issue.
@@ -277,8 +299,9 @@ enum Linked {
 }
 
 /// The issue `start` works on, on `branch`: the unfinished one recording the branch, else the one
-/// it names, else one it creates; brought to the title and description it gives, and refused when
-/// not in the project it names.
+/// it names, else one it creates; brought to the title and description it gives, assigned to the
+/// member it names when it has no assignee, and refused when not in the project it names. The
+/// project and the member are found before anything is written.
 fn started(
     git: &Git,
     multica: &Multica,
@@ -287,13 +310,18 @@ fn started(
     branch: &str,
     on_branch: Option<Issue>,
     now: Timestamp,
-) -> Result<(Issue, Linked), WorkError> {
+) -> Result<Started, WorkError> {
     let unfinished = reads.catalog().unfinished();
     let recording = on_branch.filter(|issue| unfinished.contains(&issue.status));
     let project = start
         .project
         .as_deref()
         .map(|name| multica.project(name))
+        .transpose()?;
+    let member = start
+        .assignee
+        .as_deref()
+        .map(|name| multica.member(name))
         .transpose()?;
     let (issue, linked) = match (recording, &start.issue) {
         (Some(recording), Some(named)) => {
@@ -313,11 +341,23 @@ fn started(
             linked(git, multica, reads, start, branch, named, now)?
         }
         (None, None) => match &start.title {
-            Some(title) => created(git, multica, reads, start, title, project.as_ref(), branch)?,
+            Some(title) => created(
+                git,
+                multica,
+                reads,
+                &NewWork {
+                    title,
+                    description: start.description.as_deref().unwrap_or_default(),
+                    project: project.as_ref(),
+                    assignee: member.as_ref(),
+                },
+                branch,
+            )?,
             None => return Err(WorkError::NothingToStart(branch.to_owned())),
         },
     };
     in_project(&issue, project.as_ref())?;
+    let assigning = member.as_ref().filter(|_| issue.assignee.is_none());
     let update = IssueUpdate {
         title: start.title.as_deref().filter(|title| *title != issue.title),
         description: start
@@ -326,9 +366,19 @@ fn started(
             .filter(|description| *description != issue.description),
         on_pull_request_merge: matches!(linked, Linked::Bound | Linked::Rebound { .. })
             .then_some(OnMerge::LeaveStatus),
+        assignee: assigning.map(|member| NewAssignee::Member(&member.id)),
     };
     multica.update_issue(&issue.id, &update)?;
-    Ok((issue, linked))
+    let assigned = match linked {
+        Linked::Created => member.as_ref(),
+        Linked::Already | Linked::Bound | Linked::Rebound { .. } => assigning,
+    }
+    .map(|member| member.name.clone());
+    Ok(Started {
+        issue,
+        linked,
+        assigned,
+    })
 }
 
 /// Refuses `issue` when `project` names a project it is not in.
@@ -389,20 +439,26 @@ fn linked(
     })
 }
 
-/// Creates the issue `title` names in `project`, or else the one project that lists the
-/// repository, in `in_progress`, and records `branch` for it. When another issue recorded the
+/// The issue `start` creates when nothing it can link is there.
+struct NewWork<'a> {
+    title: &'a str,
+    description: &'a str,
+    /// Its project, or else the one project that lists the repository.
+    project: Option<&'a Project>,
+    assignee: Option<&'a Named<UserId>>,
+}
+
+/// Creates `new` in `in_progress` and records `branch` for it. When another issue recorded the
 /// branch at the same moment with a lower number, that one keeps it: the issue made here is
 /// cancelled and the other is worked on, as one that recorded the branch already.
 fn created(
     git: &Git,
     multica: &Multica,
     reads: &Reads<'_>,
-    start: &Start,
-    title: &str,
-    project: Option<&Project>,
+    new: &NewWork<'_>,
     branch: &str,
 ) -> Result<(Issue, Linked), WorkError> {
-    let project = match project {
+    let project = match new.project {
         Some(project) => project.clone(),
         None => sole_project(multica, reads.repository())?,
     };
@@ -416,10 +472,10 @@ fn created(
         reads.repository(),
     )?;
     let issue = multica.create_issue(&NewIssue {
-        title,
-        description: start.description.as_deref().unwrap_or_default(),
+        title: new.title,
+        description: new.description,
         project: project.id.as_ref(),
-        assignee: None,
+        assignee: new.assignee.map(|member| NewAssignee::Member(&member.id)),
         status: Some(&StatusKey::in_progress()),
         on_pull_request_merge: Some(OnMerge::LeaveStatus),
     })?;
@@ -684,6 +740,9 @@ impl fmt::Display for Outcome {
             Change::Unchanged => write!(f, "{key} stays in `{}`.", worked.status)?,
             Change::Left { left, .. } => f.write_str(left.told(key).trim_start())?,
         }
+        if let Some(member) = &worked.assigned {
+            write!(f, " Assigned it to {member}.")?;
+        }
         if worked.commented {
             f.write_str(" Its comment is on the issue.")?;
         }
@@ -706,7 +765,7 @@ mod tests {
 
     /// A `multica` whose issues are the folders `issues/<id>`, each holding its `key`, `number`,
     /// `title`, `status` and, when it has them, `description`, `project`, `blocked-by` (a key to a
-    /// line), `pr-auto-complete` and its metadata as `meta-<key>`. A listing filters them by the
+    /// line), `pr-auto-complete`, `assignee` (a member's user id) and its metadata as `meta-<key>`. A listing filters them by the
     /// statuses, project and metadata it names. A comment is saved as the issue's `comment-<n>`
     /// unless its idempotency key was given before, and refused once while `refuse-comment` is there. Each call is appended to `calls`; each metadata
     /// write and status move to `writes`, and a status move that would start a run is refused.
@@ -738,8 +797,10 @@ blockers() {
 json() {
   description=null; [ -f "$1/description" ] && description="\"$(esc "$1/description")\""
   project=null; [ -f "$1/project" ] && project="\"$(cat "$1/project")\""
-  printf '{"id": "%s", "identifier": "%s", "number": %s, "title": "%s", "description": %s, "status": "%s", "project_id": %s, "metadata": %s, "blocked_by": %s}' \
-    "${1##*/}" "$(cat "$1/key")" "$(cat "$1/number")" "$(esc "$1/title")" "$description" "$(cat "$1/status")" "$project" "$(meta "$1")" "$(blockers "$1")"
+  assignee='"assignee_type": null, "assignee_id": null'
+  [ -f "$1/assignee" ] && assignee="\"assignee_type\": \"member\", \"assignee_id\": \"$(cat "$1/assignee")\""
+  printf '{"id": "%s", "identifier": "%s", "number": %s, "title": "%s", "description": %s, "status": "%s", "project_id": %s, %s, "metadata": %s, "blocked_by": %s}' \
+    "${1##*/}" "$(cat "$1/key")" "$(cat "$1/number")" "$(esc "$1/title")" "$description" "$(cat "$1/status")" "$project" "$assignee" "$(meta "$1")" "$(blockers "$1")"
 }
 find_issue() {
   for i in "$dir"/issues/*; do
@@ -791,6 +852,7 @@ case "$1 $2" in
         --project) printf '%s' "$2" > "$i/project"; shift 2 ;;
         --status) printf '%s' "$2" > "$i/status"; shift 2 ;;
         --pr-auto-complete) printf '%s' "$2" > "$i/pr-auto-complete"; shift 2 ;;
+        --assignee-id) printf '%s' "$2" > "$i/assignee"; shift 2 ;;
         *) shift ;;
       esac
     done
@@ -804,6 +866,7 @@ case "$1 $2" in
         --description-stdin) cat > "$i/description"; shift ;;
         --pr-auto-complete) printf '%s' "$2" > "$i/pr-auto-complete"; shift 2 ;;
         --blocked-by) echo "$2" >> "$i/blocked-by"; shift 2 ;;
+        --assignee-id) printf '%s' "$2" > "$i/assignee"; shift 2 ;;
         *) echo "unexpected: $1" >&2; exit 1 ;;
       esac
     done ;;
@@ -850,6 +913,7 @@ case "$1 $2" in
     done
     printf ']' ;;
   "project list") cat "$dir/projects" ;;
+  "workspace member") cat "$dir/members" ;;
   "project resource") cat "$dir/resources-$4" 2>/dev/null || echo '[]' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
@@ -858,7 +922,8 @@ esac
     const BRANCH: &str = "feature/sign-in";
 
     /// A checkout on [`BRANCH`] cloned from a remote whose default branch is `main`, and the fake
-    /// `multica` beside it, whose project `project-3` lists the remote and `project-4` does not.
+    /// `multica` beside it, whose project `project-3` lists the remote and `project-4` does not, and
+    /// whose members are Kim and Lee.
     struct Board {
         root: tempfile::TempDir,
         work: PathBuf,
@@ -921,6 +986,11 @@ esac
                 format!(
                     r#"[{{"resource_type": "github_repo", "resource_ref": {{"url": "{url}"}}}}]"#
                 ),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("members"),
+                r#"[{"user_id": "user-kim", "name": "Kim"}, {"user_id": "user-lee", "name": "Lee"}]"#,
             )
             .unwrap();
             fs::create_dir(dir.join("issues")).unwrap();
@@ -1015,16 +1085,19 @@ esac
     #[test]
     fn start_creates_the_issue_of_a_branch_once_in_the_one_project_listing_the_repository() {
         let board = Board::new();
-        let starting = start(Start {
-            title: Some("Sign-in".to_owned()),
-            description: Some("People sign in with a passkey.".to_owned()),
-            ..Start::default()
-        });
+        let starting = |assignee: &str| {
+            start(Start {
+                title: Some("Sign-in".to_owned()),
+                description: Some("People sign in with a passkey.".to_owned()),
+                assignee: Some(assignee.to_owned()),
+                ..Start::default()
+            })
+        };
 
-        let outcome = board.run(&starting).unwrap();
+        let outcome = board.run(&starting("kim")).unwrap();
         assert_eq!(
             outcome.to_string(),
-            "Created APP-20 in `in_progress`. Its comment is on the issue."
+            "Created APP-20 in `in_progress`. Assigned it to Kim. Its comment is on the issue."
         );
         assert_eq!(
             outcome.reported(),
@@ -1043,6 +1116,7 @@ esac
                 "project",
                 "description",
                 "pr-auto-complete",
+                "assignee",
                 "meta-steprail.branch"
             ]
             .map(|file| board.read(20, file)),
@@ -1051,6 +1125,7 @@ esac
                 "project-3",
                 "People sign in with a passkey.",
                 "off",
+                "user-kim",
                 BRANCH
             ]
             .map(|text| Some(text.to_owned()))
@@ -1064,14 +1139,48 @@ esac
         );
 
         let writes = board.writes();
-        let again = board.worked(&starting);
+        let again = board.worked(&starting("lee"));
         assert_eq!(
-            (again.key.as_ref(), again.change, again.commented),
-            ("APP-20", Change::Unchanged, false)
+            (
+                again.key.as_ref(),
+                again.change,
+                again.commented,
+                again.assigned
+            ),
+            ("APP-20", Change::Unchanged, false, None)
         );
+        assert_eq!(board.read(20, "assignee").as_deref(), Some("user-kim"));
         assert_eq!(board.writes(), writes);
         assert_eq!(board.comments(20).len(), 1);
         assert!(!board.calls().contains("issue update"), "{}", board.calls());
+    }
+
+    #[test]
+    fn start_assigns_a_linked_issue_only_while_it_has_no_assignee_and_names_no_member_by_guess() {
+        let board = Board::new();
+        board.issue(7, "todo", Some(BRANCH));
+        let assigning = |assignee: &str| {
+            start(Start {
+                assignee: Some(assignee.to_owned()),
+                ..Start::default()
+            })
+        };
+
+        assert!(matches!(
+            board.run(&assigning("Le")),
+            Err(WorkError::Multica(MulticaError::NoMemberNamed { .. }))
+        ));
+        assert_eq!(board.writes(), "");
+        assert_eq!(board.read(7, "assignee"), None);
+
+        let outcome = board.run(&assigning("lee")).unwrap();
+        assert_eq!(
+            outcome.to_string(),
+            "Moved APP-7 from `todo` to `in_progress`. Assigned it to Lee. Its comment is on the issue."
+        );
+        assert_eq!(board.read(7, "assignee").as_deref(), Some("user-lee"));
+        assert_eq!(board.worked(&assigning("kim")).assigned, None);
+        assert_eq!(board.read(7, "assignee").as_deref(), Some("user-lee"));
     }
 
     fn headlines(comments: &[String]) -> Vec<&str> {

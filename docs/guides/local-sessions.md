@@ -301,7 +301,7 @@ steprail publish --issue APP-12 --planned unit:payments/refunds unit:payments/le
 
 | 하려는 일 | 쓰는 것 |
 | --- | --- |
-| 브랜치의 일을 이슈에 잇는다 | 그 브랜치의 작업 트리에서 `steprail work start --title <제목> --description <설명>`을 부른다. 브랜치를 기록한 끝나지 않은 이슈가 있으면 그 이슈를 쓰고 제목과 설명을 맞춘다. 없으면 저장소를 나열한 유일한 프로젝트에 이슈를 만들어 브랜치를 기록하고 `in_progress`로 둔다. 그런 프로젝트가 여럿이면 `--project`로 고르고, `--project`를 주면 다른 프로젝트의 이슈는 거절한다. checkout은 옮기지 않는다 |
+| 브랜치의 일을 이슈에 잇는다 | 그 브랜치의 작업 트리에서 `steprail work start --title <제목> --description <설명>`을 부른다. 브랜치를 기록한 끝나지 않은 이슈가 있으면 그 이슈를 쓰고 제목과 설명을 맞춘다. 없으면 저장소를 나열한 유일한 프로젝트에 이슈를 만들어 브랜치를 기록하고 `in_progress`로 둔다. 그런 프로젝트가 여럿이면 `--project`로 고르고, `--project`를 주면 다른 프로젝트의 이슈는 거절한다. `--assignee <member>`는 새 이슈와 담당이 없는 이슈를 그 member에게 배정하고, 이미 있는 담당은 바꾸지 않는다. member는 이름이나 user id의 앞부분으로 정확히 하나를 가리켜야 한다. checkout은 옮기지 않는다 |
 | 이미 있는 이슈로 일을 시작한다 | `steprail work start --issue <키>`. 그 이슈가 다른 브랜치를 기록하고 있으면 거절하고, 같은 일의 다음 단계를 새 브랜치에서 할 때는 `--rebind`를 더해 기록을 지금 브랜치로 옮긴다. 옛 브랜치에서 게시한 스냅숏과 범위 알림은 거둔다 |
 | 리뷰로 넘긴다 | `steprail work review [--round <n>] [--commit <커밋>]`이 `in_review`로 옮긴다. 풀 리퀘스트를 열면 `--pull-request <주소>`와 함께 다시 불러 주소를 댓글로 더한다. 리뷰가 수정을 요청하면 `steprail work start --message <요청한 것>`이 `in_progress`로 돌린다 |
 | 다른 이슈나 사람을 기다린다 | `steprail work wait --message <무엇을 누구에게> [--on <키>]`가 `blocked`로 옮기고 사유를 댓글로 남긴다. `--on`의 이슈는 blocker로 건다. 받은편지함에 닿게 하려면 기다리는 사람에게 이슈를 배정하거나 그 사람을 멘션한 댓글을 따로 단다. 그 사람이 명령을 부른 사람 자신이면 오지 않는다 |
