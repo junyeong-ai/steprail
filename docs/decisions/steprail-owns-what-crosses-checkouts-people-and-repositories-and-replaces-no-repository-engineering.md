@@ -62,13 +62,18 @@ created: 2026-12-04
 [multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md](multica-keeps-the-roadmap-and-the-step-tools-gather-the-work-in-flight-for-the-agent-and-the-approver-to-judge.md)의
 결정 1번을 고쳤다.
 
+2026-12-06에 메인테이너는 두 저장소의 실사용을 보고, 1번의 일 가운데 사람 없이 맡기는 실행과 2번의 기본값을 동결하기로 정했다.
+[steprail-centers-on-showing-and-coordinating-the-work-in-flight-and-freezes-the-step-tools-that-commit-and-the-wrappers.md](steprail-centers-on-showing-and-coordinating-the-work-in-flight-and-freezes-the-step-tools-that-commit-and-the-wrappers.md)가
+그 결정이다.
+
 ## Decision
 
 1. **checkout, 사람, 저장소를 가로지르는 일은 Steprail이 맡는다.** 진행 중인 작업과 겹침, push 전 작업의 게시와 범위 알림, 이슈
    사이의 문의, 세션 밖 사람이 보는 이슈의 기록, 사람 없이 맡기는 실행이 여기에 든다. 공유하는 자리가 있어야 하는 일이라 저장소 혼자서는
-   하지 못한다.
+   하지 못한다. 사람 없이 맡기는 실행은 다시 열 조건이 생길 때까지 동결되어 있다.
 2. **플랜, 승인, 단계 보고, 검토 요약은 자기 기록이 없는 저장소의 기본값이다.** 저장소가 자기 기록을 가지면 Steprail은 그것을
-   대체하지 않는다. 저장소 계약의 명령과 에이전트가 단계 도구에 넘기는 글로 잇는다.
+   대체하지 않는다. 저장소 계약의 명령과 에이전트가 단계 도구에 넘기는 글로 잇는다. 이 기본값은 다시 열 조건이 생길 때까지 동결되어
+   있다.
 3. **검사, 합치기, 검토 절차, 커밋 규약은 저장소의 것이다.** Steprail은 저장소 계약이 선언한 명령을 부를 뿐 대신하지 않는다.
 4. **기록을 어디에 둘지는 누가 보아야 하는지로 정한다.** 세션 밖 사람, 다른 팀, 다른 저장소가 함께 보고 움직이는 기록은 Multica에
    둔다. 팀의 로드맵과 우선순위, 사람이나 다른 팀을 기다리는 일, 저장소를 넘는 의존이 그렇다. 에이전트가 읽고 코드와 함께 바뀌는 작업

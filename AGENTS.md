@@ -5,10 +5,14 @@ or Codex sessions at the root of their own checkout, where the repository's harn
 work on a Multica issue. Steprail adds two parts: step tools, an MCP server the agent calls to link its
 session to an issue and to check, commit, push and report each step there in a comment, with commands a
 person or the repository's tooling runs in a checkout, such as publishing its unpushed work to the issue; and a wrapper that
-runs work handed to Multica without a person, starting the agent CLI in a sandbox at the checkout's root. The
-product's scope is
-`docs/decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md` and
-`docs/decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md`.
+runs work handed to Multica without a person, starting the agent CLI in a sandbox at the checkout's root.
+Work now centers on showing and coordinating the work in flight: linking issues and branches, publishing
+unpushed work, the work in flight and its overlaps, scopes and their notices, questions and new comments.
+The step tools that commit and the wrapper keep working but gain nothing new until their reopen conditions
+hold. The product's scope is
+`docs/decisions/people-work-in-local-sessions-and-the-multica-issue-is-what-the-team-shares.md`,
+`docs/decisions/steprail-runs-on-multica-through-the-surfaces-it-promises.md` and
+`docs/decisions/steprail-centers-on-showing-and-coordinating-the-work-in-flight-and-freezes-the-step-tools-that-commit-and-the-wrappers.md`.
 
 This repository is built mostly by agents. Its structure is chosen so an agent can find the one place a
 fact lives, and so a mistake is caught by a check rather than by a reader.
