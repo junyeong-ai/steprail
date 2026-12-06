@@ -221,6 +221,16 @@ pub(crate) enum WorkError {
         cause: Box<MulticaError>,
     },
     #[error(
+        "{holder} recorded the branch `{branch}` as a start recorded it for {key}, which it created for the same work, and keeps it;{} Cancel {key} if it duplicates {holder}, and call start again to work on {holder}",
+        left.told(key)
+    )]
+    DuplicateStays {
+        key: IssueKey,
+        holder: IssueKey,
+        branch: String,
+        left: Left,
+    },
+    #[error(
         "created {key} for `{branch}`, but it does not record the branch yet: {cause}; `steprail work start --issue {key}` on the branch records it"
     )]
     Unrecorded {
@@ -686,8 +696,8 @@ fn adopted(
 }
 
 /// Records `branch` for `issue`, which `start` created. When another issue recorded the branch at
-/// the same moment with a lower number, that one keeps it: `issue` is cancelled and the other is
-/// worked on, as one that recorded the branch already.
+/// the same moment with a lower number, that one keeps it: `issue` is cancelled, as far as its
+/// status lets it, and the other is worked on, as one that recorded the branch already.
 fn record_created(
     multica: &Multica,
     reads: &Reads<'_>,
@@ -698,7 +708,20 @@ fn record_created(
     match issue_branch::record(multica, &issue, branch, reads.repository()) {
         Ok(()) => Ok((issue, linked)),
         Err(BranchError::Taken { holder, .. }) => {
-            multica.set_status(&issue.id, &StatusKey::cancelled(), RunStart::Suppressed)?;
+            match status_change(multica, reads.catalog(), &issue, StatusKey::cancelled())? {
+                Change::Moved { .. } => {
+                    multica.set_status(&issue.id, &StatusKey::cancelled(), RunStart::Suppressed)?;
+                }
+                Change::Left { left, .. } => {
+                    return Err(WorkError::DuplicateStays {
+                        key: issue.key,
+                        holder,
+                        branch: branch.to_owned(),
+                        left,
+                    });
+                }
+                Change::Created | Change::Unchanged => {}
+            }
             Ok((multica.issue(holder.as_ref())?, Linked::Already))
         }
         Err(cause) => Err(WorkError::Unrecorded {
@@ -2038,6 +2061,44 @@ esac
             ],
             [Some("cancelled".to_owned()), None, Some(BRANCH.to_owned())]
         );
+    }
+
+    #[test]
+    fn a_start_that_loses_the_branch_leaves_the_issue_it_made_where_a_member_parked_it_and_says_so()
+    {
+        let board = Board::new();
+        board.issue(3, "in_progress", None);
+        fs::write(
+            board.root.path().join("issues/issue-3/title"),
+            "Sign-in form",
+        )
+        .unwrap();
+        fs::write(board.root.path().join("refuse-metadata"), "").unwrap();
+        assert!(matches!(
+            board.run(&start(Start {
+                title: Some("Sign-in".to_owned()),
+                ..Start::default()
+            })),
+            Err(WorkError::Unrecorded { .. })
+        ));
+        fs::write(board.root.path().join("issues/issue-20/status"), "backlog").unwrap();
+        fs::write(board.root.path().join("race"), "issue-3").unwrap();
+
+        let error = board.run(&start(Start::default())).unwrap_err();
+        assert!(
+            matches!(error, WorkError::DuplicateStays { .. })
+                && error.to_string().contains("APP-20 stays in `backlog`"),
+            "{error}"
+        );
+        assert_eq!(
+            [
+                board.read(20, "status"),
+                board.read(20, "meta-steprail.branch"),
+                board.read(3, "meta-steprail.branch"),
+            ],
+            [Some("backlog".to_owned()), None, Some(BRANCH.to_owned())]
+        );
+        assert_eq!(board.worked(&start(Start::default())).key.as_ref(), "APP-3");
     }
 
     #[test]
