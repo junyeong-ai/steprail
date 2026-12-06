@@ -275,6 +275,48 @@ pub(crate) fn item_key(issue: &Issue) -> Option<&str> {
     }
 }
 
+/// The refs of the item `issue` keeps, none when it records none or ones that cannot be read.
+fn item_refs(issue: &Issue) -> Vec<String> {
+    match issue.metadata.get(REFS_KEY) {
+        Some(MetadataValue::String(json)) => serde_json::from_str(json).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Why no one item issue is the one a name names.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ItemError {
+    #[error(
+        "no unfinished issue of this repository keeps a roadmap item whose key or ref is `{0}`; `steprail roadmap` creates the issues of the roadmap's items"
+    )]
+    None(String),
+    #[error(
+        "`{name}` is the key or a ref of several roadmap items, whose issues are {}; give the key of the one you mean",
+        listed_keys(.issues.iter())
+    )]
+    Several { name: String, issues: Vec<IssueKey> },
+}
+
+/// The one item issue among `recording`, the unfinished issues of a repository, whose item has the
+/// key or a ref `name`.
+pub(crate) fn item_named(recording: &[Issue], name: &str) -> Result<Issue, ItemError> {
+    let mut named: Vec<&Issue> = recording
+        .iter()
+        .filter(|issue| {
+            item_key(issue).is_some_and(|key| key == name)
+                || item_refs(issue).iter().any(|reference| reference == name)
+        })
+        .collect();
+    match named.len() {
+        0 => Err(ItemError::None(name.to_owned())),
+        1 => Ok(named.remove(0).clone()),
+        _ => Err(ItemError::Several {
+            name: name.to_owned(),
+            issues: named.into_iter().map(|issue| issue.key.clone()).collect(),
+        }),
+    }
+}
+
 /// What `command` prints, given the `tracked` keys, for the roadmap the base branch `branch` holds
 /// at `head`.
 fn listed<'a>(
@@ -521,6 +563,7 @@ impl Board<'_> {
             title: &item.title,
             description: &description,
             project: self.project.id.as_ref(),
+            parent: None,
             assignee: None,
             status: Some(&StatusKey::todo()),
             on_pull_request_merge: None,

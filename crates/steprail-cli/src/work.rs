@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use steprail_contract::{LeftReason, WorkOutcome, WorkSkip, WorkedIssue};
 use steprail_multica::{
     Issue, IssueId, IssueKey, IssueUpdate, Multica, MulticaError, Named, NewAssignee, NewIssue,
-    OnMerge, Project, ProjectId, RunStart, StatusCatalog, StatusKey, UserId,
+    OnMerge, Project, ProjectId, RunStart, StatusCatalog, StatusCategory, StatusKey, UserId,
 };
 
 use crate::base_branch::{self, BaseBranch, BaseBranchError, ProjectError};
@@ -24,6 +24,7 @@ use crate::issue_comment;
 use crate::issue_status::{self, Keep, Left};
 use crate::marker;
 use crate::publish::{self, PublishError, Reads};
+use crate::roadmap::{self, ItemError};
 use crate::sha256;
 
 /// The marker kind of the comments the verbs leave, by which reading new comments passes over them.
@@ -77,6 +78,9 @@ pub(crate) struct Start {
     /// The member, by name or user id, a new issue or one with no assignee is assigned to. An
     /// assignee the issue has stays.
     pub(crate) assignee: Option<String>,
+    /// The roadmap item the work goes under, by its key or one of its refs: the issue is a
+    /// sub-issue of the item's issue, in its project.
+    pub(crate) parent: Option<String>,
 }
 
 impl Verb {
@@ -133,6 +137,8 @@ pub(crate) struct Worked {
     pub(crate) rebound: Option<(String, String)>,
     /// The member the call assigned the issue to, by name.
     pub(crate) assigned: Option<String>,
+    /// The issue of the roadmap item the work goes under, which the call moved to `in_progress`.
+    pub(crate) moved_item: Option<IssueKey>,
     /// Whether the issue holds the call's comment, left by it or by an earlier call with the same
     /// values, since Multica keeps one comment for one idempotency key.
     pub(crate) commented: bool,
@@ -181,6 +187,12 @@ pub(crate) enum WorkError {
     },
     #[error(transparent)]
     Project(#[from] ProjectError),
+    #[error(transparent)]
+    Item(#[from] ItemError),
+    #[error(
+        "{key} records the branch but is not a sub-issue of {item}, the issue of the roadmap item --parent names"
+    )]
+    NotUnderItem { key: IssueKey, item: IssueKey },
     #[error("cannot keep {}: {source}", path.display())]
     Receipt { path: PathBuf, source: io::Error },
     #[error(
@@ -236,6 +248,7 @@ pub(crate) fn run(
         issue,
         linked,
         assigned,
+        moved_item,
     } = match &call.verb {
         Verb::Start(start) => started(git, multica, &mut reads, start, &branch, on_branch, now)?,
         _ => match on_branch {
@@ -243,6 +256,7 @@ pub(crate) fn run(
                 issue,
                 linked: Linked::Already,
                 assigned: None,
+                moved_item: None,
             },
             None => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
         },
@@ -301,6 +315,7 @@ pub(crate) fn run(
         change,
         rebound,
         assigned,
+        moved_item,
         commented,
     }))
 }
@@ -311,6 +326,8 @@ struct Started {
     linked: Linked,
     /// The member `start` assigned it to, by name.
     assigned: Option<String>,
+    /// The issue of the roadmap item the work goes under, which `start` moved to `in_progress`.
+    moved_item: Option<IssueKey>,
 }
 
 /// How `start` came to the issue.
@@ -330,9 +347,10 @@ enum Linked {
 
 /// The issue `start` works on, on `branch`: the unfinished one recording the branch, else the one
 /// it names, else one an earlier `start` created and was stopped before linking, else one it
-/// creates; brought to the title and description it gives, assigned to the member it names when it
-/// has no assignee, and refused when not in the project it names. The project and the member are
-/// found before anything is written.
+/// creates, under the issue of the roadmap item it names if it names one; brought to the title and
+/// description it gives, assigned to the member it names when it has no assignee, and refused when
+/// not in the project it names. The project, the member and the item are found before anything is
+/// written, and the item's issue is moved to `in_progress` once the work under it starts.
 fn started(
     git: &Git,
     multica: &Multica,
@@ -354,6 +372,7 @@ fn started(
         .as_deref()
         .map(|name| multica.member(name))
         .transpose()?;
+    let item = named_item(reads, start, project.as_ref())?;
     let receipt = Receipt::of(git, branch)?;
     let (issue, linked) = match (recording, &start.issue) {
         (Some(recording), Some(named)) => {
@@ -366,7 +385,7 @@ fn started(
             }
             (recording, Linked::Already)
         }
-        (Some(recording), None) => (recording, Linked::Already),
+        (Some(recording), None) => (under(recording, item.as_ref())?, Linked::Already),
         (None, Some(named)) => {
             let named = multica.issue(named)?;
             in_project(&named, project.as_ref())?;
@@ -388,6 +407,7 @@ fn started(
                         title,
                         description: start.description.as_deref().unwrap_or_default(),
                         project: project.as_ref(),
+                        parent: item.as_ref(),
                         assignee: member.as_ref(),
                     },
                     branch,
@@ -415,11 +435,59 @@ fn started(
         Linked::Adopted | Linked::Already | Linked::Bound | Linked::Rebound { .. } => assigning,
     }
     .map(|member| member.name.clone());
+    let moved_item = match item {
+        Some(item) => start_item(multica, reads.catalog(), &item)?.then_some(item.key),
+        None => None,
+    };
     Ok(Started {
         issue,
         linked,
         assigned,
+        moved_item,
     })
+}
+
+/// The issue of the roadmap item `start` names the work goes under, refused when not in `project`.
+fn named_item(
+    reads: &Reads<'_>,
+    start: &Start,
+    project: Option<&Project>,
+) -> Result<Option<Issue>, WorkError> {
+    let Some(name) = &start.parent else {
+        return Ok(None);
+    };
+    let item = roadmap::item_named(reads.recording(), name)?;
+    in_project(&item, project)?;
+    Ok(Some(item))
+}
+
+/// `issue`, refused when it is not a sub-issue of `item`, the issue of the roadmap item named.
+fn under(issue: Issue, item: Option<&Issue>) -> Result<Issue, WorkError> {
+    match item {
+        Some(item) if issue.parent.as_ref() != Some(&item.id) => Err(WorkError::NotUnderItem {
+            key: issue.key,
+            item: item.key.clone(),
+        }),
+        _ => Ok(issue),
+    }
+}
+
+/// Moves `item`, the issue of the roadmap item the work goes under, to `in_progress` while its work
+/// has not started, as [`issue_status::keep`] lets it, and says whether it did.
+fn start_item(multica: &Multica, catalog: &StatusCatalog, item: &Issue) -> Result<bool, WorkError> {
+    if catalog.category(&item.status) != Some(&StatusCategory::Unstarted) {
+        return Ok(false);
+    }
+    let started = StatusKey::in_progress();
+    Ok(
+        match status_change(multica, catalog, item, started.clone())? {
+            Change::Moved { .. } => {
+                multica.set_status(&item.id, &started, RunStart::Suppressed)?;
+                true
+            }
+            Change::Created | Change::Unchanged | Change::Left { .. } => false,
+        },
+    )
 }
 
 /// Refuses `issue` when `project` names a project it is not in.
@@ -484,8 +552,10 @@ fn linked(
 struct NewWork<'a> {
     title: &'a str,
     description: &'a str,
-    /// Its project, or else the one project that lists the repository.
+    /// The project it must be in.
     project: Option<&'a Project>,
+    /// The issue of the roadmap item it goes under, whose project it is created in.
+    parent: Option<&'a Issue>,
     assignee: Option<&'a Named<UserId>>,
 }
 
@@ -502,11 +572,15 @@ fn created(
     new: &NewWork<'_>,
     branch: &str,
 ) -> Result<(Issue, Linked), WorkError> {
-    let project = match new.project {
-        Some(project) => project.clone(),
-        None => base_branch::sole_project(multica, reads.repository())?,
+    let project = match (
+        new.parent.and_then(|item| item.project.clone()),
+        new.project,
+    ) {
+        (Some(project), _) => project,
+        (None, Some(project)) => project.id.clone(),
+        (None, None) => base_branch::sole_project(multica, reads.repository())?.id,
     };
-    let base_branch = BaseBranch::of_project(multica, git, Some(&project.id))?;
+    let base_branch = BaseBranch::of_project(multica, git, Some(&project))?;
     issue_branch::claim(
         multica,
         reads.catalog(),
@@ -519,7 +593,8 @@ fn created(
         .create_issue(&NewIssue {
             title: new.title,
             description: new.description,
-            project: project.id.as_ref(),
+            project: project.as_ref(),
+            parent: new.parent.map(|item| &item.id),
             assignee: new.assignee.map(|member| NewAssignee::Member(&member.id)),
             status: Some(&StatusKey::in_progress()),
             on_pull_request_merge: Some(OnMerge::LeaveStatus),
@@ -862,6 +937,12 @@ impl fmt::Display for Outcome {
         if let Some(member) = &worked.assigned {
             write!(f, " Assigned it to {member}.")?;
         }
+        if let Some(item) = &worked.moved_item {
+            write!(
+                f,
+                " Moved its roadmap item's issue {item} to `in_progress`."
+            )?;
+        }
         if worked.commented {
             f.write_str(" Its comment is on the issue.")?;
         }
@@ -891,7 +972,8 @@ pub(crate) mod tests {
     /// write and status move to `writes`, and a status move that would start a run is refused. While
     /// `refuse-metadata` is there, the next metadata write is refused; while `drop-create-answer` is,
     /// the next issue is created but its answer lost. As Multica does, it creates no issue while an
-    /// unfinished one of the same project has the same title, nor one from an empty description.
+    /// unfinished one of the same project and parent has the same title, nor one from an empty
+    /// description.
     /// When `race` names an issue, the first branch recorded is recorded for that issue at the same
     /// moment, as another checkout claiming it would.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
@@ -922,8 +1004,9 @@ json() {
   project=null; [ -f "$1/project" ] && project="\"$(cat "$1/project")\""
   assignee='"assignee_type": null, "assignee_id": null'
   [ -f "$1/assignee" ] && assignee="\"assignee_type\": \"member\", \"assignee_id\": \"$(cat "$1/assignee")\""
-  printf '{"id": "%s", "identifier": "%s", "number": %s, "title": "%s", "description": %s, "status": "%s", "project_id": %s, %s, "metadata": %s, "blocked_by": %s}' \
-    "${1##*/}" "$(cat "$1/key")" "$(cat "$1/number")" "$(esc "$1/title")" "$description" "$(cat "$1/status")" "$project" "$assignee" "$(meta "$1")" "$(blockers "$1")"
+  parent=null; [ -f "$1/parent" ] && parent="\"$(cat "$1/parent")\""
+  printf '{"id": "%s", "identifier": "%s", "number": %s, "title": "%s", "description": %s, "status": "%s", "project_id": %s, "parent_issue_id": %s, %s, "metadata": %s, "blocked_by": %s}' \
+    "${1##*/}" "$(cat "$1/key")" "$(cat "$1/number")" "$(esc "$1/title")" "$description" "$(cat "$1/status")" "$project" "$parent" "$assignee" "$(meta "$1")" "$(blockers "$1")"
 }
 find_issue() {
   for i in "$dir"/issues/*; do
@@ -960,12 +1043,13 @@ case "$1 $2" in
     printf '], "has_more": false}' ;;
   "issue get") i="$(find_issue "$3")" || exit 1; json "$i" ;;
   "issue create")
-    title='' project=''
+    title='' project='' parent=''
     previous=''
     for arg in "$@"; do
       case "$previous" in
         --title) title="$arg" ;;
         --project) project="$arg" ;;
+        --parent) parent="$arg" ;;
       esac
       case "$arg" in
         --description-stdin)
@@ -977,7 +1061,8 @@ case "$1 $2" in
     for i in "$dir"/issues/*; do
       [ -d "$i" ] || continue
       case "$(cat "$i/status")" in done|cancelled) continue ;; esac
-      [ "$(cat "$i/title")" = "$title" ] && [ "$(cat "$i/project" 2>/dev/null)" = "$project" ] || continue
+      [ "$(cat "$i/title")" = "$title" ] && [ "$(cat "$i/project" 2>/dev/null)" = "$project" ] \
+        && [ "$(cat "$i/parent" 2>/dev/null)" = "$parent" ] || continue
       echo "Active duplicate issue exists: $(cat "$i/key") $title (status: $(cat "$i/status")). Set allow_duplicate=true or use --allow-duplicate to create another." >&2
       exit 1
     done
@@ -997,6 +1082,7 @@ case "$1 $2" in
         --status) printf '%s' "$2" > "$i/status"; shift 2 ;;
         --pr-auto-complete) printf '%s' "$2" > "$i/pr-auto-complete"; shift 2 ;;
         --assignee-id) printf '%s' "$2" > "$i/assignee"; shift 2 ;;
+        --parent) printf '%s' "$2" > "$i/parent"; shift 2 ;;
         *) shift ;;
       esac
     done
@@ -1335,6 +1421,77 @@ esac
 
     fn creations(board: &Board) -> usize {
         board.calls().matches("issue create").count()
+    }
+
+    /// Makes `APP-<number>` the issue of the roadmap item `key`, known also by `refs`.
+    fn item(board: &Board, number: u32, key: &str, refs: &str) {
+        board.issue(number, "todo", None);
+        let issue = board.root.path().join(format!("issues/issue-{number}"));
+        fs::write(issue.join("title"), key).unwrap();
+        fs::write(issue.join("meta-steprail.roadmap_item"), key).unwrap();
+        fs::write(issue.join("meta-steprail.roadmap_refs"), refs).unwrap();
+        fs::write(
+            issue.join("meta-steprail.repository"),
+            board.git.repository().unwrap().as_str(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn start_under_a_roadmap_item_creates_a_sub_issue_of_its_issue_and_starts_that_once() {
+        let board = Board::new();
+        item(&board, 5, "sign-in", r#"["plan-auth"]"#);
+        item(&board, 6, "reset", r#"["plan-auth"]"#);
+        let under = |parent: &str| {
+            start(Start {
+                title: Some("Sign-in form".to_owned()),
+                parent: Some(parent.to_owned()),
+                ..Start::default()
+            })
+        };
+
+        for (parent, refused) in [
+            (
+                "plan-auth",
+                "`plan-auth` is the key or a ref of several roadmap items, whose issues are APP-5, APP-6",
+            ),
+            (
+                "export",
+                "no unfinished issue of this repository keeps a roadmap item whose key or ref is `export`",
+            ),
+        ] {
+            let error = board.run(&under(parent)).unwrap_err().to_string();
+            assert!(error.starts_with(refused), "{error}");
+        }
+        assert_eq!(board.writes(), "");
+
+        let created = board.run(&under("sign-in")).unwrap();
+        assert!(
+            created
+                .to_string()
+                .ends_with("Moved its roadmap item's issue APP-5 to `in_progress`. Its comment is on the issue."),
+            "{created}"
+        );
+        assert_eq!(
+            [
+                board.read(20, "parent"),
+                board.read(20, "project"),
+                board.read(5, "status"),
+            ],
+            [
+                Some("issue-5".to_owned()),
+                Some("project-3".to_owned()),
+                Some("in_progress".to_owned())
+            ]
+        );
+        let again = board.worked(&under("sign-in"));
+        assert_eq!((again.change, again.moved_item), (Change::Unchanged, None));
+
+        let refused = board.run(&under("reset")).unwrap_err();
+        assert!(
+            matches!(refused, WorkError::NotUnderItem { .. }),
+            "{refused}"
+        );
     }
 
     #[test]

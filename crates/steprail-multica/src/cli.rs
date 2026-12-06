@@ -65,6 +65,8 @@ pub struct NewIssue<'a> {
     pub description: &'a str,
     /// Its project: an id, or a prefix of one, as `multica issue create --project` takes it.
     pub project: &'a str,
+    /// The issue it is a sub-issue of, if any.
+    pub parent: Option<&'a IssueId>,
     /// Whom it is assigned to, if anyone.
     pub assignee: Option<NewAssignee<'a>>,
     /// The status it starts in, or Multica's default when `None`.
@@ -844,6 +846,9 @@ impl Multica {
         let description = Some(issue.description).filter(|description| !description.is_empty());
         if description.is_some() {
             args.push("--description-stdin");
+        }
+        if let Some(parent) = issue.parent {
+            args.extend(["--parent", parent.as_ref()]);
         }
         if let Some(assignee) = issue.assignee {
             args.extend(["--assignee-id", assignee.id()]);

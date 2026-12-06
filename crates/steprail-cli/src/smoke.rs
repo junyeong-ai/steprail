@@ -204,6 +204,7 @@ fn observe(
         title: TITLE,
         description: DESCRIPTION,
         project,
+        parent: None,
         assignee: Some(NewAssignee::Agent(agent)),
         status: Some(&StatusKey::backlog()),
         on_pull_request_merge: None,
@@ -251,6 +252,7 @@ fn make_beside(
             issue.key
         ),
         project,
+        parent: None,
         assignee: None,
         status: Some(&StatusKey::backlog()),
         on_pull_request_merge: None,
@@ -260,6 +262,7 @@ fn make_beside(
         title: FINISHED_TITLE,
         description: DESCRIPTION,
         project,
+        parent: None,
         assignee: None,
         status: Some(&StatusKey::cancelled()),
         on_pull_request_merge: None,

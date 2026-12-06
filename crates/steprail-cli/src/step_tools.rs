@@ -489,6 +489,7 @@ impl StepTools {
             title,
             description,
             project: project.id.as_ref(),
+            parent: None,
             assignee: Some(NewAssignee::Member(&person.id)),
             status: None,
             on_pull_request_merge: None,
