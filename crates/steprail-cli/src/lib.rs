@@ -491,8 +491,8 @@ enum WorkVerb {
         assignee: Option<String>,
         /// The roadmap item the work goes under, by its key or one of its refs: the issue is
         /// created as a sub-issue of the item's issue, in its project, and the item's issue moves
-        /// to `in_progress` while its work has not started. With an issue linked already, that
-        /// issue must be a sub-issue of it.
+        /// to `in_progress` while its work has not started. An issue the branch records, or one an
+        /// earlier call created on the branch, must be a sub-issue of it.
         #[arg(long, value_name = "ITEM", conflicts_with = "issue")]
         parent: Option<String>,
         /// One line for the people following the issue, such as what a review round asked for.

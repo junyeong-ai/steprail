@@ -189,10 +189,16 @@ pub(crate) enum WorkError {
     Project(#[from] ProjectError),
     #[error(transparent)]
     Item(#[from] ItemError),
-    #[error(
-        "{key} records the branch but is not a sub-issue of {item}, the issue of the roadmap item --parent names"
-    )]
+    #[error("{key} is not a sub-issue of {item}, the issue of the roadmap item --parent names")]
     NotUnderItem { key: IssueKey, item: IssueKey },
+    #[error(
+        "an earlier `steprail work start` on `{branch}` created {key} and was stopped before recording the branch, and {cause}: call start with the --project and --parent that one was given to finish it, or cancel {key} and call start again to create another"
+    )]
+    NotAdoptable {
+        branch: String,
+        key: IssueKey,
+        cause: Box<WorkError>,
+    },
     #[error("cannot keep {}: {cause}", path.display())]
     Receipt { path: PathBuf, cause: io::Error },
     #[error(
@@ -349,8 +355,9 @@ enum Linked {
 /// it names, else one an earlier `start` created and was stopped before linking, else one it
 /// creates, under the issue of the roadmap item it names if it names one; brought to the title and
 /// description it gives, assigned to the member it names when it has no assignee, and refused when
-/// not in the project it names. The project, the member and the item are found before anything is
-/// written, and the item's issue is moved to `in_progress` once the work under it starts.
+/// not in the project it names or not under that item's issue. The project, the member and the
+/// item are found, and an issue it did not create is checked against them, before the branch is
+/// recorded; the item's issue is moved to `in_progress` once the work under it starts.
 fn started(
     git: &Git,
     multica: &Multica,
@@ -385,7 +392,7 @@ fn started(
             }
             (recording, Linked::Already)
         }
-        (Some(recording), None) => (under(recording, item.as_ref())?, Linked::Already),
+        (Some(recording), None) => (recording, Linked::Already),
         (None, Some(named)) => {
             let named = multica.issue(named)?;
             in_project(&named, project.as_ref())?;
@@ -393,7 +400,15 @@ fn started(
         }
         (None, None) => {
             let earlier = match receipt.read()? {
-                Some(id) => adopted(multica, reads, &receipt, branch, &id)?,
+                Some(id) => adopted(
+                    multica,
+                    reads,
+                    &receipt,
+                    branch,
+                    &id,
+                    project.as_ref(),
+                    item.as_ref(),
+                )?,
                 None => None,
             };
             match (earlier, &start.title) {
@@ -418,6 +433,7 @@ fn started(
     };
     receipt.remove()?;
     in_project(&issue, project.as_ref())?;
+    under(&issue, item.as_ref())?;
     let assigning = member.as_ref().filter(|_| issue.assignee.is_none());
     let update = IssueUpdate {
         title: start.title.as_deref().filter(|title| *title != issue.title),
@@ -461,14 +477,14 @@ fn named_item(
     Ok(Some(item))
 }
 
-/// `issue`, refused when it is not a sub-issue of `item`, the issue of the roadmap item named.
-fn under(issue: Issue, item: Option<&Issue>) -> Result<Issue, WorkError> {
+/// Refuses `issue` when it is not a sub-issue of `item`, the issue of the roadmap item named.
+fn under(issue: &Issue, item: Option<&Issue>) -> Result<(), WorkError> {
     match item {
         Some(item) if issue.parent.as_ref() != Some(&item.id) => Err(WorkError::NotUnderItem {
-            key: issue.key,
+            key: issue.key.clone(),
             item: item.key.clone(),
         }),
-        _ => Ok(issue),
+        _ => Ok(()),
     }
 }
 
@@ -611,12 +627,16 @@ fn created(
 
 /// The issue an earlier `start` on `branch` created, `id`, with the branch recorded for it now; or
 /// `None` once that issue ended, as when a person cancelled it, so that `start` creates another.
+/// Refused, with nothing written, when the issue is not in `project` or not under `item`, since
+/// that start was asked for other work.
 fn adopted(
     multica: &Multica,
     reads: &Reads<'_>,
     receipt: &Receipt,
     branch: &str,
     id: &str,
+    project: Option<&Project>,
+    item: Option<&Issue>,
 ) -> Result<Option<(Issue, Linked)>, WorkError> {
     let issue = multica.issue(id).map_err(|cause| WorkError::Adopting {
         branch: branch.to_owned(),
@@ -626,6 +646,13 @@ fn adopted(
     if !reads.catalog().unfinished().contains(&issue.status) {
         return Ok(None);
     }
+    in_project(&issue, project)
+        .and_then(|()| under(&issue, item))
+        .map_err(|cause| WorkError::NotAdoptable {
+            branch: branch.to_owned(),
+            key: issue.key.clone(),
+            cause: Box::new(cause),
+        })?;
     record_created(multica, reads, issue, branch, Linked::Adopted).map(Some)
 }
 
@@ -1536,6 +1563,60 @@ esac
         );
         assert_eq!(creations(&board), 1);
         assert_eq!(board.worked(&creating).change, Change::Unchanged);
+    }
+
+    #[test]
+    fn a_stopped_start_is_finished_only_by_one_asking_for_the_project_and_item_its_issue_is_in() {
+        let board = Board::new();
+        item(&board, 5, "sign-in", "[]");
+        item(&board, 6, "reset", "[]");
+        let titled = |parent: Option<&str>, project: Option<&str>| {
+            start(Start {
+                title: Some("Sign-in form".to_owned()),
+                parent: parent.map(str::to_owned),
+                project: project.map(str::to_owned),
+                ..Start::default()
+            })
+        };
+        fs::write(board.root.path().join("refuse-metadata"), "").unwrap();
+        assert!(matches!(
+            board.run(&titled(Some("sign-in"), None)),
+            Err(WorkError::Unrecorded { .. })
+        ));
+        let stopped = board.writes();
+
+        for (asked, refused) in [
+            (
+                titled(Some("reset"), None),
+                "APP-20 is not a sub-issue of APP-6",
+            ),
+            (
+                titled(None, Some("Billing")),
+                "APP-20 is in project-3, not in the project --project names",
+            ),
+        ] {
+            let error = board.run(&asked).unwrap_err();
+            assert!(
+                matches!(error, WorkError::NotAdoptable { .. })
+                    && error.to_string().contains(refused),
+                "{error}"
+            );
+        }
+        assert_eq!(board.writes(), stopped);
+
+        let finished = board.worked(&titled(Some("sign-in"), None));
+        assert_eq!(
+            (
+                finished.key.as_ref(),
+                finished.change,
+                finished.moved_item.as_ref().map(AsRef::as_ref)
+            ),
+            ("APP-20", Change::Created, Some("APP-5"))
+        );
+        assert_eq!(
+            board.read(20, "meta-steprail.branch").as_deref(),
+            Some(BRANCH)
+        );
     }
 
     #[test]
