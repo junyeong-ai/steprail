@@ -56,6 +56,10 @@ pub struct RepoContract {
     /// issues so that the work not started yet is on the board. Without it, a repository's roadmap
     /// is the issues people create in Multica.
     pub roadmap: Option<RoadmapCommand>,
+    /// Prints where the work on each branch stands, as the repository reads it from git, which
+    /// `steprail branches` brings each branch's issue to. Without it, the work verbs move the issues
+    /// as the repository's tooling calls them.
+    pub branches: Option<BranchesCommand>,
 }
 
 /// What a snapshot holds beside its scopes.
@@ -279,6 +283,24 @@ impl ScopesCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoadmapCommand {
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
+}
+
+/// The command that prints where the work on each branch stands. `steprail branches` runs it at the
+/// checkout's root, outside any sandbox, after fetching the base branch, and reads this command
+/// from the contract the base branch holds at that commit, which it names in
+/// `STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`. Its standard
+/// input lists the branches the repository's unfinished issues record, one to a line. It prints
+/// `steprail-branches.v1`, answering each branch it was given once, with `unknown` for one it
+/// cannot tell. When it fails, prints what does not fit, or leaves a branch it was given
+/// unanswered, nothing is written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BranchesCommand {
     /// The command line.
     pub run: Run,
     /// How long it may run before it is stopped and counted as failed.

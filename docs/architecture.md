@@ -7,7 +7,7 @@ the code that says how each part behaves. What comes next is `docs/design/implem
 
 | Part | Where | What it is |
 |---|---|---|
-| Contracts | `crates/steprail-contract` | The formats tools built apart from Steprail read or write, each with a JSON Schema: the repository contract `steprail.toml`, the commit trailers, the picture manifest, the roadmap items, the publish report and the work report. |
+| Contracts | `crates/steprail-contract` | The formats tools built apart from Steprail read or write, each with a JSON Schema: the repository contract `steprail.toml`, the commit trailers, the picture manifest, the roadmap items, the branch facts, the publish report and the work report. |
 | Multica surfaces | `crates/steprail-multica` | What Steprail reads and writes of Multica, through the `multica` CLI and nothing else (`cli.rs`), with the ids it hands out (`ids.rs`), how it tells repositories apart (`repository.rs`) and the context a daemon gives a run (`run.rs`). |
 | Processes | `crates/steprail-process` | Running a command within a time limit, in a process group of its own and with its output passed through files, and killing those groups when the process is told to end, at once or after its caller undoes what it started. Every `git`, `multica` and contract command runs this way. |
 | Step tools | `crates/steprail-cli` (`steprail mcp`) | The MCP server an agent CLI starts at a checkout's root, in a local session or a run. It links the session to an issue, posts plan revisions, and at each step boundary checks, commits, pushes and reports; `--without-steps` offers only the tools that commit nothing. |

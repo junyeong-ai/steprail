@@ -28,6 +28,24 @@
         }
       ]
     },
+    "BranchesCommand": {
+      "additionalProperties": false,
+      "description": "The command that prints where the work on each branch stands. `steprail branches` runs it at the\ncheckout's root, outside any sandbox, after fetching the base branch, and reads this command\nfrom the contract the base branch holds at that commit, which it names in\n`STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`. Its standard\ninput lists the branches the repository's unfinished issues record, one to a line. It prints\n`steprail-branches.v1`, answering each branch it was given once, with `unknown` for one it\ncannot tell. When it fails, prints what does not fit, or leaves a branch it was given\nunanswered, nothing is written.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
     "ChangedSources": {
       "description": "What happens when the requirement sources changed since the latest plan revision.",
       "oneOf": [
@@ -335,6 +353,17 @@
     "approval": {
       "$ref": "#/$defs/Approval",
       "description": "Whose approval the work needs before the step tools commit it."
+    },
+    "branches": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BranchesCommand"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Prints where the work on each branch stands, as the repository reads it from git, which\n`steprail branches` brings each branch's issue to. Without it, the work verbs move the issues\nas the repository's tooling calls them."
     },
     "checks": {
       "description": "Commands whose exit status says whether the work holds. The step tools run them in order,\noutside any sandbox, as each one's `when` says, and go on only when every one exits zero.\nEach has a name no other check has.",

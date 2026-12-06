@@ -1,0 +1,265 @@
+{
+  "$defs": {
+    "BranchFact": {
+      "description": "Where the work on one branch stands, by `state`. Its issue is brought there as the work verb of\nthe same name would bring it: a status a member chose in backlog, one of a project that follows\na workflow of its own, and a finished issue stay where they are.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The work is under way, or back from a review that asked for changes: `in_progress`, as\n`steprail work start` keeps an issue that records the branch.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit the line is about.",
+              "pattern": "^\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "One line for the people following the issue, such as what a review asked for.",
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "const": "working",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The work is handed over for review, or reviewed and waiting to land: `in_review`, as\n`steprail work review`.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit under review.",
+              "pattern": "^\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "One line for the people following the issue.",
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pull_request": {
+              "description": "The `http` or `https` URL of the pull request under review.",
+              "pattern": "^https?://\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "round": {
+              "description": "The review round, from 1, shown to people and not judged.",
+              "format": "uint32",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "state": {
+              "const": "review",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The work waits on other issues or on what the message says: `blocked`, as\n`steprail work wait`.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit the line is about.",
+              "pattern": "^\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "What it waits on, in one line.",
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            "on": {
+              "default": [],
+              "description": "The keys of the issues it waits on, which become its blockers.",
+              "items": {
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "state": {
+              "const": "waiting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "branch",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The work landed: its snapshot and scope notices are withdrawn and it is moved to `done`, as\n`steprail work land`, which closes the issue of the roadmap item it goes under too once the\nroadmap no longer plans the item and every sub-issue of it is finished. Steprail trusts the\nanswer, as it trusts a roadmap's `done`.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit that landed it.",
+              "pattern": "^\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "One line for the people following the issue.",
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pull_request": {
+              "description": "The `http` or `https` URL of the pull request that landed it.",
+              "pattern": "^https?://\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "const": "landed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The work was dropped, as git records: its snapshot and scope notices are withdrawn and it is\nmoved to `cancelled`, as `steprail work drop`.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit that records it.",
+              "pattern": "^\\S+$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "One line for the people following the issue.",
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "const": "dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The repository cannot tell, as for a branch this checkout does not have: nothing is written,\nso the issue stays as people or another checkout left it.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "state": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "branch"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a repository's branches command prints: where the work on each branch it was given stands,\nas the repository reads it from git, which `steprail branches` brings that branch's issue to.",
+  "properties": {
+    "branches": {
+      "description": "One entry per branch the command was given.",
+      "items": {
+        "$ref": "#/$defs/BranchFact"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "description": "The format version. This version of Steprail reads `1`.",
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "branches"
+  ],
+  "title": "steprail branches",
+  "type": "object"
+}
