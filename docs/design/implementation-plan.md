@@ -24,10 +24,6 @@
 
 ## 마일스톤
 
-### 33. 저장소가 낸 사실로 일의 단계를 맞추기
-
-[work-stages-from-repository-facts.md](work-stages-from-repository-facts.md)가 정했다. 구현한다.
-
 ### 31. 실사용 다시 재기
 
 2026-12-20에 dev 워크스페이스의 이슈와 타임라인을 다시 읽어, 범위 알림, 문의, 새 댓글이 실제 일의 행동을 바꾼 사례를 센다. 마이그레이션
