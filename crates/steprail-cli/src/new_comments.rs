@@ -131,11 +131,11 @@ pub(crate) enum ReadError {
     Multica(#[from] MulticaError),
     #[error(transparent)]
     Branch(#[from] BranchError),
-    #[error("cannot keep where this checkout has read {issue} up to, in {path}: {source}")]
+    #[error("cannot keep where this checkout has read {issue} up to, in {path}: {cause}")]
     Kept {
         issue: IssueId,
         path: PathBuf,
-        source: io::Error,
+        cause: io::Error,
     },
 }
 
@@ -638,20 +638,20 @@ impl Held {
     /// Waits for the checkout's other readers of `issue`, then holds its read position.
     fn hold(git: &Git, issue: &IssueId) -> Result<Self, ReadError> {
         let dir = git.common_dir()?.join("steprail").join("new-comments");
-        let kept = |path: &PathBuf, source| ReadError::Kept {
+        let kept = |path: &PathBuf, cause| ReadError::Kept {
             issue: issue.clone(),
             path: path.clone(),
-            source,
+            cause,
         };
-        fs::create_dir_all(&dir).map_err(|source| kept(&dir, source))?;
+        fs::create_dir_all(&dir).map_err(|cause| kept(&dir, cause))?;
         let lock_path = dir.join(format!("{issue}.lock"));
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(&lock_path)
-            .map_err(|source| kept(&lock_path, source))?;
-        lock.lock().map_err(|source| kept(&lock_path, source))?;
+            .map_err(|cause| kept(&lock_path, cause))?;
+        lock.lock().map_err(|cause| kept(&lock_path, cause))?;
         Ok(Self {
             issue: issue.clone(),
             path: dir.join(issue.as_ref()),
@@ -659,11 +659,11 @@ impl Held {
         })
     }
 
-    fn kept(&self, source: io::Error) -> ReadError {
+    fn kept(&self, cause: io::Error) -> ReadError {
         ReadError::Kept {
             issue: self.issue.clone(),
             path: self.path.clone(),
-            source,
+            cause,
         }
     }
 

@@ -3,11 +3,11 @@
 //! reads states the limits.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use syn::visit::Visit;
 
-const SCANNED: &[&str] = &["crates", "xtask"];
+use crate::{SCANNED, rust_files};
 
 pub fn check(root: &Path) -> Vec<String> {
     let glossary = match std::fs::read_to_string(root.join("docs/glossary.md")) {
@@ -137,22 +137,6 @@ fn words(ident: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return files;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            files.extend(rust_files(&path));
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            files.push(path);
-        }
-    }
-    files
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ pub struct Picture {
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
     /// Not valid JSON, or not this shape. The message carries the location.
-    #[error("{0}")]
+    #[error(transparent)]
     Json(#[from] serde_json::Error),
     /// The entries break the manifest's rules. Every problem is listed.
     #[error("{}", .0.join("\n"))]

@@ -215,9 +215,9 @@ pub(crate) enum PublishError {
     #[error(transparent)]
     Base(#[from] BaseError),
     #[error("cannot hold this worktree to publish: {0}")]
-    Hold(#[source] io::Error),
+    Hold(io::Error),
     #[error("cannot make this clone's id: {0}")]
-    Id(#[source] getrandom::Error),
+    Id(getrandom::Error),
     #[error(transparent)]
     Scopes(#[from] ScopesUnread),
     #[error(transparent)]
@@ -265,7 +265,7 @@ fn withdrawing(key: &IssueKey, kept: bool, failed: &[(IssueKey, NoticeError)]) -
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ScopesUnread {
     #[error("the scopes command could not be started: {0}")]
-    Spawn(#[source] io::Error),
+    Spawn(io::Error),
     #[error("the scopes command {failed}. Its output:\n{output}")]
     Failed { failed: Failed, output: String },
     #[error("the scopes command printed {0}")]

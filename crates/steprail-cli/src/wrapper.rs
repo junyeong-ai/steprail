@@ -101,17 +101,17 @@ pub(crate) enum Refusal {
     )]
     LocalDirectory,
     #[error("기준 브랜치를 정하지 못했습니다.\n\n```\n{0}\n```")]
-    BaseBranch(#[from] BaseBranchError),
+    BaseBranch(BaseBranchError),
     #[error("기준 커밋이나 그 커밋의 저장소 계약을 읽지 못했습니다.\n\n```\n{0}\n```")]
     BaseCommit(GitError),
     #[error(
-        "기준 커밋 {}의 `{file}`을 읽지 못했습니다. 이 이슈의 브랜치가 계약을 읽을 수 있는 기준 브랜치의 커밋에서 시작할 때까지 실행은 시작되지 않습니다. 기준 브랜치에서 단계 도구 없이 계약을 고치고, 이 이슈의 브랜치가 이미 push되어 있으면 그 브랜치를 고친 커밋 위로 rebase하거나 고친 커밋을 병합합니다.\n\n```\n{source}\n```",
+        "기준 커밋 {}의 `{file}`을 읽지 못했습니다. 이 이슈의 브랜치가 계약을 읽을 수 있는 기준 브랜치의 커밋에서 시작할 때까지 실행은 시작되지 않습니다. 기준 브랜치에서 단계 도구 없이 계약을 고치고, 이 이슈의 브랜치가 이미 push되어 있으면 그 브랜치를 고친 커밋 위로 rebase하거나 고친 커밋을 병합합니다.\n\n```\n{cause}\n```",
         commit.short(),
         file = RepoContract::FILE
     )]
     Contract {
         commit: CommitSha,
-        source: ContractError,
+        cause: ContractError,
     },
     #[error(
         "준비 명령이 {} 실행을 시작하지 않았습니다. 출력은 비밀을 담을 수 있어 이슈에 올리지 않고, 데몬이 도는 기계의 작업 폴더에 있는 `steprail-setup.log`에 남겼습니다.\n\n```\n{run}\n```",
@@ -119,7 +119,7 @@ pub(crate) enum Refusal {
     )]
     Setup { run: String, failed: Failed },
     #[error("준비 명령을 돌리지 못했습니다: {0}")]
-    SetupSpawn(#[source] io::Error),
+    SetupSpawn(io::Error),
     #[error(
         "Steprail의 래퍼는 아는 인자만 에이전트 CLI에 넘깁니다. 런타임 프로필이나 에이전트 설정의 `{0}` 인자는 그 목록에 없습니다."
     )]
@@ -152,22 +152,19 @@ pub(crate) enum Refusal {
     #[error("Codex의 설정 `CODEX_HOME/config.toml`을 읽지 못했습니다: {0}")]
     CodexConfig(String),
     #[error("실행의 작업 폴더를 읽지 못했습니다: {0}")]
-    Workdir(#[source] io::Error),
+    Workdir(io::Error),
     #[error("래퍼 자신의 경로를 읽지 못했습니다: {0}")]
-    WrapperPath(#[source] io::Error),
+    WrapperPath(io::Error),
     #[error("Multica에서 실행의 이슈, 프로젝트나 checkout을 얻지 못했습니다.\n\n```\n{0}\n```")]
-    Multica(#[from] MulticaError),
+    Multica(MulticaError),
     #[error("checkout을 읽지 못했습니다.\n\n```\n{0}\n```")]
-    Git(#[from] GitError),
+    Git(GitError),
     #[error("checkout을 이슈의 브랜치로 옮기지 못했습니다.\n\n```\n{0}\n```")]
-    Branch(#[from] BranchError),
+    Branch(BranchError),
     #[error(
-        "checkout을 `{branch}`로 옮겼지만 이슈에 그 브랜치를 기록하지 못했습니다. 기록되기 전에는 단계 도구가 이 실행의 단계를 커밋하지 않습니다.\n\n```\n{source}\n```"
+        "checkout을 `{branch}`로 옮겼지만 이슈에 그 브랜치를 기록하지 못했습니다. 기록되기 전에는 단계 도구가 이 실행의 단계를 커밋하지 않습니다.\n\n```\n{cause}\n```"
     )]
-    BranchNotRecorded {
-        branch: String,
-        source: MulticaError,
-    },
+    BranchNotRecorded { branch: String, cause: MulticaError },
 }
 
 /// Prepares the run of `issue` for its agent CLI, in `workdir`. A run without an issue, such as a
@@ -221,9 +218,9 @@ pub(crate) fn prepare(
     };
     let start = issue_branch::follow_in_run(&git, &branch)?;
     issue_branch::record(multica, &issue, &branch, &identity).map_err(|error| match error {
-        BranchError::Multica(source) => Refusal::BranchNotRecorded {
+        BranchError::Multica(cause) => Refusal::BranchNotRecorded {
             branch: branch.clone(),
-            source,
+            cause,
         },
         refused => Refusal::Branch(refused),
     })?;
@@ -293,7 +290,7 @@ pub(crate) fn step_tools() -> Result<PathBuf, Refusal> {
 impl From<BaseError> for Refusal {
     fn from(error: BaseError) -> Self {
         match error {
-            BaseError::Contract { commit, source } => Self::Contract { commit, source },
+            BaseError::Contract { commit, cause } => Self::Contract { commit, cause },
             BaseError::Git(error) => Self::BaseCommit(error),
         }
     }
@@ -305,6 +302,30 @@ impl From<SetupError> for Refusal {
             SetupError::Failed { run, failed } => Self::Setup { run, failed },
             SetupError::Io(error) => Self::SetupSpawn(error),
         }
+    }
+}
+
+impl From<BaseBranchError> for Refusal {
+    fn from(error: BaseBranchError) -> Self {
+        Self::BaseBranch(error)
+    }
+}
+
+impl From<MulticaError> for Refusal {
+    fn from(error: MulticaError) -> Self {
+        Self::Multica(error)
+    }
+}
+
+impl From<GitError> for Refusal {
+    fn from(error: GitError) -> Self {
+        Self::Git(error)
+    }
+}
+
+impl From<BranchError> for Refusal {
+    fn from(error: BranchError) -> Self {
+        Self::Branch(error)
     }
 }
 
@@ -354,8 +375,8 @@ mod tests {
     #[test]
     fn an_unreadable_contract_at_the_base_commit_says_how_a_run_gets_past_it() {
         let commit = CommitSha::parse("0123456789abcdef0123456789abcdef01234567").unwrap();
-        let source = RepoContract::parse("version = 0\nunknown = 1\n").unwrap_err();
-        let told = Refusal::from(BaseError::Contract { commit, source }).to_string();
+        let cause = RepoContract::parse("version = 0\nunknown = 1\n").unwrap_err();
+        let told = Refusal::from(BaseError::Contract { commit, cause }).to_string();
         assert!(
             told.starts_with("기준 커밋 0123456789ab의 `steprail.toml`을 읽지 못했습니다. ")
                 && told.contains("rebase하거나 고친 커밋을 병합합니다.")

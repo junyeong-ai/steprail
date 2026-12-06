@@ -15,7 +15,13 @@ pub(crate) enum SetupError {
     #[error("setup command `{run}` {failed}")]
     Failed { run: String, failed: Failed },
     #[error("cannot run the setup commands: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
+}
+
+impl From<io::Error> for SetupError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 /// Runs `commands` in order at `root`, outside any sandbox, keeping what they print in `log`. Only

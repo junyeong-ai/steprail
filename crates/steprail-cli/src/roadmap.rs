@@ -62,19 +62,19 @@ pub(crate) enum RoadmapError {
     #[error(transparent)]
     Declare(#[from] DeclareError),
     #[error(
-        "{issue} is the item's issue, but does not record the item yet: {source}; the next run takes it up"
+        "{issue} is the item's issue, but does not record the item yet: {cause}; the next run takes it up"
     )]
     Unrecorded {
         issue: IssueKey,
-        source: MulticaError,
+        cause: MulticaError,
     },
     #[error("the base branch `{branch}` has no `{file}` at {head}, so it declares no roadmap", file = RepoContract::FILE)]
     NoContract { branch: String, head: CommitSha },
-    #[error("`{file}` on the base branch `{branch}` at {head} cannot be read: {source}", file = RepoContract::FILE)]
+    #[error("`{file}` on the base branch `{branch}` at {head} cannot be read: {cause}", file = RepoContract::FILE)]
     Contract {
         branch: String,
         head: CommitSha,
-        source: ContractError,
+        cause: ContractError,
     },
     #[error(
         "`{file}` on the base branch `{branch}` at {head} declares no `[roadmap]` command",
@@ -82,14 +82,14 @@ pub(crate) enum RoadmapError {
     )]
     NoCommand { branch: String, head: CommitSha },
     #[error("the roadmap command could not be started: {0}")]
-    Spawn(#[source] io::Error),
+    Spawn(io::Error),
     #[error("the roadmap command {failed}; nothing was written. Its output:\n{output}")]
     Failed { failed: Failed, output: String },
     #[error(
-        "the roadmap command printed what is not `{file}`; nothing was written:\n{source}",
+        "the roadmap command printed what is not `{file}`; nothing was written:\n{cause}",
         file = RoadmapItems::schema_file()
     )]
-    Unreadable { source: RoadmapItemsError },
+    Unreadable { cause: RoadmapItemsError },
     #[error("the roadmap command's items cannot be kept; nothing was written:\n{}", .0.join("\n"))]
     Invalid(Vec<String>),
 }
@@ -195,10 +195,10 @@ pub(crate) fn run(
                 head,
             });
         }
-        Some(text) => RepoContract::parse(&text).map_err(|source| RoadmapError::Contract {
+        Some(text) => RepoContract::parse(&text).map_err(|cause| RoadmapError::Contract {
             branch: branch.to_owned(),
             head: head.clone(),
-            source,
+            cause,
         })?,
     };
     let Some(command) = &contract.roadmap else {
@@ -349,7 +349,7 @@ fn listed<'a>(
         }),
         Captured::Exited(printed) if printed.status.success() => {
             RoadmapItems::parse(&String::from_utf8_lossy(&printed.stdout))
-                .map_err(|source| RoadmapError::Unreadable { source })
+                .map_err(|cause| RoadmapError::Unreadable { cause })
         }
         Captured::Exited(printed) => {
             let mut written = printed.stdout;
@@ -580,10 +580,10 @@ impl Board<'_> {
                 Some(_) => Ok(()),
                 None => self.multica.set_metadata(&issue.id, ITEM_KEY, &item.key),
             });
-        if let Err(source) = recorded {
+        if let Err(cause) = recorded {
             return Err(RoadmapError::Unrecorded {
                 issue: issue.key,
-                source,
+                cause,
             });
         }
         let fields = if records_branch(&issue) {

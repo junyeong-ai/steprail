@@ -22,7 +22,13 @@ pub(crate) enum HostCommandError {
     #[error("the contract at the base commit declares no host command `{asked}`; {}", declared_ones(.declared))]
     Undeclared { asked: String, declared: Vec<Name> },
     #[error("the host command could not be started: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
+}
+
+impl From<io::Error> for HostCommandError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 fn declared_ones(declared: &[Name]) -> String {

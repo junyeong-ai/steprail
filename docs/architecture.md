@@ -18,7 +18,7 @@ the code that says how each part behaves. What comes next is `docs/design/implem
 | Work in flight of a workspace | `crates/steprail-cli` (`steprail work-in-flight`) | The unfinished work of a workspace for the people who follow it, what waits on someone first, as Markdown or a Multica doc. |
 | Smoke test | `crates/steprail-cli` (`steprail-smoke`) | The check a team runs against its Multica deployment, as a member, of the server behaviours approvals and the step tools rely on. |
 | Rendered contracts | `contracts/` | Schemas rendered from `steprail-contract`, one file per contract and major version (`<contract>.v<major>.<format>`). Never edited by hand. |
-| Repository checks | `xtask` | Checks no linter covers (crate boundaries, glossary words, the length of short documents, commit messages, contract freshness) and contract rendering. Run as `cargo xtask`. |
+| Repository checks | `xtask` | Checks no linter covers (crate boundaries, glossary words, error causes, the length of short documents, relative links, commit messages, contract freshness) and contract rendering. Run as `cargo xtask`. |
 
 ### Modules of `steprail-cli`
 

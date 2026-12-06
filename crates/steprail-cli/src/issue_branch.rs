@@ -119,28 +119,28 @@ pub(crate) fn record(
                 branch: branch.to_owned(),
                 holder: holder.key.clone(),
             },
-            Err(source) => BranchError::Unsettled {
+            Err(cause) => BranchError::Unsettled {
                 branch: branch.to_owned(),
                 keys: vec![holder.key.clone(), issue.key.clone()],
-                source: Box::new(source),
+                cause: Box::new(cause),
             },
         });
     }
     for lost in others.iter().filter(
         |other| matches!(recorded_repository(other), Ok(Some(recorded)) if recorded == *repository),
     ) {
-        if let Err(source) = multica.delete_metadata(&lost.id, BRANCH_KEY) {
+        if let Err(cause) = multica.delete_metadata(&lost.id, BRANCH_KEY) {
             return Err(match multica.delete_metadata(&issue.id, BRANCH_KEY) {
                 Ok(()) => BranchError::Withdrawn {
                     branch: branch.to_owned(),
                     key: issue.key.clone(),
                     holder: lost.key.clone(),
-                    source: Box::new(source),
+                    cause: Box::new(cause),
                 },
                 Err(_) => BranchError::Unsettled {
                     branch: branch.to_owned(),
                     keys: vec![issue.key.clone(), lost.key.clone()],
-                    source: Box::new(source),
+                    cause: Box::new(cause),
                 },
             });
         }
@@ -390,22 +390,22 @@ pub(crate) enum BranchError {
     #[error("the issues {} all record `{branch}` as their branch, so this session cannot tell which it works on; open one of them with open_issue and a branch of its own", keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))]
     Several { branch: String, keys: Vec<IssueKey> },
     #[error(
-        "`{branch}` was recorded for {key} at the same moment as for {holder}, whose record could not be removed ({source}), so {key}'s was withdrawn and {holder} keeps the branch; name another branch for {key}"
+        "`{branch}` was recorded for {key} at the same moment as for {holder}, whose record could not be removed ({cause}), so {key}'s was withdrawn and {holder} keeps the branch; name another branch for {key}"
     )]
     Withdrawn {
         branch: String,
         key: IssueKey,
         holder: IssueKey,
-        source: Box<MulticaError>,
+        cause: Box<MulticaError>,
     },
     #[error(
-        "{} recorded `{branch}` at the same moment, and the record that lost could not be removed ({source}); remove `steprail.branch` from all but one with `multica issue metadata delete <key> --key steprail.branch`",
+        "{} recorded `{branch}` at the same moment, and the record that lost could not be removed ({cause}); remove `steprail.branch` from all but one with `multica issue metadata delete <key> --key steprail.branch`",
         keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")
     )]
     Unsettled {
         branch: String,
         keys: Vec<IssueKey>,
-        source: Box<MulticaError>,
+        cause: Box<MulticaError>,
     },
     #[error(
         "the unfinished issues {} all record `{branch}` in this repository, and a branch holds the work of one issue; which holds it cannot be told, so remove `steprail.branch` from all but one with `multica issue metadata delete <key> --key steprail.branch`",

@@ -606,12 +606,12 @@ pub enum MulticaError {
         chars: usize,
     },
     /// The CLI could not be started.
-    #[error("cannot start `{program}`: {source}")]
+    #[error("cannot start `{program}`: {cause}")]
     Spawn {
         /// The program.
         program: String,
         /// Why.
-        source: std::io::Error,
+        cause: std::io::Error,
     },
     /// The CLI ran and failed.
     #[error("`multica {command}` failed ({status}): {stderr}")]
@@ -1569,10 +1569,10 @@ impl Multica {
                     limit,
                 });
             }
-            Err(source) => {
+            Err(cause) => {
                 return Err(MulticaError::Spawn {
                     program: self.program.display().to_string(),
-                    source,
+                    cause,
                 });
             }
         };

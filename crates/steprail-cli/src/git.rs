@@ -119,7 +119,7 @@ pub(crate) enum Stacking {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GitError {
     #[error("cannot start `git`: {0}")]
-    Spawn(#[source] std::io::Error),
+    Spawn(std::io::Error),
     #[error("`git {command}` failed ({status}):\n{output}")]
     Failed {
         command: String,

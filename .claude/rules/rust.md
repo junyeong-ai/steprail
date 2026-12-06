@@ -20,6 +20,11 @@ can; this rule is what they cannot.
   `expect` message stating it.
 - A fallback that changes the meaning of a result is a distinct variant or `Option`, never a default
   value that looks like success.
+- An error names its cause in its message, since the step tools' results, the reports, the comments
+  on an issue and the command line show the message alone. It does not also return the cause from
+  `source()`, which a reporter walking the chain shows again: the cause is a field named `cause`, and a
+  conversion `?` needs is an explicit `From`. `cargo xtask check` refuses `#[source]`, `#[from]`
+  outside `#[error(transparent)]` and a field named `source`.
 
 ## Types
 

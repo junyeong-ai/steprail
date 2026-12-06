@@ -16,12 +16,12 @@ pub(crate) struct Base {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BaseError {
     #[error(
-        "`{file}` at the base commit {commit} cannot be read: {source}\nThe step tools commit nothing on this branch until it starts from a commit of the base branch whose contract is readable: tell the person to fix the contract on the base branch with a commit made without the step tools, then to rebase or merge this branch onto that commit.",
+        "`{file}` at the base commit {commit} cannot be read: {cause}\nThe step tools commit nothing on this branch until it starts from a commit of the base branch whose contract is readable: tell the person to fix the contract on the base branch with a commit made without the step tools, then to rebase or merge this branch onto that commit.",
         file = RepoContract::FILE
     )]
     Contract {
         commit: CommitSha,
-        source: ContractError,
+        cause: ContractError,
     },
     #[error(transparent)]
     Git(#[from] GitError),
@@ -34,9 +34,9 @@ impl Base {
             .file_at(&commit, RepoContract::FILE)?
             .map(|text| RepoContract::parse(&text))
             .transpose()
-            .map_err(|source| BaseError::Contract {
+            .map_err(|cause| BaseError::Contract {
                 commit: commit.clone(),
-                source,
+                cause,
             })?;
         Ok(Self {
             branch,

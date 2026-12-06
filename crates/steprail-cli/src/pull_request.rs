@@ -86,13 +86,19 @@ impl fmt::Display for PullRequestUrl {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Unopened {
     #[error("cannot run the pull request command: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
     #[error("the pull request command {failed}. Its output:\n{output}")]
     Failed { failed: Failed, output: String },
     #[error(
         "the pull request command exited zero, but the last line of its standard output is {last:?}, not the pull request's http or https URL. Its output:\n{output}"
     )]
     NoUrl { last: String, output: String },
+}
+
+impl From<io::Error> for Unopened {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 /// Runs `command` at `root` for `request`, with the body in a file of its own, and reads the URL

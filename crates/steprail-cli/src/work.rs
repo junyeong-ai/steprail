@@ -193,31 +193,31 @@ pub(crate) enum WorkError {
         "{key} records the branch but is not a sub-issue of {item}, the issue of the roadmap item --parent names"
     )]
     NotUnderItem { key: IssueKey, item: IssueKey },
-    #[error("cannot keep {}: {source}", path.display())]
-    Receipt { path: PathBuf, source: io::Error },
+    #[error("cannot keep {}: {cause}", path.display())]
+    Receipt { path: PathBuf, cause: io::Error },
     #[error(
-        "Multica gave no issue titled \"{title}\": {source}\nWhile an unfinished issue of the project has that title, such as one an earlier start created before it was stopped, Multica creates no other and names that one: link it with `steprail work start --issue <key>`, or give another --title"
+        "Multica gave no issue titled \"{title}\": {cause}\nWhile an unfinished issue of the project has that title, such as one an earlier start created before it was stopped, Multica creates no other and names that one: link it with `steprail work start --issue <key>`, or give another --title"
     )]
     NotCreated {
         title: String,
-        source: Box<MulticaError>,
+        cause: Box<MulticaError>,
     },
     #[error(
-        "cannot read the issue an earlier `steprail work start` on `{branch}` created: {source}; if it is gone, remove {} and call start again",
+        "cannot read the issue an earlier `steprail work start` on `{branch}` created: {cause}; if it is gone, remove {} and call start again",
         path.display()
     )]
     Adopting {
         branch: String,
         path: PathBuf,
-        source: Box<MulticaError>,
+        cause: Box<MulticaError>,
     },
     #[error(
-        "created {key} for `{branch}`, but it does not record the branch yet: {source}; `steprail work start --issue {key}` on the branch records it"
+        "created {key} for `{branch}`, but it does not record the branch yet: {cause}; `steprail work start --issue {key}` on the branch records it"
     )]
     Unrecorded {
         key: IssueKey,
         branch: String,
-        source: Box<BranchError>,
+        cause: Box<BranchError>,
     },
 }
 
@@ -599,9 +599,9 @@ fn created(
             status: Some(&StatusKey::in_progress()),
             on_pull_request_merge: Some(OnMerge::LeaveStatus),
         })
-        .map_err(|source| WorkError::NotCreated {
+        .map_err(|cause| WorkError::NotCreated {
             title: new.title.to_owned(),
-            source: Box::new(source),
+            cause: Box::new(cause),
         })?;
     // A checkout that cannot keep the receipt, such as one whose git directory a sandbox holds
     // read-only, still records the branch: should that fail, the error names the issue to link.
@@ -618,10 +618,10 @@ fn adopted(
     branch: &str,
     id: &str,
 ) -> Result<Option<(Issue, Linked)>, WorkError> {
-    let issue = multica.issue(id).map_err(|source| WorkError::Adopting {
+    let issue = multica.issue(id).map_err(|cause| WorkError::Adopting {
         branch: branch.to_owned(),
         path: receipt.path.clone(),
-        source: Box::new(source),
+        cause: Box::new(cause),
     })?;
     if !reads.catalog().unfinished().contains(&issue.status) {
         return Ok(None);
@@ -645,10 +645,10 @@ fn record_created(
             multica.set_status(&issue.id, &StatusKey::cancelled(), RunStart::Suppressed)?;
             Ok((multica.issue(holder.as_ref())?, Linked::Already))
         }
-        Err(source) => Err(WorkError::Unrecorded {
+        Err(cause) => Err(WorkError::Unrecorded {
             key: issue.key,
             branch: branch.to_owned(),
-            source: Box::new(source),
+            cause: Box::new(cause),
         }),
     }
 }
@@ -672,10 +672,10 @@ impl Receipt {
         })
     }
 
-    fn kept(&self, source: io::Error) -> WorkError {
+    fn kept(&self, cause: io::Error) -> WorkError {
         WorkError::Receipt {
             path: self.path.clone(),
-            source,
+            cause,
         }
     }
 

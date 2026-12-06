@@ -26,11 +26,11 @@ pub(crate) struct Asked<'a> {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Unread {
     #[error(
-        "the base branch `{branch}` could not be fetched to read the requirement sources at its head: {source}"
+        "the base branch `{branch}` could not be fetched to read the requirement sources at its head: {cause}"
     )]
-    Fetch { branch: String, source: GitError },
+    Fetch { branch: String, cause: GitError },
     #[error("the requirements command could not be started: {0}")]
-    Spawn(#[source] io::Error),
+    Spawn(io::Error),
     #[error("the requirements command {failed}. Its output:\n{output}")]
     Failed { failed: Failed, output: String },
 }
@@ -42,9 +42,9 @@ pub(crate) fn read(
     command: &RequirementsCommand,
     asked: &Asked<'_>,
 ) -> Result<Sources, Unread> {
-    let fetch_failed = |source| Unread::Fetch {
+    let fetch_failed = |cause| Unread::Fetch {
         branch: asked.base_branch.to_owned(),
-        source,
+        cause,
     };
     git.fetch_branches(&[asked.base_branch])
         .map_err(fetch_failed)?;

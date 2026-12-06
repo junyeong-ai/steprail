@@ -62,19 +62,19 @@ use crate::work_in_flight::workspace::{self, Scope};
 pub enum ServeError {
     /// The current directory cannot be read.
     #[error("cannot read the current directory: {0}")]
-    Directory(#[source] std::io::Error),
+    Directory(std::io::Error),
     /// The current directory is in no git repository the tools could serve.
     #[error("the step tools serve the git repository they are started in: {0}")]
-    Repository(#[source] Box<dyn Error + Send + Sync>),
+    Repository(Box<dyn Error + Send + Sync>),
     /// A run's environment lacks a variable of Multica's integration contract.
     #[error(transparent)]
     Run(#[from] MissingVariable),
     /// The MCP session could not be started.
     #[error("cannot start the MCP session: {0}")]
-    Start(#[source] Box<dyn Error + Send + Sync>),
+    Start(Box<dyn Error + Send + Sync>),
     /// The MCP session ended other than by its client closing it.
     #[error("the MCP session ended abnormally: {0}")]
-    Session(#[source] tokio::task::JoinError),
+    Session(tokio::task::JoinError),
 }
 
 /// What `steprail mcp` is asked to serve.

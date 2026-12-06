@@ -86,7 +86,7 @@ impl RoadmapItem {
 #[derive(Debug, thiserror::Error)]
 pub enum RoadmapItemsError {
     /// Not valid JSON, or not this shape. The message carries the location.
-    #[error("{0}")]
+    #[error(transparent)]
     Json(#[from] serde_json::Error),
     /// The items break the format's rules. Every problem is listed.
     #[error("{}", .0.join("\n"))]

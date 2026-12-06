@@ -208,7 +208,7 @@ pub(crate) enum StepError {
     )]
     CheckoutBusy,
     #[error("cannot hold this checkout for the call: {0}")]
-    Hold(#[source] io::Error),
+    Hold(io::Error),
     #[error(
         "the checks passed, but {what} changed while they ran, so nothing was committed; call finish_step again to check what is there now"
     )]
@@ -252,9 +252,9 @@ pub(crate) enum StepError {
     #[error("`{branch}` has no commit since the base commit, so there is nothing to review")]
     NothingToReview { branch: String },
     #[error(
-        "the checks passed, but `{branch}` could not be pushed, so no pull request was opened or updated: {source}"
+        "the checks passed, but `{branch}` could not be pushed, so no pull request was opened or updated: {cause}"
     )]
-    PushRefused { branch: String, source: GitError },
+    PushRefused { branch: String, cause: GitError },
     #[error(
         "`{branch}` on the remote held {}, which this checkout lacked. This checkout's unpushed commits follow them now, and this step's changes are left uncommitted on top, so nothing was committed, pushed or reported: read what those commits changed, then call finish_step again, which checks the combined work",
         Commits(received)
@@ -285,22 +285,22 @@ pub(crate) enum StepError {
     #[error(transparent)]
     PullRequest(#[from] Unopened),
     #[error("cannot run the checks: {0}")]
-    Checks(#[source] io::Error),
+    Checks(io::Error),
     #[error(
         "the checks passed, but the commit was refused, by the repository's hooks or by git; fix what it says and call finish_step again:\n{0}"
     )]
     CommitRefused(GitError),
     #[error(
-        "created {key}, but could not move to its branch: {source}\ncall open_issue with {key} once that is fixed"
+        "created {key}, but could not move to its branch: {cause}\ncall open_issue with {key} once that is fixed"
     )]
-    BranchNotMade { key: IssueKey, source: BranchError },
+    BranchNotMade { key: IssueKey, cause: BranchError },
     #[error(
-        "the checkout is on `{branch}` for {key}, but the issue could not record it: {source}\ncall open_issue with {key} and the branch `{branch}` once that is fixed"
+        "the checkout is on `{branch}` for {key}, but the issue could not record it: {cause}\ncall open_issue with {key} and the branch `{branch}` once that is fixed"
     )]
     BranchNotRecorded {
         key: IssueKey,
         branch: String,
-        source: MulticaError,
+        cause: MulticaError,
     },
     #[error(
         "the plan, the issues it relates to, the description it answers and the requirement sources, if the repository declares them, are those of plan revision {number}; post a plan revision when one of them changes"
@@ -327,7 +327,7 @@ pub(crate) enum StepError {
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error("cannot gather the work in flight: {0}")]
-    InFlight(#[from] GatherError),
+    InFlight(GatherError),
     #[error(transparent)]
     Branch(#[from] BranchError),
     #[error(transparent)]
@@ -342,6 +342,12 @@ pub(crate) enum StepError {
     NewComments(#[from] ReadError),
     #[error(transparent)]
     Multica(#[from] MulticaError),
+}
+
+impl From<GatherError> for StepError {
+    fn from(error: GatherError) -> Self {
+        Self::InFlight(error)
+    }
 }
 
 /// The issue a session is linked to, and where a step report on it goes.
@@ -494,9 +500,9 @@ impl StepTools {
             status: None,
             on_pull_request_merge: None,
         })?;
-        let not_made = |source| StepError::BranchNotMade {
+        let not_made = |cause| StepError::BranchNotMade {
             key: issue.key.clone(),
-            source,
+            cause,
         };
         let branch = if let Some(branch) = branch {
             branch.to_owned()
@@ -540,10 +546,10 @@ impl StepTools {
     ) -> Result<(), StepError> {
         issue_branch::record(&self.multica, issue, branch, repository).map_err(
             |error| match error {
-                BranchError::Multica(source) => StepError::BranchNotRecorded {
+                BranchError::Multica(cause) => StepError::BranchNotRecorded {
                     key: issue.key.clone(),
                     branch: branch.to_owned(),
-                    source,
+                    cause,
                 },
                 refused => StepError::Branch(refused),
             },
@@ -1656,7 +1662,7 @@ impl StepTools {
     /// the unpushed commits are stacked on them and nothing is pushed, so the call that hands the
     /// work over again checks the combined work first.
     fn push_for_review(&self, branch: &str) -> Result<(), StepError> {
-        let Err(source) = self.git.push(branch) else {
+        let Err(cause) = self.git.push(branch) else {
             return Ok(());
         };
         Err(
@@ -1669,7 +1675,7 @@ impl StepTools {
             )? {
                 Refused::Unexplained => StepError::PushRefused {
                     branch: branch.to_owned(),
-                    source,
+                    cause,
                 },
                 Refused::Stacked(received) => StepError::StackedReview {
                     branch: branch.to_owned(),

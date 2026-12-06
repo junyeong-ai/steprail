@@ -1,8 +1,8 @@
 //! Repository checks that no linter covers, run as `cargo xtask <command>`.
 //!
-//! - `check`: crate boundaries (`boundaries.rs`), glossary words (`glossary.rs`), the length of the
-//!   documents whose role is short and the module map (`documents.rs`), relative Markdown links
-//!   (`links.rs`), and contract freshness (`contracts.rs`).
+//! - `check`: crate boundaries (`boundaries.rs`), glossary words (`glossary.rs`), error causes
+//!   (`errors.rs`), the length of the documents whose role is short and the module map
+//!   (`documents.rs`), relative Markdown links (`links.rs`), and contract freshness (`contracts.rs`).
 //! - `contracts`: render the contracts into `contracts/` (`contracts.rs`).
 //! - `commit-msg <file>`: the commit message form (`commit_msg.rs`), run by `.githooks/commit-msg`.
 
@@ -10,6 +10,7 @@ mod boundaries;
 mod commit_msg;
 mod contracts;
 mod documents;
+mod errors;
 mod glossary;
 mod links;
 
@@ -23,6 +24,7 @@ fn main() -> ExitCode {
         Some("check") => {
             let mut findings = boundaries::check(&root);
             findings.extend(glossary::check(&root));
+            findings.extend(errors::check(&root));
             findings.extend(documents::check(&root));
             findings.extend(links::check(&root));
             findings.extend(contracts::check(&root));
@@ -45,6 +47,26 @@ fn main() -> ExitCode {
         eprintln!("{finding}");
     }
     ExitCode::FAILURE
+}
+
+/// The directories whose Rust files the checks that read code parse.
+const SCANNED: &[&str] = &["crates", "xtask"];
+
+/// The Rust files under `dir`, at any depth.
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+    files
 }
 
 fn repo_root() -> PathBuf {
