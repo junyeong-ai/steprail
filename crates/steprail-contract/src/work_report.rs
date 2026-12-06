@@ -143,4 +143,15 @@ pub enum WorkSkip {
         #[schemars(length(min = 1))]
         branch: String,
     },
+    /// Several issues record the branch in this repository and all are finished, as when it was
+    /// used again after each ended, so none of them is the branch's; `steprail work start` links
+    /// the work on it now.
+    SeveralFinished {
+        /// The branch.
+        #[schemars(length(min = 1))]
+        branch: String,
+        /// Their keys.
+        #[schemars(length(min = 2), inner(length(min = 1)))]
+        issues: Vec<String>,
+    },
 }

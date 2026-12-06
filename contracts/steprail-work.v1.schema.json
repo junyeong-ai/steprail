@@ -97,6 +97,35 @@
             "branch"
           ],
           "type": "object"
+        },
+        {
+          "description": "Several issues record the branch in this repository and all are finished, as when it was\nused again after each ended, so none of them is the branch's; `steprail work start` links\nthe work on it now.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "issues": {
+              "description": "Their keys.",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 2,
+              "type": "array"
+            },
+            "reason": {
+              "const": "several_finished",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "branch",
+            "issues"
+          ],
+          "type": "object"
         }
       ]
     }

@@ -19,7 +19,7 @@ use steprail_multica::{
 
 use crate::base_branch::{self, BaseBranch, BaseBranchError, ProjectError};
 use crate::git::{Git, GitError};
-use crate::issue_branch::{self, BranchError};
+use crate::issue_branch::{self, BranchError, OnBranch};
 use crate::issue_comment;
 use crate::issue_status::{self, Keep, Left};
 use crate::marker;
@@ -125,6 +125,7 @@ pub(crate) enum Skip {
     Detached,
     OtherBranch { expected: String, current: String },
     NoIssue { branch: String },
+    SeveralFinished { branch: String, keys: Vec<IssueKey> },
 }
 
 /// The issue a call worked on, as it left it.
@@ -266,10 +267,22 @@ pub(crate) fn run(
     let mut reads = Reads::new(multica, git)?;
     let on_branch = reads.issue_on(&branch)?;
     let started = match &call.verb {
-        Verb::Start(start) => started(git, multica, &mut reads, start, &branch, on_branch, now)?,
+        Verb::Start(start) => {
+            let recording = match on_branch {
+                OnBranch::Unfinished(issue) => Some(issue),
+                OnBranch::Finished(_) | OnBranch::SeveralFinished(_) | OnBranch::Nothing => None,
+            };
+            started(git, multica, &mut reads, start, &branch, recording, now)?
+        }
         _ => match on_branch {
-            Some(issue) => Started::recording(issue),
-            None => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
+            OnBranch::Unfinished(issue) | OnBranch::Finished(issue) => Started::recording(issue),
+            OnBranch::SeveralFinished(issues) => {
+                return Ok(Outcome::Skipped(Skip::SeveralFinished {
+                    branch,
+                    keys: issues.into_iter().map(|issue| issue.key).collect(),
+                }));
+            }
+            OnBranch::Nothing => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
         },
     };
     brought(multica, &mut reads, call, started, &branch, None, now)
@@ -463,11 +476,9 @@ fn started(
     reads: &mut Reads<'_>,
     start: &Start,
     branch: &str,
-    on_branch: Option<Issue>,
+    recording: Option<Issue>,
     now: Timestamp,
 ) -> Result<Started, WorkError> {
-    let unfinished = reads.catalog().unfinished();
-    let recording = on_branch.filter(|issue| unfinished.contains(&issue.status));
     let project = start
         .project
         .as_deref()
@@ -1010,6 +1021,10 @@ impl Outcome {
                 Skip::NoIssue { branch } => WorkSkip::NoIssue {
                     branch: branch.clone(),
                 },
+                Skip::SeveralFinished { branch, keys } => WorkSkip::SeveralFinished {
+                    branch: branch.clone(),
+                    issues: keys.iter().map(ToString::to_string).collect(),
+                },
             }),
             Self::Worked(worked) => {
                 let issue = WorkedIssue {
@@ -1063,6 +1078,16 @@ impl fmt::Display for Outcome {
                 return write!(
                     f,
                     "Nothing written: no issue records the branch `{branch}` in this repository; `steprail work start` links one."
+                );
+            }
+            Self::Skipped(Skip::SeveralFinished { branch, keys }) => {
+                return write!(
+                    f,
+                    "Nothing written: {} all record the branch `{branch}` and all are finished, so none of them is its issue; `steprail work start` links the work on it now.",
+                    keys.iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
             }
             Self::Worked(worked) => worked,
@@ -1874,6 +1899,44 @@ esac
             let _ = writeln!(moves, "status issue-7 {status}");
             moves
         })
+    }
+
+    #[test]
+    fn a_branch_used_again_after_its_issues_ended_gets_an_issue_for_the_work_on_it_now() {
+        let board = Board::new();
+        board.issue(3, "done", Some(BRANCH));
+        board.issue(5, "cancelled", Some(BRANCH));
+        let review = call(Verb::Review {
+            round: None,
+            pull_request: None,
+        });
+        assert_eq!(
+            board.run(&review).unwrap().reported(),
+            WorkOutcome::Skipped(WorkSkip::SeveralFinished {
+                branch: BRANCH.to_owned(),
+                issues: vec!["APP-3".to_owned(), "APP-5".to_owned()],
+            })
+        );
+        assert_eq!(board.writes(), "");
+
+        let outcome = board
+            .run(&start(Start {
+                title: Some("Sign-in".to_owned()),
+                ..Start::default()
+            }))
+            .unwrap();
+        assert_eq!(
+            outcome.to_string(),
+            "Created APP-20 in `in_progress`. Its comment is on the issue."
+        );
+        assert_eq!(
+            board.read(20, "meta-steprail.branch").as_deref(),
+            Some(BRANCH)
+        );
+        board.worked(&review);
+        assert_eq!(board.read(20, "status").as_deref(), Some("in_review"));
+        assert_eq!(board.read(3, "status").as_deref(), Some("done"));
+        assert_eq!(board.read(5, "status").as_deref(), Some("cancelled"));
     }
 
     #[test]

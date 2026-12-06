@@ -145,6 +145,14 @@ pub enum Skip {
         /// The issue's key.
         issue: String,
     },
+    /// Several issues record the branch and all are finished, as when it was used again after each
+    /// ended, so none of them is the branch's. `--issue <key>` names the issue.
+    SeveralFinished {
+        /// The branch.
+        branch: String,
+        /// Their keys.
+        issues: Vec<String>,
+    },
     /// Another clone took the issue over from this one. `--take-over` takes it back.
     HandedOver {
         /// The issue's key.

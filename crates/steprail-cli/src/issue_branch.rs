@@ -230,53 +230,77 @@ pub(crate) fn claim(
     }
 }
 
-/// The issue that records `branch` in `repository`, as Multica lists it, or `None` when none does.
-/// Of several, the one that is not finished; several unfinished, or several finished and none
-/// unfinished, are refused rather than guessed between.
+/// The issues that record a branch in a repository, told apart by whether one of them is the
+/// issue of the work on it.
+#[derive(Debug)]
+pub(crate) enum OnBranch {
+    /// None records it.
+    Nothing,
+    /// The one unfinished issue that records it, whose work the branch holds.
+    Unfinished(Issue),
+    /// The one issue that records it, finished: the branch held its work last.
+    Finished(Issue),
+    /// Several issues record it and all are finished, as when the branch was used again after
+    /// each ended. Multica does not say which recorded it last, and an issue the roadmap made
+    /// early can record it after one made later, so none of them is the branch's.
+    SeveralFinished(Vec<Issue>),
+}
+
+impl OnBranch {
+    /// The issue of the work on the branch: the unfinished one, or else the one finished issue.
+    pub(crate) fn issue(self) -> Option<Issue> {
+        match self {
+            Self::Unfinished(issue) | Self::Finished(issue) => Some(issue),
+            Self::Nothing | Self::SeveralFinished(_) => None,
+        }
+    }
+}
+
+/// The issues that record `branch` in `repository`, as Multica lists them. Several unfinished are
+/// refused rather than guessed between.
 pub(crate) fn issue_on(
     multica: &Multica,
     catalog: &StatusCatalog,
     branch: &str,
     repository: &RepositoryIdentity,
-) -> Result<Option<Issue>, BranchError> {
-    let mut recording: Vec<Issue> = multica
+) -> Result<OnBranch, BranchError> {
+    let unfinished = catalog.unfinished();
+    let (mut open, finished): (Vec<Issue>, Vec<Issue>) = multica
         .issues_with_metadata(BRANCH_KEY, branch, &catalog.all())?
         .into_iter()
         .filter(|issue| may_be_in(issue, repository))
-        .collect();
-    if recording.len() > 1 {
-        let unfinished = catalog.unfinished();
-        let (open, finished): (Vec<Issue>, Vec<Issue>) = recording
-            .into_iter()
-            .partition(|issue| unfinished.contains(&issue.status));
-        recording = if open.is_empty() { finished } else { open };
-    }
-    match recording.len() {
-        0 | 1 => Ok(recording.pop()),
-        _ => Err(BranchError::Several {
+        .partition(|issue| unfinished.contains(&issue.status));
+    if open.len() > 1 {
+        return Err(BranchError::Several {
             branch: branch.to_owned(),
-            keys: recording.into_iter().map(|issue| issue.key).collect(),
-        }),
+            keys: open.into_iter().map(|issue| issue.key).collect(),
+        });
     }
+    Ok(match (open.pop(), <[Issue; 1]>::try_from(finished)) {
+        (Some(issue), _) => OnBranch::Unfinished(issue),
+        (None, Ok([issue])) => OnBranch::Finished(issue),
+        (None, Err(finished)) if finished.is_empty() => OnBranch::Nothing,
+        (None, Err(finished)) => OnBranch::SeveralFinished(finished),
+    })
 }
 
-/// The issue that records `branch` in `repository`: found among `recording`, the unfinished issues
-/// that record `repository` as just listed, or else asked of Multica, as [`issue_on`] finds it.
-/// Several among `recording` are refused.
+/// The issues that record `branch` in `repository`: the unfinished one among `recording`, the
+/// unfinished issues that record `repository` as just listed, or else as Multica tells them
+/// ([`issue_on`]). Several among `recording` are refused.
 pub(crate) fn issue_on_listed(
     multica: &Multica,
     catalog: &StatusCatalog,
     recording: &[Issue],
     branch: &str,
     repository: &RepositoryIdentity,
-) -> Result<Option<Issue>, BranchError> {
+) -> Result<OnBranch, BranchError> {
     let listed: Vec<&Issue> = recording
         .iter()
         .filter(|issue| matches!(recorded(issue), Ok(Some(recorded)) if recorded == branch))
         .collect();
     match listed[..] {
         [] => issue_on(multica, catalog, branch, repository),
-        [issue] => Ok(Some(issue.clone())),
+        [issue] => Ok(OnBranch::Unfinished(issue.clone())),
         _ => Err(BranchError::Several {
             branch: branch.to_owned(),
             keys: listed.iter().map(|issue| issue.key.clone()).collect(),

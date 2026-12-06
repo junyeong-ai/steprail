@@ -158,7 +158,7 @@ fn read_branch_contract(git: &Git, head: &CommitSha) -> Result<(), UnreadableCon
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StepError {
     #[error(
-        "this session is not linked to an issue, since no issue records the branch the checkout is on: call open_issue with the issue's key, or create_issue for new work"
+        "this session is not linked to an issue, since no issue records the branch the checkout is on, or several finished issues alone do: call open_issue with the issue's key, or create_issue for new work"
     )]
     NotLinked,
     #[error(
@@ -2117,6 +2117,7 @@ impl StepTools {
             &branch,
             &self.git.repository()?,
         )?
+        .issue()
         .ok_or(StepError::NotLinked)?;
         Ok(Linked {
             // Read by itself, the issue names the issues waiting on it, which a listing leaves out.
@@ -5157,6 +5158,18 @@ run = 'printf "%s %s %s\n" "$STEPRAIL_ISSUE_KEY" "$STEPRAIL_ISSUE_BRANCH" "$STEP
             panic!("a branch two unfinished issues record was linked to one");
         };
         assert_eq!(keys, [IssueKey::from("APP-7"), IssueKey::from("APP-12")]);
+        fs::write(
+            &recorded,
+            recording(&[
+                ("issue-7", "APP-7", "done"),
+                ("issue-9", "APP-12", "cancelled"),
+            ]),
+        )
+        .unwrap();
+        assert!(matches!(
+            tools.open_issue(None, None),
+            Err(StepError::NotLinked)
+        ));
 
         fs::remove_file(&recorded).unwrap();
         git(&work, &["switch", "--quiet", "--create", "elsewhere"]);

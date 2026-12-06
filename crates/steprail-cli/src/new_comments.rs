@@ -475,7 +475,7 @@ pub(crate) fn of_worktrees(
                         &branch,
                         &repository,
                     )?
-                    else {
+                    .issue() else {
                         return Ok(None);
                     };
                     let unread = read_new(&worktree, multica, &issue, &listing)?;

@@ -422,6 +422,32 @@
           "type": "object"
         },
         {
+          "description": "Several issues record the branch and all are finished, as when it was used again after each\nended, so none of them is the branch's. `--issue <key>` names the issue.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "type": "string"
+            },
+            "issues": {
+              "description": "Their keys.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "const": "several_finished",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "branch",
+            "issues"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Another clone took the issue over from this one. `--take-over` takes it back.",
           "properties": {
             "issue": {

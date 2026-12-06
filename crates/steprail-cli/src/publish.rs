@@ -26,7 +26,7 @@ use crate::base_branch::{self, BaseBranch, BaseBranchError};
 use crate::base_commit::{Base, BaseError};
 use crate::git::{CommitSha, Git, GitError};
 use crate::in_zone::{self, InZone};
-use crate::issue_branch::{self, BranchError};
+use crate::issue_branch::{self, BranchError, OnBranch};
 use crate::output;
 use crate::planned_scopes::{self, DeclareError, Declared, Planned};
 use crate::requirement_sources::Asked;
@@ -103,6 +103,10 @@ impl Outcome {
                 },
                 Nothing::NoIssue { branch } => Skip::NoIssue {
                     branch: branch.clone(),
+                },
+                Nothing::SeveralFinished { branch, keys } => Skip::SeveralFinished {
+                    branch: branch.clone(),
+                    issues: keys.iter().map(ToString::to_string).collect(),
                 },
                 Nothing::BaseBranch { branch } => Skip::BaseBranch {
                     branch: branch.clone(),
@@ -186,6 +190,10 @@ pub(crate) enum Nothing {
     },
     NoIssue {
         branch: String,
+    },
+    SeveralFinished {
+        branch: String,
+        keys: Vec<IssueKey>,
     },
     BaseBranch {
         branch: String,
@@ -450,8 +458,8 @@ impl<'a> Reads<'a> {
         Ok(others)
     }
 
-    /// The issue that records `branch` in the repository, or `None` when none does.
-    pub(crate) fn issue_on(&self, branch: &str) -> Result<Option<Issue>, BranchError> {
+    /// The issues that record `branch` in the repository.
+    pub(crate) fn issue_on(&self, branch: &str) -> Result<OnBranch, BranchError> {
         issue_branch::issue_on_listed(
             self.multica,
             &self.catalog,
@@ -528,7 +536,7 @@ fn publish_worktree(
 }
 
 /// The issue a clear or a declaration is about: `key`'s, from any checkout of the repository it
-/// records, or else the one `branch`, the worktree's, records, or why there is none.
+/// records, or else the one of the work on `branch`, the worktree's, or why there is none.
 fn about(
     reads: &Reads<'_>,
     key: Option<&str>,
@@ -542,9 +550,19 @@ fn about(
     let Some(branch) = branch else {
         return Ok(Err(Nothing::Detached));
     };
+    on_branch(reads, branch)
+}
+
+/// The issue of the work on `branch`, unfinished or finished, or why there is none: no issue
+/// records the branch, or several finished issues alone do.
+fn on_branch(reads: &Reads<'_>, branch: String) -> Result<Result<Issue, Nothing>, PublishError> {
     Ok(match reads.issue_on(&branch)? {
-        Some(issue) => Ok(issue),
-        None => Err(Nothing::NoIssue { branch }),
+        OnBranch::Unfinished(issue) | OnBranch::Finished(issue) => Ok(issue),
+        OnBranch::SeveralFinished(issues) => Err(Nothing::SeveralFinished {
+            branch,
+            keys: issues.into_iter().map(|issue| issue.key).collect(),
+        }),
+        OnBranch::Nothing => Err(Nothing::NoIssue { branch }),
     })
 }
 
@@ -588,9 +606,9 @@ fn work(
     };
     let issue = match asked {
         Some(key) => asked_issue(git, reads, key, &branch)?,
-        None => match reads.issue_on(&branch)? {
-            Some(issue) => issue,
-            None => return Ok(Outcome::Nothing(Nothing::NoIssue { branch })),
+        None => match on_branch(reads, branch.clone())? {
+            Ok(issue) => issue,
+            Err(nothing) => return Ok(Outcome::Nothing(nothing)),
         },
     };
     let key = issue.key.clone();
@@ -1002,6 +1020,14 @@ impl fmt::Display for Nothing {
                 f,
                 "no issue records the branch `{branch}` in this repository. Publish with --issue <key> to record it for one."
             ),
+            Self::SeveralFinished { branch, keys } => write!(
+                f,
+                "{} all record the branch `{branch}` and all are finished, so none of them is its issue. Publish with --issue <key> to name one.",
+                keys.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Self::BaseBranch { branch } => write!(f, "`{branch}` is the base branch."),
             Self::Finished { key } => write!(f, "{key} is finished."),
             Self::HandedOver { key } => write!(
@@ -1129,8 +1155,8 @@ mod tests {
 
     /// A `multica` holding one issue, APP-12, with no project, whose metadata is the files
     /// `meta-<key>` beside it and whose status is `status` when that file is there. A listing
-    /// filtered by a branch or a repository lists APP-12 when it records that one, and a listing
-    /// by the repository adds what `others` holds after a comma. A timeline is
+    /// filtered by a branch or a repository lists APP-12 when it records that one in a status the
+    /// listing names, and adds what `branch-others` or `others` holds after a comma. A timeline is
     /// `timeline-<id>.json`, or none; a comment posted is saved in `posted-<n>` unless `refuse-post`
     /// is there, and one resolved leaves `resolved-<id>` unless `refuse-resolve` is there. Each call is appended to `calls`, and
     /// each metadata write to `writes` as its verb and key.
@@ -1154,9 +1180,17 @@ case "$1 $2" in
   "issue list")
     branch="\"steprail.branch=\"\"$(cat "$dir/meta-steprail.branch" 2>/dev/null)\"\"\""
     repository="\"steprail.repository=\"\"$(cat "$dir/meta-steprail.repository" 2>/dev/null)\"\"\""
+    statuses=''
+    previous=''
+    for arg in "$@"; do [ "$previous" = --status ] && statuses=",$arg,"; previous="$arg"; done
+    case "$statuses" in
+      *",$(cat "$dir/status" 2>/dev/null || echo todo),"*) listed="$(issue)" ;;
+      *) listed='' ;;
+    esac
+    listing() { rest="$(cat "$dir/$1" 2>/dev/null)"; [ -n "$listed" ] || rest="${rest#, }"; printf '{"issues": [%s%s], "has_more": false}' "$listed" "$rest"; }
     case "$*" in
-      *"$branch"*) printf '{"issues": [%s], "has_more": false}' "$(issue)" ;;
-      *"$repository"*) printf '{"issues": [%s%s], "has_more": false}' "$(issue)" "$(cat "$dir/others" 2>/dev/null)" ;;
+      *"$branch"*) listing branch-others ;;
+      *"$repository"*) listing others ;;
       *) printf '{"issues": [], "has_more": false}' ;;
     esac ;;
   "issue timeline") cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
@@ -1706,6 +1740,44 @@ esac
         let snapshot = published(root.path());
         let scopes: Vec<&str> = snapshot.scopes.keys().map(Scope::as_str).collect();
         assert_eq!(scopes, [format!("base:{}", snapshot.base)]);
+    }
+
+    #[test]
+    fn a_branch_used_again_after_its_issues_ended_is_published_on_none_of_them_but_by_key() {
+        let root = tempfile::tempdir().unwrap();
+        let (_work_tree, checkout, multica) = checkout(root.path(), "version = 0\n");
+        fs::write(root.path().join("status"), "done").unwrap();
+        let later = serde_json::json!({"id": "issue-15", "identifier": "APP-15", "number": 15,
+        "title": "Sign-in again", "description": null, "status": "cancelled", "project_id": null,
+        "metadata": {
+            "steprail.branch": fs::read_to_string(root.path().join("meta-steprail.branch")).unwrap(),
+            "steprail.repository": fs::read_to_string(root.path().join("meta-steprail.repository")).unwrap(),
+        }});
+        fs::write(root.path().join("branch-others"), format!(", {later}")).unwrap();
+
+        let several = |publishing: &Publishing| {
+            let Outcome::Nothing(Nothing::SeveralFinished { keys, .. }) =
+                publish(&checkout, &multica, publishing, None, at(0)).unwrap()
+            else {
+                panic!("a publish chose one of the finished issues the branch records");
+            };
+            keys
+        };
+        let planning = Publishing::Planned {
+            issue: None,
+            scopes: vec!["api:orders".to_owned()],
+        };
+        for publishing in [work(false), planning, clearing(None)] {
+            assert_eq!(
+                several(&publishing),
+                [IssueKey::from("APP-12"), IssueKey::from("APP-15")]
+            );
+        }
+        assert_eq!(writes(root.path()), "");
+        assert!(matches!(
+            publish(&checkout, &multica, &clearing(Some("APP-12")), None, at(0)).unwrap(),
+            Outcome::Cleared { .. }
+        ));
     }
 
     #[test]
