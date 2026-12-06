@@ -187,6 +187,20 @@ pub(crate) enum WorkError {
     #[error("cannot keep {}: {source}", path.display())]
     Receipt { path: PathBuf, source: io::Error },
     #[error(
+        "created no issue: cannot write {}, where `steprail work start` notes the issue it creates until the issue records the branch: {source}",
+        path.display()
+    )]
+    NotCreated { path: PathBuf, source: io::Error },
+    #[error(
+        "created {key}, but cannot note it in {}: {source}; link it with `steprail work start --issue {key}`",
+        path.display()
+    )]
+    NotNoted {
+        key: IssueKey,
+        path: PathBuf,
+        source: io::Error,
+    },
+    #[error(
         "an earlier `steprail work start` on `{branch}` stopped while Multica was creating the issue \"{title}\" at {started_at}, so whether it exists is unknown: if the board shows it, link it with `steprail work start --issue <key>`; if not, remove {} and call start again",
         path.display()
     )]
@@ -538,7 +552,12 @@ fn created(
         started_at: now,
         issue: None,
     };
-    receipt.write(&creating)?;
+    receipt
+        .write(&creating)
+        .map_err(|source| WorkError::NotCreated {
+            path: receipt.path.clone(),
+            source,
+        })?;
     let issue = multica.create_issue(&NewIssue {
         title: new.title,
         description: new.description,
@@ -548,7 +567,13 @@ fn created(
         on_pull_request_merge: Some(OnMerge::LeaveStatus),
     })?;
     creating.issue = Some(issue.id.to_string());
-    receipt.write(&creating)?;
+    receipt
+        .write(&creating)
+        .map_err(|source| WorkError::NotNoted {
+            key: issue.key.clone(),
+            path: receipt.path.clone(),
+            source,
+        })?;
     record_created(multica, reads, issue, branch, Linked::Created)
 }
 
@@ -644,14 +669,14 @@ impl Receipt {
     }
 
     /// Keeps `creating`, replacing the file whole so a reader never sees half of one.
-    fn write(&self, creating: &Creating) -> Result<(), WorkError> {
+    fn write(&self, creating: &Creating) -> io::Result<()> {
         if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).map_err(|error| self.kept(error))?;
+            fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_string(creating).expect("a receipt is plain data");
         let written = self.path.with_extension("new");
-        fs::write(&written, json).map_err(|error| self.kept(error))?;
-        fs::rename(&written, &self.path).map_err(|error| self.kept(error))
+        fs::write(&written, json)?;
+        fs::rename(&written, &self.path)
     }
 
     fn remove(&self) -> Result<(), WorkError> {
@@ -1400,6 +1425,31 @@ esac
         );
         assert_eq!(creations(&board), 1);
         assert_eq!(board.worked(&creating).change, Change::Unchanged);
+    }
+
+    #[test]
+    fn a_checkout_that_cannot_keep_the_receipt_creates_no_issue_and_still_links_one() {
+        let board = Board::new();
+        let receipts = board.work.join(".git/steprail/work-start");
+        fs::create_dir_all(&receipts).unwrap();
+        fs::set_permissions(&receipts, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let refused = board
+            .run(&start(Start {
+                title: Some("Sign-in".to_owned()),
+                ..Start::default()
+            }))
+            .unwrap_err();
+        assert!(matches!(refused, WorkError::NotCreated { .. }), "{refused}");
+        assert_eq!(creations(&board), 0);
+
+        board.issue(7, "todo", None);
+        let linked = board.worked(&start(Start {
+            issue: Some("APP-7".to_owned()),
+            ..Start::default()
+        }));
+        assert_eq!(linked.key.as_ref(), "APP-7");
+        fs::set_permissions(&receipts, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]

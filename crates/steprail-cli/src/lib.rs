@@ -419,7 +419,10 @@ pub struct WorkArgs {
 #[derive(Debug, clap::Subcommand)]
 enum WorkVerb {
     /// The work is under way: link the branch to an issue, creating it when none records the
-    /// branch, and keep it in `in_progress`. Called again, it links the same issue.
+    /// branch, and keep it in `in_progress`. Called again, it links the same issue. While it creates
+    /// one, it notes it in the git common directory under `steprail/work-start/`, which a sandbox it
+    /// runs in must let it write, so that a call stopped before the issue records the branch is
+    /// finished by the next one rather than followed by a second issue.
     Start {
         /// The issue to link when none records the branch, by key or id.
         #[arg(long, value_name = "KEY")]
