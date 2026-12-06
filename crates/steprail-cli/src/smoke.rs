@@ -5,6 +5,7 @@
 //! issue, acting with the run token.
 
 use std::ffi::OsString;
+use std::io;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use steprail_multica::{
     NewAssignee, NewIssue, RunContext, RunStart, RunState, StatusCatalog, StatusKey, TimelineEntry,
     User,
 };
+use steprail_process::Termination;
 
 use crate::approval::{self, Unapproved};
 use crate::plan_revision::{self, Draft, Requirements};
@@ -64,6 +66,8 @@ enum SmokeError {
         WAIT.as_secs() / 60
     )]
     NoRun { issue: IssueId },
+    #[error("stopped by signal {signal} before the probe's run ended")]
+    Stopped { signal: i32 },
 }
 
 /// One thing the check judged, and what it saw when it did not hold.
@@ -84,18 +88,30 @@ pub(crate) fn main(args: Vec<OsString>) -> ExitCode {
             eprintln!("steprail-smoke: {missing}");
             ExitCode::FAILURE
         }
-        Ok(Some(run)) => probe(&Multica::from_env(), &run),
+        Ok(Some(run)) => match steprail_process::end_commands_on_termination() {
+            Ok(()) => probe(&Multica::from_env(), &run),
+            Err(error) => uncaught(&error),
+        },
         Ok(None) => {
             let arguments = Arguments::parse_from(
                 std::iter::once(OsString::from("steprail-smoke")).chain(args),
             );
-            check(
-                &Multica::from_env(),
-                &AgentId::from(arguments.agent.as_str()),
-                &arguments.project,
-            )
+            match steprail_process::defer_termination() {
+                Ok(termination) => check(
+                    &Multica::from_env(),
+                    &AgentId::from(arguments.agent.as_str()),
+                    &arguments.project,
+                    &termination,
+                ),
+                Err(error) => uncaught(&error),
+            }
         }
     }
+}
+
+fn uncaught(error: &io::Error) -> ExitCode {
+    eprintln!("steprail-smoke: cannot catch the signals that end it: {error}");
+    ExitCode::FAILURE
 }
 
 /// The probe: posts a plan revision with the run token and edits it a second later, comments on
@@ -168,18 +184,22 @@ fn related_to(multica: &Multica, issue: &Issue) -> Result<Issue, SmokeError> {
 /// The operator's check: creates an issue for the agent in backlog, a related issue and a cancelled
 /// one beside it, and moves the first out of backlog, which starts the probe's run. Then it moves
 /// that issue out of backlog again and judges what Multica recorded. Every issue it made is
-/// cancelled at the end, whatever was found: the check's first, since cancelling the related issue
-/// it waits on would wake its agent.
-fn check(multica: &Multica, agent: &AgentId, project: &str) -> ExitCode {
-    let checked = observe(multica, agent, project);
-    match checked {
-        Ok((key, checked)) => {
-            println!("steprail-smoke: checked on {key}");
+/// cancelled at the end, whatever was found and when a signal stops it first: the check's first,
+/// since cancelling the related issue it waits on would wake its agent.
+fn check(multica: &Multica, agent: &AgentId, project: &str, termination: &Termination) -> ExitCode {
+    let observed = match observe(multica, agent, project, termination) {
+        Ok(observed) => observed,
+        Err(error) => {
+            eprintln!("steprail-smoke: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match observed.judged {
+        Ok(mut checked) => {
+            checked.push(observed.cancelled);
+            println!("steprail-smoke: checked on {}", observed.key);
             for check in &checked {
-                match &check.failure {
-                    None => println!("ok    {}", check.what),
-                    Some(failure) => println!("FAIL  {}: {failure}", check.what),
-                }
+                print(check);
             }
             if checked.iter().all(|check| check.failure.is_none()) {
                 ExitCode::SUCCESS
@@ -188,17 +208,39 @@ fn check(multica: &Multica, agent: &AgentId, project: &str) -> ExitCode {
             }
         }
         Err(error) => {
-            eprintln!("steprail-smoke: {error}");
-            ExitCode::FAILURE
+            eprintln!("steprail-smoke: checking on {}: {error}", observed.key);
+            print(&observed.cancelled);
+            match error {
+                SmokeError::Stopped { signal } => {
+                    u8::try_from(128 + signal).map_or(ExitCode::FAILURE, ExitCode::from)
+                }
+                _ => ExitCode::FAILURE,
+            }
         }
     }
+}
+
+fn print(check: &Checked) {
+    match &check.failure {
+        None => println!("ok    {}", check.what),
+        Some(failure) => println!("FAIL  {}: {failure}", check.what),
+    }
+}
+
+/// What the check judged on the issue it made, or why it could not, and whether it cancelled the
+/// issues it made.
+struct Observed {
+    key: IssueKey,
+    judged: Result<Vec<Checked>, SmokeError>,
+    cancelled: Checked,
 }
 
 fn observe(
     multica: &Multica,
     agent: &AgentId,
     project: &str,
-) -> Result<(String, Vec<Checked>), SmokeError> {
+    termination: &Termination,
+) -> Result<Observed, SmokeError> {
     let me = multica.signed_in_user()?;
     let issue = multica.create_issue(&NewIssue {
         title: TITLE,
@@ -211,7 +253,7 @@ fn observe(
     })?;
     let mut beside = Vec::new();
     let judged = make_beside(multica, project, &issue, &mut beside)
-        .and_then(|beside| run_and_judge(multica, agent, &me, &issue.id, &beside));
+        .and_then(|beside| run_and_judge(multica, agent, &me, &issue.id, &beside, termination));
     let closed: Vec<String> = [&issue.id]
         .into_iter()
         .chain(&beside)
@@ -222,12 +264,14 @@ fn observe(
                 .map(|error| format!("{made}: {error}"))
         })
         .collect();
-    let mut checked = judged?;
-    checked.push(Checked {
-        what: "the issues the check made are cancelled",
-        failure: (!closed.is_empty()).then(|| closed.join("; ")),
-    });
-    Ok((issue.key.to_string(), checked))
+    Ok(Observed {
+        key: issue.key,
+        judged,
+        cancelled: Checked {
+            what: "the issues the check made are cancelled",
+            failure: (!closed.is_empty()).then(|| closed.join("; ")),
+        },
+    })
 }
 
 /// The issues made beside the check's: one for the probe to relate to, and a cancelled one an
@@ -282,9 +326,11 @@ fn run_and_judge(
     me: &User,
     issue: &IssueId,
     beside: &Beside,
+    termination: &Termination,
 ) -> Result<Vec<Checked>, SmokeError> {
+    going_on(termination)?;
     multica.set_status(issue, &StatusKey::todo(), RunStart::Allowed)?;
-    let ended = wait_for_run(multica, agent, issue)?;
+    let ended = wait_for_run(multica, agent, issue, termination)?;
     let started = Checked {
         what: "a member's move out of backlog starts the assigned agent's run, which completes",
         failure: (ended != RunState::Completed).then(|| format!("the run ended {ended:?}")),
@@ -392,14 +438,16 @@ fn judge_relations(
     ]
 }
 
-/// How the newest run of `agent` on `issue` ended.
+/// How the newest run of `agent` on `issue` ended, unless a signal stops the wait.
 fn wait_for_run(
     multica: &Multica,
     agent: &AgentId,
     issue: &IssueId,
+    termination: &Termination,
 ) -> Result<RunState, SmokeError> {
     let deadline = Instant::now() + WAIT;
     loop {
+        going_on(termination)?;
         let newest = multica
             .agent_runs(agent)?
             .into_iter()
@@ -415,6 +463,15 @@ fn wait_for_run(
             }
             Some(ended) => return Ok(ended),
         }
+    }
+}
+
+/// Stops the check once a signal has asked it to end, before it starts a run or while it waits on
+/// one.
+fn going_on(termination: &Termination) -> Result<(), SmokeError> {
+    match termination.requested() {
+        Some(signal) => Err(SmokeError::Stopped { signal }),
+        None => Ok(()),
     }
 }
 

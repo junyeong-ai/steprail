@@ -2,14 +2,16 @@
 //! it runs past its limit the whole group is killed, so no process it started outlives it. Its
 //! input and output go through files rather than pipes, so a command that writes more than a pipe
 //! holds never waits on a reader while its limit runs. A process that calls
-//! [`end_commands_on_termination`] kills those groups too when it is told to end.
+//! [`end_commands_on_termination`] kills those groups too when it is told to end; one that calls
+//! [`defer_termination`] first undoes what it started, and kills them when it is told a second time.
 
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -50,14 +52,64 @@ pub fn end_commands_on_termination() -> io::Result<()> {
         .name("termination".to_owned())
         .spawn(move || {
             if let Some(signal) = signals.forever().next() {
-                let running = running();
-                for leader in running.iter() {
-                    let _gone = killpg(Pid::from_raw(*leader), Signal::SIGKILL);
-                }
-                std::process::exit(128 + signal);
+                end(signal);
             }
         })?;
     Ok(())
+}
+
+/// Leaves it to the caller to end this process on SIGTERM, SIGINT or SIGHUP: the caller asks
+/// [`Termination::requested`] where it can stop, undoes what it started, such as the issues a check
+/// made, and ends. A second of these signals ends it at once, as [`end_commands_on_termination`]
+/// does. Call it at the start of `main`, instead of that.
+///
+/// # Errors
+///
+/// Returns why the signals could not be caught or the thread that answers them started.
+pub fn defer_termination() -> io::Result<Termination> {
+    let mut signals = Signals::new(TERMINATING)?;
+    let requested = Arc::new(AtomicI32::new(0));
+    let noted = Arc::clone(&requested);
+    thread::Builder::new()
+        .name("termination".to_owned())
+        .spawn(move || {
+            let mut received = signals.forever();
+            if let Some(signal) = received.next() {
+                noted.store(signal, Ordering::SeqCst);
+            }
+            if let Some(signal) = received.next() {
+                end(signal);
+            }
+        })?;
+    Ok(Termination { requested })
+}
+
+/// The signal that asked a process that called [`defer_termination`] to end, kept for it.
+#[derive(Debug, Clone)]
+pub struct Termination {
+    /// The signal's number, or 0 while none has come: no signal is numbered 0.
+    requested: Arc<AtomicI32>,
+}
+
+impl Termination {
+    /// The signal that asked this process to end, once one has.
+    #[must_use]
+    pub fn requested(&self) -> Option<i32> {
+        match self.requested.load(Ordering::SeqCst) {
+            0 => None,
+            signal => Some(signal),
+        }
+    }
+}
+
+/// Ends this process with the status `128 + signal`, after killing the process group of every
+/// command [`run_within`] is running.
+fn end(signal: i32) -> ! {
+    let running = running();
+    for leader in running.iter() {
+        let _gone = killpg(Pid::from_raw(*leader), Signal::SIGKILL);
+    }
+    std::process::exit(128 + signal);
 }
 
 /// How a command bounded by a time limit ended.
