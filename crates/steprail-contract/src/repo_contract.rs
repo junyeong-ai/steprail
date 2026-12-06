@@ -52,6 +52,10 @@ pub struct RepoContract {
     /// What `steprail publish` puts in the issue's snapshot beside its scopes.
     #[serde(default)]
     pub snapshot: SnapshotContent,
+    /// Prints the items of the repository's roadmap, which `steprail roadmap` keeps as Multica
+    /// issues so that the work not started yet is on the board. Without it, a repository's roadmap
+    /// is the issues people create in Multica.
+    pub roadmap: Option<RoadmapCommand>,
 }
 
 /// What a snapshot holds beside its scopes.
@@ -261,6 +265,25 @@ impl ScopesCommand {
             .as_ref()
             .is_none_or(|prefixes| prefixes.iter().any(|prefix| prefix.begins(scope)))
     }
+}
+
+/// The command that prints the repository's roadmap items. `steprail roadmap` runs it at the
+/// checkout's root, outside any sandbox, after fetching the base branch, and reads this command
+/// from the contract the base branch holds at that commit, which it names in
+/// `STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`: the command
+/// reads the roadmap there too. Its standard input lists the keys of the items whose issues are
+/// unfinished, one to a line. It prints `steprail-roadmap-items.v0`: every item the roadmap plans,
+/// and for each key it was given that the roadmap no longer plans, whether that item was done,
+/// dropped or is unknown. When it fails, prints what does not fit, or leaves a key it was given
+/// unanswered, nothing is written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoadmapCommand {
+    /// The command line.
+    pub run: Run,
+    /// How long it may run before it is stopped and counted as failed.
+    #[serde(default)]
+    pub timeout: Timeout,
 }
 
 /// What happens when the requirement sources changed since the latest plan revision.

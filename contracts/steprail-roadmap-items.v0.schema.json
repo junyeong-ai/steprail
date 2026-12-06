@@ -1,0 +1,143 @@
+{
+  "$defs": {
+    "RoadmapItem": {
+      "description": "One roadmap item, by its key.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The roadmap plans it: its issue is created, or brought to it while the issue records no\nbranch.",
+          "properties": {
+            "key": {
+              "description": "Its key, text without whitespace that the repository keeps while the item is on its\nroadmap: the item's issue is found by it.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "refs": {
+              "default": [],
+              "description": "Other names the repository's tools know it by, such as the slug of the plan it belongs to,\ntext without whitespace: `steprail work start --parent` finds the item by its key or by one\nof these.",
+              "items": {
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "scopes": {
+              "default": [],
+              "description": "The scopes its work plans to touch, kept as its issue's planned scopes: text without\nwhitespace, each beginning with one of the prefixes `[scopes]` declares, if it declares any.",
+              "items": {
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "The `http` or `https` URL of where the roadmap keeps it, which its issue links to as the\nplace to change it.",
+              "pattern": "^https?://\\S+$",
+              "type": "string"
+            },
+            "state": {
+              "const": "planned",
+              "type": "string"
+            },
+            "summary": {
+              "description": "What it is for, in Markdown, which its issue's description shows.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "The title of its issue, one line.",
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "key",
+            "title",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The roadmap finished it: its issue is moved to `done`.",
+          "properties": {
+            "key": {
+              "description": "The key it was given.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "state": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The roadmap gave it up: its issue is moved to `cancelled`.",
+          "properties": {
+            "key": {
+              "description": "The key it was given.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "state": {
+              "const": "dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The roadmap no longer plans it, and the repository cannot tell whether it was done or\ndropped: its issue is left as it is, and the run says so.",
+          "properties": {
+            "key": {
+              "description": "The key it was given.",
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            "state": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "key"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a repository's roadmap command prints: every item its roadmap plans, and what became of\neach item Steprail named to it that the roadmap no longer plans.",
+  "properties": {
+    "items": {
+      "description": "One entry per key.",
+      "items": {
+        "$ref": "#/$defs/RoadmapItem"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "title": "steprail roadmap items",
+  "type": "object"
+}

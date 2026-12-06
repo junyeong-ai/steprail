@@ -1,13 +1,14 @@
 //! The formats Steprail versions because something built apart from it reads or writes them: the
 //! repository contract, `steprail.toml` at a repository's root, which Steprail reads at the base
 //! commit; the trailers the step tools add to the commits they make; the picture manifest a
-//! repository's pictures command writes; and the reports `steprail publish --format json` and
-//! `steprail work --format json` print for the repository's tooling. Each has a JSON Schema
-//! (`schemas`).
+//! repository's pictures command writes; the items a repository's roadmap command prints; and the
+//! reports `steprail publish --format json` and `steprail work --format json` print for the
+//! repository's tooling. Each has a JSON Schema (`schemas`).
 
 mod pictures;
 mod publish_report;
 mod repo_contract;
+mod roadmap;
 mod schemas;
 mod trailers;
 mod values;
@@ -20,9 +21,10 @@ pub use publish_report::{
 };
 pub use repo_contract::{
     Approval, Approver, ChangedSources, Check, CheckWhen, ContractError, Evidence, HostCommand,
-    PicturesCommand, PullRequestCommand, RepoContract, RequirementsCommand, ScopesCommand,
-    SetupCommand, SnapshotContent, SnapshotPaths, Writable,
+    PicturesCommand, PullRequestCommand, RepoContract, RequirementsCommand, RoadmapCommand,
+    ScopesCommand, SetupCommand, SnapshotContent, SnapshotPaths, Writable,
 };
+pub use roadmap::{PlannedItem, RoadmapError, RoadmapItem, RoadmapItems};
 pub use schemas::{ContractSchema, schemas};
 pub use trailers::{ApprovalTrailers, ApprovingMember, PlanRevisionTrailers, StepTrailers};
 pub use values::{Name, Run, ScopePrefix, Timeout, WritablePath};

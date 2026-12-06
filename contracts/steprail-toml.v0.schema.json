@@ -189,6 +189,24 @@
       ],
       "type": "object"
     },
+    "RoadmapCommand": {
+      "additionalProperties": false,
+      "description": "The command that prints the repository's roadmap items. `steprail roadmap` runs it at the\ncheckout's root, outside any sandbox, after fetching the base branch, and reads this command\nfrom the contract the base branch holds at that commit, which it names in\n`STEPRAIL_BASE_BRANCH_HEAD` beside the base branch's name in `STEPRAIL_BASE_BRANCH`: the command\nreads the roadmap there too. Its standard input lists the keys of the items whose issues are\nunfinished, one to a line. It prints `steprail-roadmap-items.v0`: every item the roadmap plans,\nand for each key it was given that the roadmap no longer plans, whether that item was done,\ndropped or is unknown. When it fails, prints what does not fit, or leaves a key it was given\nunanswered, nothing is written.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run",
+          "description": "The command line."
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout",
+          "description": "How long it may run before it is stopped and counted as failed."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
     "Run": {
       "description": "A command line, run with `sh -c` at the checkout's root.",
       "minLength": 1,
@@ -357,6 +375,17 @@
         }
       ],
       "description": "Reads the requirements the repository keeps in its own files, which each plan revision is\nbound to beside the issue's description. Without it, a plan revision answers the\ndescription alone."
+    },
+    "roadmap": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RoadmapCommand"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Prints the items of the repository's roadmap, which `steprail roadmap` keeps as Multica\nissues so that the work not started yet is on the board. Without it, a repository's roadmap\nis the issues people create in Multica."
     },
     "scopes": {
       "anyOf": [
