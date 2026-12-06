@@ -26,8 +26,8 @@
 
 ### 29. 작업 동사
 
-설계는 [work-verbs-and-roadmap-items.md](work-verbs-and-roadmap-items.md)다. `steprail work start | review | wait | land | drop`이 브랜치를
-기록한 이슈를 만들거나 잇고, status를 옮기고, 단계마다 댓글 하나를 남기고, 착지하면 닫는다. dev에서 한 일을 시작부터 착지까지 동사로 돌리고,
+설계는 [work-verbs-and-roadmap-items.md](work-verbs-and-roadmap-items.md)다. `steprail work start | review | wait | note | land | drop`이
+브랜치를 기록한 이슈를 만들거나 잇고, status를 옮기고, 단계마다 댓글 하나를 남기고, 착지하면 닫는다. dev에서 한 일을 시작부터 착지까지 동사로 돌리고,
 같은 동사를 다시 불러도 status와 댓글이 한 번이며, `--branch`가 다르면 아무것도 쓰지 않는 것을 확인하면 끝난다.
 
 ### 30. 로드맵 항목
