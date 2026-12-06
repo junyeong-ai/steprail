@@ -26,7 +26,7 @@
 
 ### 33. 저장소가 낸 사실로 일의 단계를 맞추기
 
-[work-stages-from-repository-facts.md](work-stages-from-repository-facts.md)가 설계 중이다.
+[work-stages-from-repository-facts.md](work-stages-from-repository-facts.md)가 큰 줄을 정했고, 형식은 두 저장소의 어댑터 설계로 맞춘다.
 
 ### 31. 실사용 다시 재기
 
