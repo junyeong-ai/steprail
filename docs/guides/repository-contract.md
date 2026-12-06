@@ -252,6 +252,40 @@ timeout = "1m"
 ]}
 ```
 
+## 브랜치 사실 선언하기
+
+일의 단계를 git에서 계산하는 저장소는, 브랜치마다 일이 선 자리를 내는 명령을 선언한다. `steprail branches`가 브랜치마다 그 이슈를
+`steprail work`의 동사와 같은 규칙으로 맞춘다. 저장소의 도구가 동사를 단계마다 부르는 저장소는 선언하지 않는다.
+
+```toml
+[branches]
+run = "scripts/branch-facts"
+timeout = "1m"
+```
+
+- 명령은 기준 브랜치를 원격에서 새로 받은 뒤 checkout의 루트에서 돈다. `STEPRAIL_BASE_BRANCH_HEAD`와 `STEPRAIL_BASE_BRANCH`를 받는다.
+  이 선언도 그 커밋의 계약에서 읽는다.
+- 표준 입력으로는 이 저장소의 끝나지 않은 이슈가 기록한 브랜치를 한 줄에 하나씩 받는다.
+- 표준 출력으로는 공개 계약 `steprail-branches.v1`을 낸다(`steprail schema steprail-branches.v1.schema.json`). 맨 위의 `version`은 1이고,
+  받은 브랜치마다 `branch`와 `state` 하나를 낸다.
+  - `working`(`in_progress`), `review`(`in_review`, `round`와 `pull_request`를 고를 수 있다), `waiting`(`blocked`, `message`가 있어야 하고
+    `on`의 이슈 키는 blocker가 된다), `landed`(스냅숏과 범위 알림을 거두고 `done`, `pull_request`를 고를 수 있다), `dropped`(같이 거두고
+    `cancelled`) 가운데 하나다. 모두 `message`(한 줄)와 `commit`을 고를 수 있고, 같은 동사처럼 댓글에 실린다.
+  - 이 checkout이 모르는 브랜치나 판정하지 못한 브랜치는 `unknown`으로 답한다. 그 이슈에는 아무것도 쓰지 않는다. 브랜치가 없다는
+    것만으로 `dropped`를 내지 않는다.
+- 착지했다는 답은 믿는다. 착지 판정은 신호를 아는 저장소가 한다.
+- 한 브랜치의 상태는 한 곳에서만 낸다. 두 checkout이 다르게 답하면 나중에 돈 쪽이 이긴다. 그 브랜치를 모르는 checkout은 `unknown`으로
+  답한다.
+- 명령이 실패하거나, 형식에 맞지 않는 것을 내거나, 받은 브랜치 가운데 하나라도 답하지 않으면 아무것도 쓰지 않는다.
+
+```json
+{"version": 1, "branches": [
+  {"state": "review", "branch": "feature/reset", "round": 2, "pull_request": "https://example.com/acme/app/pull/12"},
+  {"state": "waiting", "branch": "feature/export", "message": "결정 기록의 수락을 기다린다"},
+  {"state": "unknown", "branch": "feature/spike"}
+]}
+```
+
 ## 준비 명령과 쓰기 경로 선언하기
 
 준비 명령은 래퍼가 실행의 checkout에서 에이전트를 띄우기 전에 돌리고, 단계 도구가 기준 커밋의 사진을 찍을 임시 worktree에서도

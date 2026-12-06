@@ -37,6 +37,7 @@ behaves.
 | `requirement_sources.rs`, `setup.rs` | The requirement sources with their digest, and the setup commands that prepare a checkout |
 | `publish.rs`, `snapshot.rs`, `planned_scopes.rs`, `scope_notice.rs` | `steprail publish`, the snapshot it writes, the planned scopes it declares and the scope notices it keeps |
 | `work.rs` | `steprail work`: the verbs that move the issue a branch records through the stages of its work |
+| `branches.rs` | `steprail branches`: brings each branch's issue to where the repository's branches command says its work stands, by the work verbs' rules, from any checkout |
 | `roadmap.rs` | `steprail roadmap`: the issue kept for each item of the repository's roadmap, and how items' issues are found by key and ref |
 | `new_comments.rs`, `question.rs` | The read position, the new comments and the questions between issues |
 | `work_in_flight.rs`, `work_in_flight/` | The work in flight beside an issue and across a workspace, and its Multica doc |

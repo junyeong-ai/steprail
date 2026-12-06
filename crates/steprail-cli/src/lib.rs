@@ -7,6 +7,7 @@ mod agent_cli;
 mod approval;
 mod base_branch;
 mod base_commit;
+mod branches;
 mod checks;
 mod git;
 mod hidden;
@@ -440,6 +441,48 @@ pub fn roadmap(args: &RoadmapArgs, out: &mut dyn Write) -> Result<(), RoadmapErr
     }
 }
 
+/// What `steprail branches` is asked.
+#[derive(Debug, clap::Args)]
+pub struct BranchesArgs {
+    /// The project whose base branch the contract is read at, by its title or the start of its id.
+    /// Without it, the one project that lists the repository.
+    #[arg(long, value_name = "PROJECT")]
+    project: Option<String>,
+    /// Read the branches and the board and print what would be written, writing nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+/// Why `steprail branches` could not bring every branch's issue to where its work stands.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct BranchesError(Box<dyn Error + Send + Sync>);
+
+/// Brings the issue each branch of the repository the current directory is in records to where
+/// the work on the branch stands, as the repository's branches command says, and writes to `out`
+/// what it did to each.
+///
+/// # Errors
+///
+/// Returns why it could not, or, once it brought the others, which branches' issues it could not.
+pub fn branches(args: &BranchesArgs, out: &mut dyn Write) -> Result<(), BranchesError> {
+    let failing = |error: Box<dyn Error + Send + Sync>| BranchesError(error);
+    let dir = std::env::current_dir().map_err(|error| failing(error.into()))?;
+    let git = Git::discover(&dir).map_err(|error| failing(error.into()))?;
+    let asked = branches::Asked {
+        project: args.project.clone(),
+        dry_run: args.dry_run,
+    };
+    let kept = branches::run(&git, &Multica::from_env(), &asked, jiff::Timestamp::now())
+        .map_err(|error| failing(error.into()))?;
+    match kept.failed() {
+        0 => write!(out, "{kept}").map_err(|error| failing(error.into())),
+        failed => Err(failing(
+            format!("{failed} of the branches' issues could not be brought:\n{kept}").into(),
+        )),
+    }
+}
+
 /// What `steprail work` is asked to do to the issue the checkout's branch records.
 #[derive(Debug, clap::Args)]
 pub struct WorkArgs {
@@ -531,6 +574,9 @@ enum WorkVerb {
     /// roadmap item it goes under is closed too once the roadmap no longer plans the item and every
     /// sub-issue of it is finished.
     Land {
+        /// The pull request that landed it.
+        #[arg(long, value_name = "URL")]
+        pull_request: Option<String>,
         /// One line for the people following the issue.
         #[arg(long, value_name = "LINE", value_parser = one_line)]
         message: Option<String>,
@@ -598,7 +644,15 @@ impl WorkArgs {
                 Some(message.clone()),
             ),
             WorkVerb::Note { message } => (work::Verb::Note, Some(message.clone())),
-            WorkVerb::Land { message } => (work::Verb::Land, message.clone()),
+            WorkVerb::Land {
+                pull_request,
+                message,
+            } => (
+                work::Verb::Land {
+                    pull_request: pull_request.clone(),
+                },
+                message.clone(),
+            ),
             WorkVerb::Drop { message } => (work::Verb::Drop, message.clone()),
         };
         work::Call {

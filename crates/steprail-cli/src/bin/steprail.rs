@@ -3,8 +3,9 @@
 //! `steprail work-in-flight` shows a person the unfinished work of a Multica workspace.
 //! `steprail publish` publishes a checkout's work to its issue. `steprail ask` asks another issue
 //! a question for it, and `steprail new-comments` prints what was said since the checkout last read.
-//! `steprail work` moves the issue a checkout's branch records through its stages, and `steprail
-//! roadmap` keeps an issue for each item of the repository's roadmap. `steprail schema`
+//! `steprail work` moves the issue a checkout's branch records through its stages, `steprail
+//! branches` brings every branch's issue to where the repository says its work stands, and
+//! `steprail roadmap` keeps an issue for each item of the repository's roadmap. `steprail schema`
 //! prints the schemas of the public contracts this installation knows.
 
 use anyhow::Context;
@@ -52,6 +53,12 @@ enum Command {
     /// as often as you like, such as after each change to the base branch; it writes only what
     /// changed.
     Roadmap(steprail_cli::RoadmapArgs),
+    /// Bring the issue each branch records to where its work stands, as the command the
+    /// repository's contract declares reads it from git: under way, in review, waiting, landed or
+    /// dropped, by the rules of `steprail work`, from any checkout of the repository. A status
+    /// someone moved by hand is moved back with a comment saying so; a branch the repository cannot
+    /// tell about is left as it is. Run it as often as you like; it writes only what changed.
+    Branches(steprail_cli::BranchesArgs),
     /// Print the JSON Schema of a public contract, such as `steprail-publish.v1.schema.json` for
     /// what `steprail publish --format json` prints, as this installation reads or writes it.
     /// Without a name, list the schemas it knows.
@@ -73,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Schema(args) => print!("{}", steprail_cli::schema(&args)?),
         Command::Work(args) => steprail_cli::work(&args, &mut std::io::stdout().lock())?,
         Command::Roadmap(args) => steprail_cli::roadmap(&args, &mut std::io::stdout().lock())?,
+        Command::Branches(args) => steprail_cli::branches(&args, &mut std::io::stdout().lock())?,
     }
     Ok(())
 }

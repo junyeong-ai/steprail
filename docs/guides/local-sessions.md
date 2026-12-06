@@ -349,7 +349,8 @@ steprail roadmap
 | 리뷰로 넘긴다 | `steprail work review [--round <n>] [--commit <커밋>]`이 `in_review`로 옮긴다. 풀 리퀘스트를 열면 `--pull-request <주소>`와 함께 다시 불러 주소를 댓글로 더한다. 리뷰가 수정을 요청하면 `steprail work start --message <요청한 것>`이 `in_progress`로 돌린다 |
 | 다른 이슈나 사람을 기다린다 | `steprail work wait --message <무엇을 누구에게> [--on <키>]`가 `blocked`로 옮기고 사유를 댓글로 남긴다. `--on`의 이슈는 blocker로 건다. 받은편지함에 닿게 하려면 기다리는 사람에게 이슈를 배정하거나 그 사람을 멘션한 댓글을 따로 단다. 그 사람이 명령을 부른 사람 자신이면 오지 않는다 |
 | 멈추거나 넘긴다 | `steprail work note --message <다음 할 일> --commit <커밋>`이 status를 그대로 두고 댓글을 남긴다 |
-| 착지하거나 철회한다 | `steprail work land` 또는 `drop`이 스냅숏과 범위 알림을 거둔 뒤 `done`이나 `cancelled`로 옮긴다. `work start`가 만들거나 이은 이슈는 Multica의 풀 리퀘스트 자동 완료를 꺼 두므로, 병합으로 이슈가 닫히지 않고 `land`가 닫는다. 로드맵이 더는 계획하지 않는 항목의 하위 이슈였고 형제 하위 이슈도 모두 끝났으면 항목 이슈도 닫는다 |
+| 착지하거나 철회한다 | `steprail work land [--pull-request <주소>]` 또는 `drop`이 스냅숏과 범위 알림을 거둔 뒤 `done`이나 `cancelled`로 옮긴다. `work start`가 만들거나 이은 이슈는 Multica의 풀 리퀘스트 자동 완료를 꺼 두므로, 병합으로 이슈가 닫히지 않고 `land`가 닫는다. 로드맵이 더는 계획하지 않는 항목의 하위 이슈였고 형제 하위 이슈도 모두 끝났으면 항목 이슈도 닫는다 |
+| 단계를 git에서 계산해 맞춘다 | 저장소 계약에 [`[branches]`](repository-contract.md#브랜치-사실-선언하기)를 선언하고, 단계가 바뀌는 때나 정해진 주기에 그 저장소의 어느 checkout에서나 `steprail branches`를 부른다. 끝나지 않은 이슈가 기록한 브랜치마다 저장소가 답한 상태로 위 동사와 같이 맞추고, 바뀐 것만 쓴다. 이슈는 만들지 않으므로 시작은 `work start`가 한다. `--dry-run`은 쓰지 않고 할 일만 보인다 |
 | 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 `steprail work review --pull-request <URL>`의 댓글이 주소를 남긴다 |
 | 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글과 이 checkout이 읽지 않은 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다([지켜보고 방향 바꾸기](#지켜보고-방향-바꾸기)) |
 | 게시와 동사의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기))과 `steprail work --format json`. 동사의 결과는 만듦(`created`), 옮김(`moved`), 그대로(`unchanged`), 옮기지 않음(`left`, 그 사유), 쓰지 않음(`skipped`, 그 사유), 실패(`failed`) 가운데 하나이고, 형식은 공개 계약 `steprail-work.v1`이다([저장소의 도구가 기대는 약속](#저장소의-도구가-기대는-약속)) |
@@ -409,6 +410,18 @@ Steprail이 checkout에 남기는 것은 다음과 같다. Multica와 git의 사
     아무것도 쓰지 않고 표준 오류에 이유를 쓴다.
   - 2: 인자를 잘못 준 것이다.
   - 128+신호: 게시와 작업 결과의 것과 같다.
+
+브랜치 사실 명령과 `steprail branches` 사이의 약속은 공개 계약 `steprail-branches.v1`이다. 같은 이름 아래에서는 아래가 바뀌지 않는다.
+
+- 명령이 내는 형식은 설치한 버전의 `steprail schema steprail-branches.v1.schema.json`이 출력하는 스키마다. Steprail이 받는 것은 줄지
+  않고, 더해지는 것은 고를 수 있는 필드와 새 `state` 값뿐이다.
+- 명령은 checkout의 루트에서 돌고, `STEPRAIL_BASE_BRANCH_HEAD`와 `STEPRAIL_BASE_BRANCH`를 받고, 표준 입력으로 끝나지 않은 이슈가 기록한
+  브랜치를 한 줄에 하나씩 받는다([브랜치 사실 선언하기](repository-contract.md#브랜치-사실-선언하기)).
+- `unknown`인 브랜치의 이슈에는 아무것도 쓰지 않는다. 구성원이 backlog에 둔 이슈, 자체 workflow를 따르는 프로젝트의 이슈, 끝난 이슈는
+  옮기지 않는다. 그 밖의 status를 사람이 옮겼으면 답한 상태로 되돌리고, 되돌릴 때마다 그렇다는 댓글을 한 번 단다.
+- `steprail branches`의 지금 인자(`--project`, `--dry-run`)는 같은 뜻으로 남고, 새 인자만 더해진다. 종료 상태는 `steprail roadmap`과
+  같다. 브랜치마다 한 줄을 쓰고, 실패한 브랜치가 있으면 다른 브랜치를 맞춘 뒤 1로 끝난다. 이 checkout에서 다른 `steprail branches`가 돌고
+  있으면 아무것도 쓰지 않고 0으로 끝난다.
 
 저장소 계약, 트레일러, 사진 목록은 아직 `v0`이다. Steprail은 이것들을 기준 커밋과 이미 만든 커밋에서 읽고, 한 번 쓴 그 파일은 아무도
 고칠 수 없다. 그래서 다음 버전이 생겨도 Steprail은 앞 버전을 계속 읽는다.

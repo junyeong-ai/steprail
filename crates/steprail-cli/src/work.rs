@@ -56,8 +56,9 @@ pub(crate) enum Verb {
     Wait { on: Vec<IssueKey> },
     /// Something to record that moves no status, such as a pause or a hand-over.
     Note,
-    /// The work landed: `done`, once its snapshot and scope notices are withdrawn.
-    Land,
+    /// The work landed, by the pull request `pull_request` if one landed it: `done`, once its
+    /// snapshot and scope notices are withdrawn.
+    Land { pull_request: Option<String> },
     /// The work was dropped: `cancelled`, once its snapshot and scope notices are withdrawn.
     Drop,
 }
@@ -90,19 +91,19 @@ impl Verb {
             Self::Review { .. } => "review",
             Self::Wait { .. } => "wait",
             Self::Note => "note",
-            Self::Land => "land",
+            Self::Land { .. } => "land",
             Self::Drop => "drop",
         }
     }
 
     /// The status the verb keeps the issue in, or `None` for one that moves none.
-    fn wanted(&self) -> Option<StatusKey> {
+    pub(crate) fn wanted(&self) -> Option<StatusKey> {
         match self {
             Self::Start(_) => Some(StatusKey::in_progress()),
             Self::Review { .. } => Some(StatusKey::in_review()),
             Self::Wait { .. } => Some(StatusKey::blocked()),
             Self::Note => None,
-            Self::Land => Some(StatusKey::done()),
+            Self::Land { .. } => Some(StatusKey::done()),
             Self::Drop => Some(StatusKey::cancelled()),
         }
     }
@@ -142,9 +143,10 @@ pub(crate) struct Worked {
     /// The issue of the roadmap item the work went under, which the call closed in the status, as
     /// the roadmap no longer plans the item and the call ended the last of its sub-issues.
     pub(crate) closed_item: Option<(IssueKey, StatusKey)>,
-    /// Whether the issue holds the call's comment, left by it or by an earlier call with the same
-    /// values, since Multica keeps one comment for one idempotency key.
-    pub(crate) commented: bool,
+    /// The idempotency key of the call's comment, which the issue holds, left by the call or by an
+    /// earlier one with the same values, since Multica keeps one comment for one key; `None` when
+    /// the call had nothing to say.
+    pub(crate) comment: Option<String>,
 }
 
 /// What became of the issue's status.
@@ -263,25 +265,72 @@ pub(crate) fn run(
     }
     let mut reads = Reads::new(multica, git)?;
     let on_branch = reads.issue_on(&branch)?;
+    let started = match &call.verb {
+        Verb::Start(start) => started(git, multica, &mut reads, start, &branch, on_branch, now)?,
+        _ => match on_branch {
+            Some(issue) => Started::recording(issue),
+            None => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
+        },
+    };
+    brought(multica, &mut reads, call, started, &branch, None, now)
+        .map(|worked| Outcome::Worked(Box::new(worked)))
+}
+
+/// Brings `issue`, which records `branch`, to what `call` asks at `now`, as the verb on a checkout of
+/// the branch would, without one. `said_before` is the key of the comment the issue was last brought
+/// with, if the caller kept it: while nothing moves, the same comment is not asked for again.
+pub(crate) fn on_issue(
+    multica: &Multica,
+    reads: &mut Reads<'_>,
+    call: &Call,
+    issue: Issue,
+    branch: &str,
+    said_before: Option<&str>,
+    now: Timestamp,
+) -> Result<Worked, WorkError> {
+    brought(
+        multica,
+        reads,
+        call,
+        Started::recording(issue),
+        branch,
+        said_before,
+        now,
+    )
+}
+
+/// What the status of `issue` would become, were `verb` asked of it.
+pub(crate) fn planned_change(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    issue: &Issue,
+    verb: &Verb,
+) -> Result<Change, WorkError> {
+    match verb.wanted() {
+        Some(wanted) => status_change(multica, catalog, issue, wanted),
+        None => Ok(Change::Unchanged),
+    }
+}
+
+/// Brings the issue `start` came to on `branch` to what `call` asks, at `now`, leaving the call's
+/// comment unless it is `said_before` and nothing moves.
+fn brought(
+    multica: &Multica,
+    reads: &mut Reads<'_>,
+    call: &Call,
+    started: Started,
+    branch: &str,
+    said_before: Option<&str>,
+    now: Timestamp,
+) -> Result<Worked, WorkError> {
     let Started {
         issue,
         linked,
         assigned,
         moved_item,
-    } = match &call.verb {
-        Verb::Start(start) => started(git, multica, &mut reads, start, &branch, on_branch, now)?,
-        _ => match on_branch {
-            Some(issue) => Started {
-                issue,
-                linked: Linked::Already,
-                assigned: None,
-                moved_item: None,
-            },
-            None => return Ok(Outcome::Skipped(Skip::NoIssue { branch })),
-        },
-    };
-    if matches!(call.verb, Verb::Land | Verb::Drop) {
-        publish::clear(&mut reads, &issue, now)?;
+    } = started;
+    if matches!(call.verb, Verb::Land { .. } | Verb::Drop) {
+        publish::clear(reads, &issue, now)?;
     }
     if let Verb::Wait { on } = &call.verb {
         for blocker in on {
@@ -303,7 +352,7 @@ pub(crate) fn run(
         }
     };
     let rebound = match linked {
-        Linked::Rebound { from } => Some((from, branch)),
+        Linked::Rebound { from } => Some((from, branch.to_owned())),
         Linked::Created | Linked::Adopted | Linked::Already | Linked::Bound => None,
     };
     let said = Said {
@@ -312,26 +361,25 @@ pub(crate) fn run(
     };
     // The comment goes before the move, so a call retried after either failed finds the status
     // where it was and leaves the comment once, under the same key.
-    let commented = if matches!(change, Change::Created | Change::Moved { .. }) || said.has_values()
-    {
-        multica.comment_once(
-            &issue.id,
-            None,
-            &said.to_string(),
-            &said.key(&issue, &status),
-        )?;
-        true
+    let comment = if matches!(change, Change::Created | Change::Moved { .. }) || said.has_values() {
+        let key = said.key(&issue, &status);
+        if change != Change::Unchanged || said_before != Some(key.as_str()) {
+            multica.comment_once(&issue.id, None, &said.to_string(), &key)?;
+        }
+        Some(key)
     } else {
-        false
+        None
     };
     if matches!(change, Change::Moved { .. }) {
         multica.set_status(&issue.id, &status, RunStart::Suppressed)?;
     }
     let closed_item = match (&call.verb, &issue.parent) {
-        (Verb::Land | Verb::Drop, Some(item)) => close_left_item(multica, reads.catalog(), item)?,
+        (Verb::Land { .. } | Verb::Drop, Some(item)) => {
+            close_left_item(multica, reads.catalog(), item)?
+        }
         _ => None,
     };
-    Ok(Outcome::Worked(Box::new(Worked {
+    Ok(Worked {
         key: issue.key,
         project: issue.project,
         status,
@@ -340,8 +388,8 @@ pub(crate) fn run(
         assigned,
         moved_item,
         closed_item,
-        commented,
-    })))
+        comment,
+    })
 }
 
 /// Closes `item`, the issue a landed or dropped issue goes under, when it keeps a roadmap item the
@@ -373,6 +421,18 @@ struct Started {
     assigned: Option<String>,
     /// The issue of the roadmap item the work goes under, which `start` moved to `in_progress`.
     moved_item: Option<IssueKey>,
+}
+
+impl Started {
+    /// `issue`, which records the branch already.
+    fn recording(issue: Issue) -> Self {
+        Self {
+            issue,
+            linked: Linked::Already,
+            assigned: None,
+            moved_item: None,
+        }
+    }
 }
 
 /// How `start` came to the issue.
@@ -794,12 +854,14 @@ fn status_change(
     issue: &Issue,
     wanted: StatusKey,
 ) -> Result<Change, WorkError> {
+    // A status that is the one wanted already, or backlog, is kept whatever the project follows, so
+    // the projects are read only for an issue that may move.
     let follows_workflow = match &issue.project {
-        Some(project) => multica
+        Some(project) if issue.status != wanted && !issue.status.is_backlog() => multica
             .projects()?
             .iter()
             .any(|listed| listed.id == *project && listed.workflow.is_some()),
-        None => false,
+        _ => false,
     };
     Ok(
         match issue_status::keep(&issue.status, &wanted, catalog, follows_workflow) {
@@ -831,7 +893,8 @@ impl Said<'_> {
                     pull_request,
                 } => round.is_some() || pull_request.is_some(),
                 Verb::Wait { on } => !on.is_empty(),
-                Verb::Start(_) | Verb::Note | Verb::Land | Verb::Drop => false,
+                Verb::Land { pull_request } => pull_request.is_some(),
+                Verb::Start(_) | Verb::Note | Verb::Drop => false,
             }
     }
 
@@ -863,7 +926,10 @@ impl Said<'_> {
                     let _ = writeln!(material, "{blocker}");
                 }
             }
-            Verb::Start(_) | Verb::Note | Verb::Land | Verb::Drop => {}
+            Verb::Land { pull_request } => {
+                let _ = write!(material, "{}", pull_request.as_deref().unwrap_or_default());
+            }
+            Verb::Start(_) | Verb::Note | Verb::Drop => {}
         }
         if let Some((from, to)) = self.rebound {
             let _ = write!(material, "\n{from}\n{to}");
@@ -883,7 +949,7 @@ impl Said<'_> {
                 format!("기다립니다: {}", message.unwrap_or("다른 이슈"))
             }
             Verb::Note => message.unwrap_or("작업을 기록합니다.").to_owned(),
-            Verb::Land => "착지했습니다.".to_owned(),
+            Verb::Land { .. } => "착지했습니다.".to_owned(),
             Verb::Drop => "철회했습니다.".to_owned(),
         }
     }
@@ -910,6 +976,9 @@ impl fmt::Display for Said<'_> {
             Verb::Review {
                 pull_request: Some(url),
                 ..
+            }
+            | Verb::Land {
+                pull_request: Some(url),
             } => facts.push(format!("풀 리퀘스트: {url}")),
             Verb::Wait { on } if !on.is_empty() => {
                 let keys: Vec<String> = on.iter().map(ToString::to_string).collect();
@@ -947,7 +1016,7 @@ impl Outcome {
                     issue: worked.key.to_string(),
                     project: worked.project.as_ref().map(ToString::to_string),
                     status: worked.status.to_string(),
-                    commented: worked.commented,
+                    commented: worked.comment.is_some(),
                 };
                 match &worked.change {
                     Change::Created => WorkOutcome::Created { issue },
@@ -998,6 +1067,14 @@ impl fmt::Display for Outcome {
             }
             Self::Worked(worked) => worked,
         };
+        write!(f, "{worked}")
+    }
+}
+
+/// What a call did to its issue, as a sentence or two.
+impl fmt::Display for Worked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let worked = self;
         let key = &worked.key;
         if let Some((from, to)) = &worked.rebound {
             write!(
@@ -1028,7 +1105,7 @@ impl fmt::Display for Outcome {
                 " Moved its roadmap item's issue {item} to `{to}`: the roadmap no longer plans the item and every sub-issue of it is finished."
             )?;
         }
-        if worked.commented {
+        if worked.comment.is_some() {
             f.write_str(" Its comment is on the issue.")?;
         }
         Ok(())
@@ -1476,7 +1553,7 @@ esac
             (
                 again.key.as_ref(),
                 again.change,
-                again.commented,
+                again.comment.is_some(),
                 again.assigned
             ),
             ("APP-20", Change::Unchanged, false, None)
@@ -1635,7 +1712,7 @@ esac
         for number in [7, 8] {
             fs::write(issues.join(format!("issue-{number}/parent")), "issue-5").unwrap();
         }
-        let land = call(Verb::Land);
+        let land = call(Verb::Land { pull_request: None });
 
         assert_eq!(board.worked(&land).closed_item, None);
         fs::write(issues.join("issue-8/status"), "done").unwrap();
@@ -1781,7 +1858,7 @@ esac
         assert_eq!(board.worked(&creating).change, Change::Unchanged);
 
         // Once that issue lands, the branch starts a new one.
-        board.worked(&call(Verb::Land));
+        board.worked(&call(Verb::Land { pull_request: None }));
         assert_eq!(board.worked(&creating).key.as_ref(), "APP-21");
     }
 
@@ -1900,7 +1977,7 @@ esac
         // The status moves, and the comment is the first start's, which the issue holds already.
         let resumed = board.worked(&start(Start::default()));
         assert_eq!(
-            (resumed.change, resumed.commented),
+            (resumed.change, resumed.comment.is_some()),
             (
                 Change::Moved {
                     from: status("blocked")
@@ -1949,9 +2026,9 @@ esac
         assert!(board.read(7, "meta-steprail.snapshot").is_some());
         let published = board.writes();
 
-        let landed = board.worked(&call(Verb::Land));
+        let landed = board.worked(&call(Verb::Land { pull_request: None }));
         assert_eq!(
-            (landed.change, landed.commented),
+            (landed.change, landed.comment.is_some()),
             (
                 Change::Moved {
                     from: status("in_review")
@@ -1965,9 +2042,9 @@ esac
         );
         assert_eq!(board.comments(7).len(), 1);
 
-        let landed_again = board.worked(&call(Verb::Land));
+        let landed_again = board.worked(&call(Verb::Land { pull_request: None }));
         assert_eq!(
-            (landed_again.change, landed_again.commented),
+            (landed_again.change, landed_again.comment.is_some()),
             (Change::Unchanged, false)
         );
         assert_eq!(
