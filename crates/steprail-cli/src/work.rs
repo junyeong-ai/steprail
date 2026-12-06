@@ -14,10 +14,10 @@ use jiff::Timestamp;
 use steprail_contract::{LeftReason, WorkOutcome, WorkSkip, WorkedIssue};
 use steprail_multica::{
     Issue, IssueId, IssueKey, IssueUpdate, Multica, MulticaError, Named, NewAssignee, NewIssue,
-    OnMerge, Project, ProjectId, RepositoryIdentity, RunStart, StatusCatalog, StatusKey, UserId,
+    OnMerge, Project, ProjectId, RunStart, StatusCatalog, StatusKey, UserId,
 };
 
-use crate::base_branch::{self, BaseBranch, BaseBranchError};
+use crate::base_branch::{self, BaseBranch, BaseBranchError, ProjectError};
 use crate::git::{Git, GitError};
 use crate::issue_branch::{self, BranchError};
 use crate::issue_comment;
@@ -179,10 +179,8 @@ pub(crate) enum WorkError {
         key: IssueKey,
         in_project: Option<ProjectId>,
     },
-    #[error("no project lists this repository: pass --project <id>")]
-    NoProject,
-    #[error("several projects list this repository ({0}): pass --project <id>")]
-    SeveralProjects(String),
+    #[error(transparent)]
+    Project(#[from] ProjectError),
     #[error("cannot keep {}: {source}", path.display())]
     Receipt { path: PathBuf, source: io::Error },
     #[error(
@@ -506,7 +504,7 @@ fn created(
 ) -> Result<(Issue, Linked), WorkError> {
     let project = match new.project {
         Some(project) => project.clone(),
-        None => sole_project(multica, reads.repository())?,
+        None => base_branch::sole_project(multica, reads.repository())?,
     };
     let base_branch = BaseBranch::of_project(multica, git, Some(&project.id))?;
     issue_branch::claim(
@@ -631,30 +629,6 @@ impl Receipt {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(self.kept(error)),
         }
-    }
-}
-
-/// The one project that lists `repository`.
-fn sole_project(multica: &Multica, repository: &RepositoryIdentity) -> Result<Project, WorkError> {
-    let mut listing = Vec::new();
-    for project in multica.projects()? {
-        if base_branch::repositories_of(multica, &project.id)?
-            .iter()
-            .any(|listed| listed.identity() == *repository)
-        {
-            listing.push(project);
-        }
-    }
-    match listing.len() {
-        0 => Err(WorkError::NoProject),
-        1 => Ok(listing.remove(0)),
-        _ => Err(WorkError::SeveralProjects(
-            listing
-                .iter()
-                .map(|project| format!("{} `{}`", project.title, project.id))
-                .collect::<Vec<_>>()
-                .join(", "),
-        )),
     }
 }
 

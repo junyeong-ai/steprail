@@ -3,7 +3,10 @@
 //! branch of the remote, and else the remote's default branch. The wrapper and the step tools read
 //! it the same way, so a run and a local session continue one issue branch on one base.
 
-use steprail_multica::{Issue, Multica, MulticaError, ProjectId, ProjectResource, Repository};
+use steprail_multica::{
+    Issue, Multica, MulticaError, Project, ProjectId, ProjectResource, Repository,
+    RepositoryIdentity,
+};
 
 use crate::git::{CommitSha, Git, GitError};
 
@@ -38,6 +41,44 @@ pub(crate) enum BaseBranchError {
     Git(#[from] GitError),
     #[error(transparent)]
     Multica(#[from] MulticaError),
+}
+
+/// Why no one project is the project that lists a repository.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ProjectError {
+    #[error("no project lists this repository: pass --project <id>")]
+    None,
+    #[error("several projects list this repository ({0}): pass --project <id>")]
+    Several(String),
+    #[error(transparent)]
+    Multica(#[from] MulticaError),
+}
+
+/// The one project that lists `repository`, where an issue of its work goes when none is named.
+pub(crate) fn sole_project(
+    multica: &Multica,
+    repository: &RepositoryIdentity,
+) -> Result<Project, ProjectError> {
+    let mut listing = Vec::new();
+    for project in multica.projects()? {
+        if repositories_of(multica, &project.id)?
+            .iter()
+            .any(|listed| listed.identity() == *repository)
+        {
+            listing.push(project);
+        }
+    }
+    match listing.len() {
+        0 => Err(ProjectError::None),
+        1 => Ok(listing.remove(0)),
+        _ => Err(ProjectError::Several(
+            listing
+                .iter()
+                .map(|project| format!("{} `{}`", project.title, project.id))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )),
+    }
 }
 
 /// The repositories `project` lists, which its issues' base branch is read from.
