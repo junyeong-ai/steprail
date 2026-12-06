@@ -1,6 +1,8 @@
 # 로드맵 항목 계약의 v1
 
-상태: 32번 마일스톤, 진행 중.
+상태: 32번 마일스톤은 2026-12-06에 끝났다. 지금의 동작은 `crates/steprail-contract/src/roadmap.rs`와
+`crates/steprail-cli/src/roadmap.rs`의 주석과 시험이, 저장소가 기대는 약속은
+[local-sessions.md](../guides/local-sessions.md#저장소의-도구가-기대는-약속)가 말한다.
 
 30번이 낸 로드맵 항목 형식(`steprail-roadmap-items.v0`)을 아직 아무 저장소도 쓰지 않았다. 한 저장소는 형식이 v1로 고정된 뒤에 들이겠다고
 했다. v0를 들이면 형식이 바뀔 때마다 어댑터를 따라 고쳐야 하기 때문이다. 그래서 고정은 실제 어댑터를 기다리지 않는다. 대신 두 저장소의 어댑터

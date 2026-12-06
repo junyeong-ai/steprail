@@ -31,7 +31,7 @@ Steprail의 코드와 결정이 기대는 Multica, 에이전트 CLI, git의 동�
 | --- | --- | --- | --- |
 | 타임라인의 모양 | 2026-11-29 소스 v0.13.0+51, 2026-12-04 dev v0.14.0 | 코드, 실행 | `multica issue timeline <이슈> --output json`(`GET /api/issues/{id}/timeline`)은 댓글과 활동을 한 배열로, 쪽을 나누지 않고 오래된 것부터 준다. 정렬은 `created_at`(초 단위 RFC 3339)과 UUIDv7 `id` 순이고, 활동 항목에도 `id`가 있다. 종류마다 최신 2000건까지만 남기고, 잘랐다는 표시는 `X-Timeline-Truncated` 헤더뿐이며 CLI는 그것을 stderr에 경고로 찍는다 |
 | status 변경의 항목 | 2026-11-29 소스 v0.13.0+51, 2026-12-05 dev v0.14.1 | 코드, 실행 | `{"type":"activity","action":"status_changed","actor_type":"member\|agent\|system","actor_id":…,"created_at":…,"details":{"from":<이전 키>,"to":<새 키>}}`이고, `--action status_changed`가 이것만 거른다(`cmd_issue_timeline.go`). member에게만 `actor_name`이 붙고, member의 `actor_id`는 user id다. 실행 토큰으로 바꾼 status는 그 에이전트로 남는다. PR 자동화는 `actor_type`이 `system`이고 `actor_id`가 비어 있다. 실행이 실패한 뒤 서버가 `in_progress`를 `todo`로 되돌리는 변경은 항목을 남기지 않는다 |
-| status의 키 | 2026-11-29 소스 v0.13.0+51과 로컬 v0.13.0 | 코드, 실행 | 기본은 `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`다. owner와 admin이 범주(unstarted, started, done, closed)를 정해 custom status를 더한다. `multica issue-status list --output json`이 `key`와 `category`를 주는데, `category`는 안쪽의 범주 이름이 아니라 그 status와 생명 주기가 같은 내장 status의 키다(`WireCategory`). 내장 status는 자기 키를, custom status는 범주에 따라 `todo`, `in_progress`, `done`, `cancelled`를 받는다. `multica issue status <이슈> <키>`가 바꾸고, `--no-start`는 실행을 시작하지 않는다 |
+| status의 키 | 2026-11-29 소스 v0.13.0+51과 로컬 v0.13.0, 2026-12-06 dev v0.14.1 | 코드, 실행 | 기본은 `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`다. owner와 admin이 범주(unstarted, started, done, closed)를 정해 custom status를 더한다. `multica issue-status list --output json`이 `key`와 `category`를 주는데, `category`는 안쪽의 범주 이름이 아니라 그 status와 생명 주기가 같은 내장 status의 키다(`WireCategory`). 내장 status는 자기 키를, custom status는 범주에 따라 `todo`, `in_progress`, `done`, `cancelled`를 받는다. `multica issue status <이슈> <키>`가 바꾸고, `--no-start`는 실행을 시작하지 않는다. `done`이나 `cancelled`인 이슈도 `todo`로 옮겨진다 |
 | 실행이 status를 바꿀 수 있는가 | 2026-11-29 소스 v0.13.0+51 | 코드 | 있다. 실행 토큰으로 `multica issue status <이슈> <키>`나 `multica issue update --status`를 부를 수 있다. 이슈의 status를 바꾸는 데에는 역할 검사가 없다(`UpdateIssue`). 워크플로는 어느 status로 옮길지만 제한한다 |
 | 실행이 시작되는 status 변경 | 2026-12-03 소스 v0.14.0, 2026-12-05 dev v0.14.1 | 코드, 실행 | 담당 에이전트가 있고, 이전 status가 정확히 `backlog`이며, 새 status의 실효 범주가 backlog, done, cancelled가 아닐 때다(`WillEnqueueRun`). 다른 status 사이의 변경은 시작하지 않는다. custom status는 범주로 풀리고, backlog처럼 일을 멈춰 두지 않는다. 바꾼 사람이 그 에이전트를 호출할 수 있어야 한다(아래 행). 이슈에 끝나지 않은 차단 이슈가 있으면 시작하지 않고, 차단 이슈가 모두 끝날 때 시작한다. status 변경은 이미 도는 실행을 취소하지 않는다 |
 | 에이전트를 호출할 수 있는 사람 | 2026-12-03 소스 v0.14.0 | 코드 | status 변경으로 실행을 거는 쓰기 경로도 `canInvokeAgent`를 검사한다. private 에이전트는 그 owner만 호출할 수 있고 admin도 예외가 아니다. `public_to` 에이전트는 허용 목록(워크스페이스 전체 또는 특정 member)이 정한다. guest는 어느 에이전트도 호출하지 못한다. 호출할 수 없는 member가 이슈를 backlog 밖으로 옮기면, status 변경은 그 member의 것으로 남고 실행은 시작되지 않는다(`invocation_not_allowed`). 대신 Multica가 이슈에 호출할 수 있는 사람이 댓글로 멘션해 시작하라는 system 안내를 남기고, 차단 이슈가 끝날 때의 자동 시작도 거둔다 |
@@ -466,7 +466,7 @@ git 이력에 있다. 그 기록에서 드러난 Multica와 에이전트 CLI의 
 - 두 실행이 같은 항목의 이슈를 동시에 만들 때 하나만 남는지. Multica가 같은 제목의 생성을 줄 세우는 것은 코드로만 읽었다.
 - `work start --issue`로 일의 이슈가 된 항목 이슈를 다음 실행이 건드리지 않는지, 그리고 그 이슈를 `done`이나 `dropped`의 답이 닫을 때
   스냅숏과 범위 알림을 먼저 거두는지.
-- 자체 workflow를 따르는 프로젝트의 항목 이슈와 backlog에 둔 항목 이슈에 온 `done`과 `dropped`의 답.
+- 자체 workflow를 따르는 프로젝트의 항목 이슈와 backlog에 둔 항목 이슈에 온 `done`과 `dropped`의 답, 그리고 그 키가 돌아올 때.
 - 항목 수십 개의 이슈를 처음 만드는 실행에 걸리는 시간.
 
 ### 저장소에 들이기
