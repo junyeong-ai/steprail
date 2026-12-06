@@ -1940,7 +1940,7 @@ esac
     }
 
     #[test]
-    fn a_stage_moves_the_status_once_and_leaves_its_comment_once_for_the_same_values() {
+    fn a_verb_moves_the_status_once_and_leaves_its_comment_once_for_the_same_values() {
         let board = Board::new();
         board.issue(7, "todo", Some(BRANCH));
         fs::write(board.root.path().join("refuse-comment"), "").unwrap();
