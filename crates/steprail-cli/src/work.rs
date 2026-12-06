@@ -570,24 +570,31 @@ impl fmt::Display for Said<'_> {
         {
             writeln!(f, "{message}\n")?;
         }
+        let mut facts = Vec::new();
         if let Some((from, to)) = self.rebound {
-            writeln!(f, "- 브랜치: `{from}`에서 `{to}`로 옮겼습니다.")?;
+            facts.push(format!("브랜치: `{from}`에서 `{to}`로 옮겼습니다."));
         }
         if let Some(commit) = &call.commit {
-            writeln!(f, "- 커밋: `{commit}`")?;
+            facts.push(format!("커밋: `{commit}`"));
         }
         match &call.verb {
             Verb::Review {
                 pull_request: Some(url),
                 ..
-            } => writeln!(f, "- 풀 리퀘스트: {url}")?,
+            } => facts.push(format!("풀 리퀘스트: {url}")),
             Verb::Wait { on } if !on.is_empty() => {
                 let keys: Vec<String> = on.iter().map(ToString::to_string).collect();
-                writeln!(f, "- 기다리는 이슈: {}", keys.join(", "))?;
+                facts.push(format!("기다리는 이슈: {}", keys.join(", ")));
             }
             _ => {}
         }
-        write!(f, "\n{}", marker::block(KIND, "version=0"))
+        for fact in &facts {
+            writeln!(f, "- {fact}")?;
+        }
+        if !facts.is_empty() {
+            writeln!(f)?;
+        }
+        f.write_str(&marker::block(KIND, "version=0"))
     }
 }
 
@@ -1051,9 +1058,9 @@ esac
         let comments = board.comments(20);
         assert_eq!(comments.len(), 1);
         assert!(comments[0].contains("작업을 진행합니다."), "{comments:?}");
-        assert!(
-            comments[0].ends_with(&marker::block(KIND, "version=0")),
-            "{comments:?}"
+        assert_eq!(
+            comments[0],
+            format!("작업을 진행합니다.\n\n{}", marker::block(KIND, "version=0"))
         );
 
         let writes = board.writes();
