@@ -21,6 +21,13 @@ owns them, and harness tools read the schemas under `contracts/`
   arguments, `steprail schema`): `docs/guides/local-sessions.md` § 저장소의 도구가 기대는 약속 lists it.
 - **Release notes name every change to a v1 contract**: a field or value added, and a schema narrowed to
   what that version already prints.
+- **A format Steprail reads from history stays readable in every version it had.** The repository contract
+  is read at the base commit, trailers from commits already made, and a picture manifest from the base
+  commit's evidence command; none of them can be rewritten, so a new major version is read beside the
+  earlier ones, never in their place.
+- **A report's major version leaves in a later release than its successor arrives.** Tooling reads what
+  the installed release prints, so the release that brings a new major version still offers the old one,
+  and the notes of a release say so when the next one drops it.
 - **Add a field when the milestone that reads it lands**, not before. Lists are arrays of tables, so an
   entry can gain a field within a major version.
 - Every field and variant has a doc comment; it becomes the schema description editors show.
