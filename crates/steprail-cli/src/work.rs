@@ -114,7 +114,7 @@ pub(crate) enum Outcome {
     /// It wrote nothing.
     Skipped(Skip),
     /// It worked on an issue.
-    Worked(Worked),
+    Worked(Box<Worked>),
 }
 
 /// Why a call wrote nothing.
@@ -139,6 +139,9 @@ pub(crate) struct Worked {
     pub(crate) assigned: Option<String>,
     /// The issue of the roadmap item the work goes under, which the call moved to `in_progress`.
     pub(crate) moved_item: Option<IssueKey>,
+    /// The issue of the roadmap item the work went under, which the call closed in the status, as
+    /// the roadmap no longer plans the item and the call ended the last of its sub-issues.
+    pub(crate) closed_item: Option<(IssueKey, StatusKey)>,
     /// Whether the issue holds the call's comment, left by it or by an earlier call with the same
     /// values, since Multica keeps one comment for one idempotency key.
     pub(crate) commented: bool,
@@ -314,7 +317,11 @@ pub(crate) fn run(
     if matches!(change, Change::Moved { .. }) {
         multica.set_status(&issue.id, &status, RunStart::Suppressed)?;
     }
-    Ok(Outcome::Worked(Worked {
+    let closed_item = match (&call.verb, &issue.parent) {
+        (Verb::Land | Verb::Drop, Some(item)) => close_left_item(multica, reads.catalog(), item)?,
+        _ => None,
+    };
+    Ok(Outcome::Worked(Box::new(Worked {
         key: issue.key,
         project: issue.project,
         status,
@@ -322,8 +329,30 @@ pub(crate) fn run(
         rebound,
         assigned,
         moved_item,
+        closed_item,
         commented,
-    }))
+    })))
+}
+
+/// Closes `item`, the issue a landed or dropped issue goes under, when it keeps a roadmap item the
+/// roadmap no longer plans and every sub-issue of it is finished now, in the status and as far as
+/// its status lets it, as `steprail roadmap` would: whichever of the two comes later closes it.
+fn close_left_item(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    item: &IssueId,
+) -> Result<Option<(IssueKey, StatusKey)>, WorkError> {
+    let item = multica.issue(item.as_ref())?;
+    let Some(to) = roadmap::closing_left_item(multica, catalog, &item)? else {
+        return Ok(None);
+    };
+    Ok(match status_change(multica, catalog, &item, to.clone())? {
+        Change::Moved { .. } => {
+            multica.set_status(&item.id, &to, RunStart::Suppressed)?;
+            Some((item.key, to))
+        }
+        Change::Created | Change::Unchanged | Change::Left { .. } => None,
+    })
 }
 
 /// The issue a call works on, as `start` came to it.
@@ -970,6 +999,12 @@ impl fmt::Display for Outcome {
                 " Moved its roadmap item's issue {item} to `in_progress`."
             )?;
         }
+        if let Some((item, to)) = &worked.closed_item {
+            write!(
+                f,
+                " Moved its roadmap item's issue {item} to `{to}`: the roadmap no longer plans the item and every sub-issue of it is finished."
+            )?;
+        }
         if worked.commented {
             f.write_str(" Its comment is on the issue.")?;
         }
@@ -1329,7 +1364,7 @@ esac
 
         fn worked(&self, call: &Call) -> Worked {
             match self.run(call).unwrap() {
-                Outcome::Worked(worked) => worked,
+                Outcome::Worked(worked) => *worked,
                 skipped @ Outcome::Skipped(_) => panic!("{skipped}"),
             }
         }
@@ -1563,6 +1598,37 @@ esac
         );
         assert_eq!(creations(&board), 1);
         assert_eq!(board.worked(&creating).change, Change::Unchanged);
+    }
+
+    #[test]
+    fn landing_the_last_sub_issue_of_an_item_the_roadmap_no_longer_plans_closes_its_issue() {
+        let board = Board::new();
+        item(&board, 5, "sign-in", "[]");
+        let issues = board.root.path().join("issues");
+        let left = issues.join("issue-5/meta-steprail.roadmap_left");
+        fs::write(&left, "2026-12-06T09:00:00Z").unwrap();
+        board.issue(7, "in_progress", Some(BRANCH));
+        board.issue(8, "in_progress", Some("feature/reset"));
+        for number in [7, 8] {
+            fs::write(issues.join(format!("issue-{number}/parent")), "issue-5").unwrap();
+        }
+        let land = call(Verb::Land);
+
+        assert_eq!(board.worked(&land).closed_item, None);
+        fs::write(issues.join("issue-8/status"), "done").unwrap();
+        fs::remove_file(&left).unwrap();
+        assert_eq!(board.worked(&land).closed_item, None);
+        assert_eq!(board.read(5, "status").as_deref(), Some("todo"));
+
+        fs::write(&left, "2026-12-06T09:00:00Z").unwrap();
+        let landed = board.run(&land).unwrap();
+        assert!(
+            landed.to_string().ends_with(
+                "Moved its roadmap item's issue APP-5 to `done`: the roadmap no longer plans the item and every sub-issue of it is finished."
+            ),
+            "{landed}"
+        );
+        assert_eq!(board.read(5, "status").as_deref(), Some("done"));
     }
 
     #[test]

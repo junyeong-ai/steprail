@@ -256,8 +256,8 @@ steprail roadmap
 ```
 
 - 기준 브랜치가 바뀔 때마다 부른다. 기준 브랜치에 병합한 뒤의 CI나 사람이 부르면 되고, 바뀐 것만 쓴다. 로드맵이 바뀌지 않은 병합 뒤에도
-  부른다. 로드맵이 `unknown`으로 답한 항목의 이슈는 하위 이슈가 모두 끝난 뒤의 실행이 닫기 때문이다. 병합한 브랜치의 `steprail work land`를
-  그 실행보다 먼저 부르면, 마지막 하위 이슈를 착지한 병합 뒤의 실행이 그 항목 이슈를 바로 닫는다. 새 이슈는 저장소를 나열한 유일한
+  부른다. 로드맵이 `unknown`으로 답한 항목의 이슈는 하위 이슈가 모두 끝난 뒤의 실행이 닫기 때문이다. 마지막 하위 이슈를
+  `steprail work land`나 `drop`으로 끝내면 그 호출도 같은 판정으로 닫으므로, 둘 중 나중에 오는 쪽이 닫는다. 새 이슈는 저장소를 나열한 유일한
   프로젝트에 만든다. 그런 프로젝트가 여럿이면 `--project`로 고른다.
 - 새 항목의 이슈는 담당 없이 `todo`로 만든다. 설명은 항목의 `summary`와 원본으로 가는 한 줄이다. 메타데이터에는 항목의 키, 저장소,
   `refs`, 예정 범위를 적는다. 예정 범위는 진행 중인 작업과 범위 알림이 다른 이슈의 범위와 견준다.
@@ -279,7 +279,8 @@ steprail roadmap
   거둔다. backlog에 둔 이슈와 자체 workflow를 따르는 프로젝트의 이슈는 옮기지 않고 실행 결과에 알린다.
 - `unknown`으로 답한 항목의 이슈는 옮기지 않는다. 처음 한 번만 `/note`로 시작하는 댓글을 달아, 끝났으면 `done`, 그만두었으면 `cancelled`로
   닫아 달라고 사람에게 알린다. 다만 브랜치를 기록하지 않은 항목 이슈에 하위 이슈가 있고 모두 끝났으면, 사람을 기다리지 않고 닫는다. 하나라도
-  `done`이면 `done`, 모두 `cancelled`면 `cancelled`다. 끝나지 않은 하위 이슈가 있으면 댓글이 그렇게 알리고, 모두 끝난 뒤의 실행이 닫는다.
+  `done`이면 `done`, 모두 `cancelled`면 `cancelled`다. 끝나지 않은 하위 이슈가 있으면 댓글이 그렇게 알리고, 마지막 하위 이슈를 끝낸
+  `work land`나 `drop`, 또는 모두 끝난 뒤의 실행이 닫는다.
 - `unknown`이나 `dropped`로 떠난 항목이 같은 키로 돌아오면, 새 이슈를 만들지 않고 그 이슈를 다시 쓴다. 이슈가 닫혀 있으면 `done`이든
   `cancelled`든 `todo`로 다시 연다. 브랜치를 기록했거나 자체 workflow를 따르는 이슈는 다시 열지 않고 알린다.
 - 로드맵이 `done`으로 답해 닫은 이슈와, 로드맵이 계획하는 동안 사람이 보드에서 닫은 이슈는 되돌리지도 다시 만들지도 않고 알린다. 다시
@@ -348,7 +349,7 @@ steprail roadmap
 | 리뷰로 넘긴다 | `steprail work review [--round <n>] [--commit <커밋>]`이 `in_review`로 옮긴다. 풀 리퀘스트를 열면 `--pull-request <주소>`와 함께 다시 불러 주소를 댓글로 더한다. 리뷰가 수정을 요청하면 `steprail work start --message <요청한 것>`이 `in_progress`로 돌린다 |
 | 다른 이슈나 사람을 기다린다 | `steprail work wait --message <무엇을 누구에게> [--on <키>]`가 `blocked`로 옮기고 사유를 댓글로 남긴다. `--on`의 이슈는 blocker로 건다. 받은편지함에 닿게 하려면 기다리는 사람에게 이슈를 배정하거나 그 사람을 멘션한 댓글을 따로 단다. 그 사람이 명령을 부른 사람 자신이면 오지 않는다 |
 | 멈추거나 넘긴다 | `steprail work note --message <다음 할 일> --commit <커밋>`이 status를 그대로 두고 댓글을 남긴다 |
-| 착지하거나 철회한다 | `steprail work land` 또는 `drop`이 스냅숏과 범위 알림을 거둔 뒤 `done`이나 `cancelled`로 옮긴다. `work start`가 만들거나 이은 이슈는 Multica의 풀 리퀘스트 자동 완료를 꺼 두므로, 병합으로 이슈가 닫히지 않고 `land`가 닫는다 |
+| 착지하거나 철회한다 | `steprail work land` 또는 `drop`이 스냅숏과 범위 알림을 거둔 뒤 `done`이나 `cancelled`로 옮긴다. `work start`가 만들거나 이은 이슈는 Multica의 풀 리퀘스트 자동 완료를 꺼 두므로, 병합으로 이슈가 닫히지 않고 `land`가 닫는다. 로드맵이 더는 계획하지 않는 항목의 하위 이슈였고 형제 하위 이슈도 모두 끝났으면 항목 이슈도 닫는다 |
 | 풀 리퀘스트를 이슈에 잇는다 | Multica는 워크스페이스에 연결한 GitHub App의 webhook으로 받은 풀 리퀘스트만 잇는다. 제목이나 브랜치에 이슈 키가 있으면 스스로 잇고, 없으면 `multica issue pull-requests link <키> <URL>`로 잇는다. App을 연결하지 않은 워크스페이스에서는 `steprail work review --pull-request <URL>`의 댓글이 주소를 남긴다 |
 | 팀원의 댓글과 문의의 답을 받는다 | `open_issue`가 최근 댓글과 이 checkout이 읽지 않은 댓글을 보인다. `steprail new-comments`는 이 checkout이 읽지 않은 댓글과 문의의 답글을 출력하므로, 에이전트 CLI의 훅에 두면 턴마다 세션에 닿는다([지켜보고 방향 바꾸기](#지켜보고-방향-바꾸기)) |
 | 게시와 동사의 결과를 도구가 읽는다 | `steprail publish --format json`([push 전의 작업 게시하기](#push-전의-작업-게시하기))과 `steprail work --format json`. 동사의 결과는 만듦(`created`), 옮김(`moved`), 그대로(`unchanged`), 옮기지 않음(`left`, 그 사유), 쓰지 않음(`skipped`, 그 사유), 실패(`failed`) 가운데 하나이고, 형식은 공개 계약 `steprail-work.v1`이다([저장소의 도구가 기대는 약속](#저장소의-도구가-기대는-약속)) |

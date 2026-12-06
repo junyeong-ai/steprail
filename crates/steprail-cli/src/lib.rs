@@ -527,13 +527,17 @@ enum WorkVerb {
         #[arg(long, value_name = "LINE", value_parser = one_line)]
         message: String,
     },
-    /// The work landed: withdraw its snapshot and scope notices, then `done`.
+    /// The work landed: withdraw its snapshot and scope notices, then `done`. The issue of the
+    /// roadmap item it goes under is closed too once the roadmap no longer plans the item and every
+    /// sub-issue of it is finished.
     Land {
         /// One line for the people following the issue.
         #[arg(long, value_name = "LINE", value_parser = one_line)]
         message: Option<String>,
     },
-    /// The work was dropped: withdraw its snapshot and scope notices, then `cancelled`.
+    /// The work was dropped: withdraw its snapshot and scope notices, then `cancelled`. The issue
+    /// of the roadmap item it goes under is closed too once the roadmap no longer plans the item and
+    /// every sub-issue of it is finished.
     Drop {
         /// One line for the people following the issue.
         #[arg(long, value_name = "LINE", value_parser = one_line)]

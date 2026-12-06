@@ -516,7 +516,7 @@ impl Board<'_> {
             RoadmapItem::Unknown { key } => {
                 let mut steps = Vec::new();
                 for issue in issues {
-                    let finished = self.sub_issues_finished(issue)?;
+                    let finished = sub_issues_finished(self.multica, &self.catalog, issue)?;
                     steps.extend(match finished {
                         SubIssues::Finished(to) => {
                             self.close(issue, &to, Closing::SubIssuesFinished)
@@ -561,38 +561,6 @@ impl Board<'_> {
                 left,
             })),
         }
-    }
-
-    /// How far the work `issue` was broken into has got: the sub-issues of an issue that records
-    /// no branch, as an issue that records one is the work itself.
-    fn sub_issues_finished(&self, issue: &Issue) -> Result<SubIssues, MulticaError> {
-        if records_branch(issue) {
-            return Ok(SubIssues::None);
-        }
-        let sub_issues = self.multica.sub_issues(&issue.id)?;
-        if sub_issues.is_empty() {
-            return Ok(SubIssues::None);
-        }
-        let categories: Vec<Option<&StatusCategory>> = sub_issues
-            .iter()
-            .map(|sub_issue| self.catalog.category(&sub_issue.status))
-            .collect();
-        Ok(
-            if categories.iter().all(|category| {
-                matches!(
-                    category,
-                    Some(StatusCategory::Done | StatusCategory::Closed)
-                )
-            }) {
-                SubIssues::Finished(if categories.contains(&Some(&StatusCategory::Done)) {
-                    StatusKey::done()
-                } else {
-                    StatusKey::cancelled()
-                })
-            } else {
-                SubIssues::Open
-            },
-        )
     }
 
     /// Whether `issue`'s project follows a workflow of its own, whose statuses Steprail leaves to it.
@@ -855,6 +823,61 @@ enum SubIssues {
     Open,
     /// All are finished; it is closed in this status.
     Finished(StatusKey),
+}
+
+/// How far the work `issue` was broken into has got: the sub-issues of an issue that records no
+/// branch, as an issue that records one is the work itself.
+fn sub_issues_finished(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    issue: &Issue,
+) -> Result<SubIssues, MulticaError> {
+    if records_branch(issue) {
+        return Ok(SubIssues::None);
+    }
+    let sub_issues = multica.sub_issues(&issue.id)?;
+    if sub_issues.is_empty() {
+        return Ok(SubIssues::None);
+    }
+    let categories: Vec<Option<&StatusCategory>> = sub_issues
+        .iter()
+        .map(|sub_issue| catalog.category(&sub_issue.status))
+        .collect();
+    Ok(
+        if categories.iter().all(|category| {
+            matches!(
+                category,
+                Some(StatusCategory::Done | StatusCategory::Closed)
+            )
+        }) {
+            SubIssues::Finished(if categories.contains(&Some(&StatusCategory::Done)) {
+                StatusKey::done()
+            } else {
+                StatusKey::cancelled()
+            })
+        } else {
+            SubIssues::Open
+        },
+    )
+}
+
+/// The status the unfinished `issue` of an item the roadmap no longer plans closes in now that its
+/// work may have ended: `done` or `cancelled` once every sub-issue it was broken into is finished,
+/// as a run closes it, so that whichever of the last sub-issue ending and the run comes later
+/// closes it. `None` while one is open, or while the issue does not record that its item left,
+/// which only a run that read the roadmap can tell.
+pub(crate) fn closing_left_item(
+    multica: &Multica,
+    catalog: &StatusCatalog,
+    issue: &Issue,
+) -> Result<Option<StatusKey>, MulticaError> {
+    if !has_left(issue) || !catalog.unfinished().contains(&issue.status) {
+        return Ok(None);
+    }
+    Ok(match sub_issues_finished(multica, catalog, issue)? {
+        SubIssues::Finished(to) => Some(to),
+        SubIssues::None | SubIssues::Open => None,
+    })
 }
 
 /// Whether `issue` records that its item left the roadmap without being done.
