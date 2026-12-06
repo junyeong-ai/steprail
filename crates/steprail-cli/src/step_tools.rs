@@ -640,7 +640,7 @@ impl StepTools {
                 &self.git,
                 &self.multica,
                 &issue,
-                &new_comments::Activity::default(),
+                &new_comments::Listing::default(),
             )),
         };
         let heard = match &unread {
@@ -757,7 +757,7 @@ impl StepTools {
                         &self.git,
                         &self.multica,
                         &issue,
-                        &new_comments::Activity::default(),
+                        &new_comments::Listing::default(),
                     )?
                     .mark_read()?,
                 ))
@@ -1982,7 +1982,7 @@ impl StepTools {
             &self.git,
             &self.multica,
             issue,
-            &new_comments::Activity::default(),
+            &new_comments::Listing::default(),
         )?;
         Ok(!unread.heard().is_empty())
     }
@@ -2584,7 +2584,7 @@ fn describe_new_comments(key: &IssueKey, heard: &[Heard]) -> String {
 /// Each of `comments` with who wrote it, when, and the comment it replies to.
 fn describe_comments<'a>(text: &mut String, comments: impl IntoIterator<Item = &'a Comment>) {
     for comment in comments {
-        new_comments::describe_comment(text, comment, None);
+        new_comments::describe_comment(text, comment, None, None);
     }
 }
 

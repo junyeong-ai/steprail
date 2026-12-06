@@ -23,6 +23,7 @@ use crate::marker;
 use crate::plan_revision;
 use crate::pull_request;
 use crate::question::{self, Question};
+use crate::roadmap;
 use crate::step_report;
 use crate::work;
 
@@ -117,6 +118,8 @@ impl ReadPosition {
 pub(crate) struct Heard {
     pub(crate) comment: Comment,
     pub(crate) answering: Option<Question>,
+    /// The issue of the roadmap item the issue's work goes under, when it was written there.
+    pub(crate) on_item: Option<IssueKey>,
 }
 
 /// Why the new comments could not be read or marked read.
@@ -136,37 +139,68 @@ pub(crate) enum ReadError {
     },
 }
 
-/// When issues were last active, as a listing read just now says, by which a read passes over an
-/// issue nothing was written on since the read before it. Multica sets an issue's activity to the
-/// time of every write on it, a comment, a metadata key or a status, to the microsecond, so an issue
-/// whose activity is still what the listing before that read said holds no comment that read did not
-/// see. Any other activity, earlier or later, is read. An issue the listing does not hold is read.
+/// What a listing of the unfinished issues that record the repository, read just now, says of
+/// them, or nothing when no listing was read.
+///
+/// It says when each issue was last active, by which a read passes over an issue nothing was written
+/// on since the read before it. Multica sets an issue's activity to the time of every write on it, a
+/// comment, a metadata key or a status, to the microsecond, so an issue whose activity is still what
+/// the listing before that read said holds no comment that read did not see. Any other activity,
+/// earlier or later, is read. An issue the listing does not hold is read.
+///
+/// It also holds the issues of roadmap items, among which a sub-issue's read finds its parent's: an
+/// item issue records the repository while it is unfinished.
 #[derive(Debug, Default)]
-pub(crate) struct Activity(HashMap<String, Timestamp>);
+pub(crate) struct Listing {
+    active: HashMap<String, Timestamp>,
+    /// The item issues it holds, by id, or `None` when no listing was read.
+    items: Option<HashMap<String, Issue>>,
+}
 
-impl Activity {
+impl Listing {
     /// What `issues`, as just listed, say.
-    pub(crate) fn of<'a>(issues: impl IntoIterator<Item = &'a Issue>) -> Self {
-        Self(
-            issues
+    pub(crate) fn of<'a>(issues: impl IntoIterator<Item = &'a Issue> + Clone) -> Self {
+        Self {
+            active: issues
+                .clone()
                 .into_iter()
                 .filter_map(|issue| Some((issue.id.to_string(), issue.last_activity_at?)))
                 .collect(),
-        )
+            items: Some(
+                issues
+                    .into_iter()
+                    .filter(|issue| roadmap::item_key(issue).is_some())
+                    .map(|issue| (issue.id.to_string(), issue.clone()))
+                    .collect(),
+            ),
+        }
     }
 
     /// Whether `issue` is as active as `seen` holds it.
     fn quiet(&self, issue: &str, seen: &BTreeMap<String, Timestamp>) -> bool {
-        self.0
+        self.active
             .get(issue)
             .is_some_and(|active| seen.get(issue) == Some(active))
     }
 
     /// Records in `seen` what this listing says of `issue`, which is read after it.
     fn note(&self, issue: &str, seen: &mut BTreeMap<String, Timestamp>) {
-        if let Some(active) = self.0.get(issue) {
+        if let Some(active) = self.active.get(issue) {
             seen.insert(issue.to_owned(), *active);
         }
+    }
+
+    /// The issue of the roadmap item `issue`'s work goes under, if its parent is one: found in the
+    /// listing, or read when no listing was.
+    fn item(&self, multica: &Multica, issue: &Issue) -> Result<Option<Issue>, MulticaError> {
+        let Some(parent) = &issue.parent else {
+            return Ok(None);
+        };
+        Ok(match &self.items {
+            Some(items) => items.get(parent.as_ref()).cloned(),
+            None => Some(multica.issue(parent.as_ref())?)
+                .filter(|parent| roadmap::item_key(parent).is_some()),
+        })
     }
 }
 
@@ -197,21 +231,53 @@ pub(crate) fn ensure(git: &Git, multica: &Multica, issue: &Issue) -> Result<(), 
 
 /// The comments on `issue` the checkout `git` has not read, and the replies to the questions it
 /// asked, other than reports of its work, records of its questions and deleted comments, oldest
-/// first, to be marked read once shown. An issue whose activity `activity` gives as the listing
-/// before the last read gave it is not asked for its comments. A question deleted on its issue is
-/// no longer read.
+/// first, to be marked read once shown. When `issue` is a sub-issue of a roadmap item's issue, that
+/// issue's are read with them, from its own read position, which every sub-issue's checkout in the
+/// clone shares. An issue whose activity `listing` gives as the listing before the last read gave it
+/// is not asked for its comments. A question deleted on its issue is no longer read.
 pub(crate) fn read_new(
     git: &Git,
     multica: &Multica,
     issue: &Issue,
-    activity: &Activity,
+    listing: &Listing,
 ) -> Result<Unread, ReadError> {
+    let mut read = vec![read_one(git, multica, issue, listing, None)?];
+    if let Some(item) = listing.item(multica, issue)? {
+        read.push(read_one(git, multica, &item, listing, Some(&item.key))?);
+    }
+    let mut heard: Vec<Heard> = read
+        .iter_mut()
+        .flat_map(|(heard, _)| std::mem::take(heard))
+        .collect();
+    name_members(multica, &mut heard);
+    heard.sort_by(|left, right| {
+        (left.comment.created_at, &left.comment.id)
+            .cmp(&(right.comment.created_at, &right.comment.id))
+    });
+    Ok(Unread {
+        heard: heard
+            .into_iter()
+            .filter(|heard| shown(&heard.comment))
+            .collect(),
+        positions: read.into_iter().map(|(_, position)| position).collect(),
+    })
+}
+
+/// What [`read_new`] reads of `issue` alone, written on the item issue `on_item` names when it is
+/// one, and the read position it reaches, held.
+fn read_one(
+    git: &Git,
+    multica: &Multica,
+    issue: &Issue,
+    listing: &Listing,
+    on_item: Option<&IssueKey>,
+) -> Result<(Vec<Heard>, (Held, ReadPosition)), ReadError> {
     let held = Held::hold(git, &issue.id)?;
     let position = match held.read()? {
         Some(position) => position,
         None => start(&multica.timeline(&issue.id)?),
     };
-    let here: Vec<Comment> = if activity.quiet(issue.id.as_ref(), &position.seen) {
+    let here: Vec<Comment> = if listing.quiet(issue.id.as_ref(), &position.seen) {
         Vec::new()
     } else {
         multica
@@ -221,19 +287,20 @@ pub(crate) fn read_new(
             .collect()
     };
     let mut next = position.clone().past(&here);
-    activity.note(issue.id.as_ref(), &mut next.seen);
+    listing.note(issue.id.as_ref(), &mut next.seen);
     let mut heard: Vec<Heard> = here
         .into_iter()
         .map(|comment| Heard {
             comment,
             answering: None,
+            on_item: on_item.cloned(),
         })
         .collect();
     for asked in next.questions.clone() {
-        if activity.quiet(&asked.issue, &position.seen) {
+        if listing.quiet(&asked.issue, &position.seen) {
             continue;
         }
-        activity.note(&asked.issue, &mut next.seen);
+        listing.note(&asked.issue, &mut next.seen);
         match multica.thread(&asked.issue_id(), &asked.comment_id())? {
             Some(thread) => {
                 let replies: Vec<Comment> = thread
@@ -251,6 +318,7 @@ pub(crate) fn read_new(
                         .map(|reply| Heard {
                             comment: reply,
                             answering: Some(asked.clone()),
+                            on_item: on_item.cloned(),
                         }),
                 );
             }
@@ -264,28 +332,15 @@ pub(crate) fn read_new(
     next.seen.retain(|id, _| {
         id == issue.id.as_ref() || next.questions.iter().any(|asked| asked.issue == *id)
     });
-    name_members(multica, &mut heard);
-    heard.sort_by(|left, right| {
-        (left.comment.created_at, &left.comment.id)
-            .cmp(&(right.comment.created_at, &right.comment.id))
-    });
-    Ok(Unread {
-        heard: heard
-            .into_iter()
-            .filter(|heard| shown(&heard.comment))
-            .collect(),
-        held,
-        next,
-    })
+    Ok((heard, (held, next)))
 }
 
-/// New comments read and not yet marked read, with the issue's read position held against the
-/// checkout's other readers of it until they are marked read or dropped unread.
+/// New comments read and not yet marked read, with the read positions they reach held against the
+/// checkout's other readers of those issues until they are marked read or dropped unread.
 #[derive(Debug)]
 pub(crate) struct Unread {
     heard: Vec<Heard>,
-    held: Held,
-    next: ReadPosition,
+    positions: Vec<(Held, ReadPosition)>,
 }
 
 impl Unread {
@@ -296,7 +351,9 @@ impl Unread {
 
     /// Marks the comments read, giving them.
     pub(crate) fn mark_read(self) -> Result<Vec<Heard>, ReadError> {
-        self.held.write(&self.next)?;
+        for (held, next) in &self.positions {
+            held.write(next)?;
+        }
         Ok(self.heard)
     }
 }
@@ -373,7 +430,7 @@ pub(crate) fn of_worktrees(
     let repository = git.repository()?;
     let catalog = multica.status_catalog()?;
     let recording = issue_branch::recording(multica, &repository, &catalog.unfinished())?;
-    let activity = Activity::of(&recording);
+    let listing = Listing::of(&recording);
     let roots = if every {
         git.worktrees()?
     } else {
@@ -399,7 +456,7 @@ pub(crate) fn of_worktrees(
                     else {
                         return Ok(None);
                     };
-                    let unread = read_new(&worktree, multica, &issue, &activity)?;
+                    let unread = read_new(&worktree, multica, &issue, &listing)?;
                     Ok(Some(IssueComments {
                         key: issue.key,
                         unread,
@@ -431,6 +488,7 @@ pub(crate) fn answers(
                 .map(|reply| Heard {
                     comment: reply,
                     answering: Some(asked.clone()),
+                    on_item: None,
                 }),
         );
     }
@@ -442,9 +500,15 @@ pub(crate) fn answers(
     Ok(answers)
 }
 
-/// `comment` as a line naming it, its author, when it was written and what it replies to, or the
-/// question it answers, followed by its content indented.
-pub(crate) fn describe_comment(text: &mut String, comment: &Comment, answering: Option<&Question>) {
+/// `comment` as a line naming it, its author, when it was written, the roadmap item's issue it was
+/// written on when `on_item` names one, and what it replies to or the question it answers, followed
+/// by its content indented.
+pub(crate) fn describe_comment(
+    text: &mut String,
+    comment: &Comment,
+    answering: Option<&Question>,
+    on_item: Option<&IssueKey>,
+) {
     let author = match &comment.author {
         Actor::Member {
             name: Some(name), ..
@@ -459,6 +523,12 @@ pub(crate) fn describe_comment(text: &mut String, comment: &Comment, answering: 
         "\n- {} by {author} at {}",
         comment.id, comment.created_at
     );
+    if let Some(item) = on_item {
+        let _ = write!(
+            text,
+            " on {item}, the issue of the roadmap item this work goes under"
+        );
+    }
     match (answering, &comment.parent) {
         (Some(question), _) => {
             let _ = write!(
@@ -481,7 +551,12 @@ pub(crate) fn describe_comment(text: &mut String, comment: &Comment, answering: 
 /// Each of `heard`, as [`describe_comment`] says it, naming the question it answers.
 pub(crate) fn describe_heard(text: &mut String, heard: &[Heard]) {
     for heard in heard {
-        describe_comment(text, &heard.comment, heard.answering.as_ref());
+        describe_comment(
+            text,
+            &heard.comment,
+            heard.answering.as_ref(),
+            heard.on_item.as_ref(),
+        );
     }
 }
 
@@ -624,8 +699,9 @@ mod tests {
     use super::*;
 
     /// A `multica` that lists the issues recording a repository as `recording.json`, no issue for
-    /// a branch, a timeline as `timeline-<id>.json` or none, the comments since a time as
-    /// `since-<id>.json` or none, and the members as Lee alone. Each call is appended to `calls`.
+    /// a branch, an issue as `issue-<id>.json`, a timeline as `timeline-<id>.json` or none, the
+    /// comments since a time as `since-<id>.json` or none, and the members as Lee alone. Each call
+    /// is appended to `calls`.
     const FAKE_MULTICA: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >> "$dir/calls"
@@ -636,6 +712,7 @@ case "$1 $2 $3" in
       *steprail.repository=*) cat "$dir/recording.json" ;;
       *) printf '{"issues": [], "has_more": false}' ;;
     esac ;;
+  "issue get "*) cat "$dir/issue-$3.json" ;;
   "issue timeline "*) cat "$dir/timeline-$3.json" 2>/dev/null || echo '[]' ;;
   "issue comment list") cat "$dir/since-$4.json" 2>/dev/null || echo '[]' ;;
   "workspace member list") printf '%s' '[{"user_id": "lee", "name": "Lee"}]' ;;
@@ -844,6 +921,77 @@ esac
     }
 
     #[test]
+    fn a_sub_issue_reads_its_roadmap_item_s_issue_whose_comments_its_siblings_then_have_read() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let (checkout, multica) = checkout_and_multica(root);
+        let issue = |number: u32, parent: Option<&str>| Issue {
+            id: IssueId::from(format!("issue-{number}").as_str()),
+            key: IssueKey::from(format!("APP-{number}").as_str()),
+            parent: parent.map(IssueId::from),
+            ..app_1()
+        };
+        let mut item = issue(5, None);
+        item.metadata.insert(
+            roadmap::ITEM_KEY.to_owned(),
+            steprail_multica::MetadataValue::String("sign-in".to_owned()),
+        );
+        let (first, second) = (issue(1, Some("issue-5")), issue(2, Some("issue-5")));
+        fs::write(
+            root.join("since-issue-5.json"),
+            serde_json::json!([by_lee("i1", "2026-12-04T10:00:00Z")]).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("since-issue-1.json"),
+            serde_json::json!([by_lee("c1", "2026-12-04T10:01:00Z")]).to_string(),
+        )
+        .unwrap();
+        let listing = Listing::of([&item, &first, &second]);
+
+        let heard = read_new(&checkout, &multica, &first, &listing)
+            .unwrap()
+            .mark_read()
+            .unwrap();
+        let mut text = String::new();
+        describe_heard(&mut text, &heard);
+        assert_eq!(
+            text,
+            "\n- i1 by Lee at 2026-12-04T10:00:00Z on APP-5, the issue of the roadmap item this work goes under:\n  i1\n\n- c1 by Lee at 2026-12-04T10:01:00Z:\n  c1\n"
+        );
+        let read = |issue: &Issue, listing: &Listing| {
+            heard_ids(
+                read_new(&checkout, &multica, issue, listing)
+                    .unwrap()
+                    .mark_read()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(read(&second, &listing), Vec::<String>::new());
+
+        // Without a listing, the parent is read to tell whether it keeps an item.
+        fs::write(
+            root.join("since-issue-5.json"),
+            serde_json::json!([
+                by_lee("i1", "2026-12-04T10:00:00Z"),
+                by_lee("i2", "2026-12-04T10:02:00Z")
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("issue-issue-5.json"),
+            serde_json::json!({"id": "issue-5", "identifier": "APP-5", "number": 5, "title": "Sign-in",
+                "description": null, "status": "todo", "project_id": null, "metadata": {roadmap::ITEM_KEY: "sign-in"}})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(read(&second, &Listing::default()), ["i2"]);
+        let calls = fs::read_to_string(root.join("calls")).unwrap();
+        assert_eq!(calls.matches("issue get issue-5").count(), 1, "{calls}");
+    }
+
+    #[test]
     fn a_comment_written_while_the_questions_are_read_is_read_the_next_time() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
@@ -866,7 +1014,7 @@ esac
         .unwrap();
         let read = || {
             heard_ids(
-                read_new(&checkout, &multica, &app_1(), &Activity::default())
+                read_new(&checkout, &multica, &app_1(), &Listing::default())
                     .unwrap()
                     .mark_read()
                     .unwrap(),
@@ -908,7 +1056,7 @@ esac
 
         assert_eq!(
             heard_ids(
-                read_new(&checkout, &multica, &app_1(), &Activity::default())
+                read_new(&checkout, &multica, &app_1(), &Listing::default())
                     .unwrap()
                     .mark_read()
                     .unwrap()
@@ -950,7 +1098,7 @@ esac
 
         assert_eq!(
             heard_ids(
-                read_new(&checkout, &multica, &app_1(), &Activity::default())
+                read_new(&checkout, &multica, &app_1(), &Listing::default())
                     .unwrap()
                     .mark_read()
                     .unwrap()
@@ -978,16 +1126,14 @@ esac
     fn an_issue_is_quiet_only_while_its_activity_is_what_the_last_read_saw() {
         let seen_at: Timestamp = "2026-12-04T10:01:30.25Z".parse().unwrap();
         let seen = BTreeMap::from([("issue-1".to_owned(), seen_at)]);
-        let listed = |active: &str| {
-            Activity(HashMap::from([(
-                "issue-1".to_owned(),
-                active.parse::<Timestamp>().unwrap(),
-            )]))
+        let listed = |active: &str| Listing {
+            active: HashMap::from([("issue-1".to_owned(), active.parse::<Timestamp>().unwrap())]),
+            items: Some(HashMap::new()),
         };
         assert!(listed("2026-12-04T10:01:30.25Z").quiet("issue-1", &seen));
         assert!(!listed("2026-12-04T10:01:30.250001Z").quiet("issue-1", &seen));
         assert!(!listed("2026-12-04T10:01:30.249999Z").quiet("issue-1", &seen));
-        assert!(!Activity::default().quiet("issue-1", &seen));
+        assert!(!Listing::default().quiet("issue-1", &seen));
         assert!(!listed("2026-12-04T10:01:30.25Z").quiet("issue-1", &BTreeMap::new()));
     }
 
