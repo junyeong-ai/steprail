@@ -1,7 +1,7 @@
 # 작업 동사와 로드맵 항목
 
-상태: 29번 마일스톤(작업 동사)은 2026-12-06에 끝났고, 지금의 동작은 `crates/steprail-cli/src/work.rs`의 주석과 시험이 말한다.
-30번 마일스톤(로드맵 항목)은 설계다. 결정은
+상태: 29번 마일스톤(작업 동사)과 30번 마일스톤(로드맵 항목)은 2026-12-06에 끝났다. 지금의 동작은
+`crates/steprail-cli/src/work.rs`와 `crates/steprail-cli/src/roadmap.rs`의 주석과 시험이 말한다. 결정은
 [roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md](../decisions/roadmaps-stay-in-git-and-steprail-shows-them-on-the-board-as-issues-before-the-work-starts.md)와
 [repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md](../decisions/repositories-that-commit-with-their-own-tooling-share-their-work-through-steprail-and-keep-their-board-in-multica.md)다.
 
@@ -68,15 +68,16 @@
 ### 로드맵 항목
 
 - **저장소 계약의 `[roadmap]`이 명령을 선언한다.** `run`과 `timeout`이 있고, 기준 브랜치를 fetch한 끝 커밋의 계약에서 읽는다. 명령은
-  checkout의 루트에서 `sh -c`로 돌고, `STEPRAIL_BASE_COMMIT`으로 그 커밋을 받아 그 커밋의 로드맵을 읽는다.
+  checkout의 루트에서 `sh -c`로 돌고, 요구사항 명령처럼 `STEPRAIL_BASE_BRANCH_HEAD`로 그 커밋을 받아 그 커밋의 로드맵을 읽는다.
 - **명령은 Steprail이 추적하는 키를 표준 입력으로 받고, 항목을 표준 출력으로 낸다.** 형식은 공개 계약 `steprail-roadmap-items.v0`이다.
   - 입력은 저장소의 끝나지 않은 항목 이슈의 키 목록이다.
   - 출력의 항목은 `state`로 나뉜다. `planned`는 `key`, `title`, `source`와 선택인 `summary`, `scopes`, `refs`를 갖는다. `done`,
     `dropped`, `unknown`은 `key`만 갖는다.
   - 받은 키가 출력에 빠지거나, 키가 겹치거나, 계약에 맞지 않으면 아무것도 쓰지 않는다. 명령이 실패해도 그렇다.
 - **항목 이슈는 메타데이터로 찾는다.** `steprail.repository`, `steprail.roadmap_item`, `steprail.roadmap_refs`를 적는다. 만든 뒤 메타데이터를
-  쓰기 전에 실패하면, 다음 실행의 생성은 같은 제목으로 거절되고 Multica가 그 이슈를 알려 준다. 그 이슈가 로드맵 항목을 적지 않았고,
-  저장소를 적지 않았거나 이 저장소를 적었으면 항목의 이슈로 삼는다. 그 밖이면 그 항목은 실패로 알린다. 같은 일을 사람이 먼저 같은 제목으로 만든 이슈도 이렇게 이어진다.
+  쓰기 전에 실패하면, 다음 실행의 생성을 Multica가 같은 제목으로 거절한다. CLI는 그 이슈를 문장으로만 알리므로, Steprail은 Multica와 같은
+  제목 규칙으로 프로젝트의 끝나지 않은 최상위 이슈를 다시 읽어 찾는다. 그 이슈가 로드맵 항목을 적지 않았고, 저장소를 적지 않았거나 이
+  저장소를 적었으면 항목의 이슈로 삼는다. 그 밖이면 그 항목은 실패로 알린다. 같은 일을 사람이 먼저 같은 제목으로 만든 이슈도 이렇게 이어진다.
 - **누가 무엇을 쓰는지 나눈다.**
   - `planned`이고 이슈가 없으면 담당 없이 `todo`로 만든다. 설명은 목적, 원본 주소, 그리고 원본을 고치면 바뀌고 의견은 댓글로 달라는
     한 줄이다.
